@@ -1,0 +1,13 @@
+version: 1
+name: Tower
+note: Climb five floors. Each floor is a fight, then a choice of shop or training.
+start: climb
+include:
+  state: state.yaml
+  items: items.yaml
+  statuses: statuses.yaml
+  graphs: [graphs/climb.yaml, graphs/fight.yaml, graphs/shop.yaml]
+  policies: policies.yaml
+  metrics: metrics.yaml
+events: [fight_start, strike, fight_end]
+limits: { steps: 1000, event_depth: 10 }

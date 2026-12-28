@@ -1,0 +1,34 @@
+id: fight
+entry: ready
+nodes:
+  ready:
+    type: effect
+    do:
+      - { set: score, to: 0 }
+      - { set: swings, to: 4 }
+      - { set: crit_weight, to: 20 }
+      - { emit: fight_start }
+    next: swing
+  swing:
+    type: chance
+    outcomes:
+      miss: { weight: 30, do: [{ set: damage, to: 0 }, { set: crit, to: false }] }
+      hit: { weight: 50, do: [{ set: damage, to: 2 }, { set: crit, to: false }] }
+      crit: { weight: "crit_weight", do: [{ set: damage, to: 5 }, { set: crit, to: true }] }
+    next: land
+  land:
+    type: effect
+    do:
+      - { set: mult, to: 1 }
+      - { emit: strike }
+      - { add: score, by: "damage * mult" }
+      - { add: swings, by: -1 }
+    next: result
+  result:
+    type: check
+    cases:
+      - { if: "score >= floor_target[floor]", next: cleared }
+      - { if: "swings == 0", next: failed }
+    else: swing
+  cleared: { type: end, outcome: cleared, do: [{ emit: fight_end }] }
+  failed: { type: end, outcome: failed, do: [{ emit: fight_end }] }

@@ -1,0 +1,16 @@
+variables:
+  floor: { type: number, start: 1 }
+  gold: { type: number, start: 4 }
+  score: { type: number, start: 0 }
+  swings: { type: number, start: 0 }
+  damage: { type: number, start: 0 }
+  mult: { type: number, start: 1 }
+  crit: { type: boolean, start: false }
+  crit_weight: { type: number, start: 20 }
+  climbs: { type: number, start: 0, lasts: campaign }
+collections:
+  owned: { active: true, capacity: 3, note: Only items in an active collection react to events. }
+  offers: {}
+tables:
+  floor_target: { 1: 5, 2: 8, 3: 12, 4: 18, 5: 26 }
+  rarity_weight: { common: 70, uncommon: 25, rare: 5 }

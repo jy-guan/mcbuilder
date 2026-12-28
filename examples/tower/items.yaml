@@ -1,0 +1,38 @@
+whetstone:
+  tags: [blade]
+  attrs: { cost: 4, rarity: common }
+  modifiers:
+    - event: strike
+      if: "damage > 0"
+      do: [{ add: damage, by: 1 }]
+
+lucky_coin:
+  tags: [luck]
+  attrs: { cost: 3, rarity: common }
+  modifiers:
+    - event: fight_end
+      do: [{ add: gold, by: 2 }]
+
+light_boots:
+  tags: [speed]
+  attrs: { cost: 5, rarity: uncommon }
+  modifiers:
+    - event: fight_start
+      do: [{ add: swings, by: 1 }]
+
+loaded_dice:
+  note: Half of the strong combo.
+  tags: [luck, crit]
+  attrs: { cost: 5, rarity: uncommon }
+  modifiers:
+    - event: fight_start
+      do: [{ add: crit_weight, by: 60 }]
+
+glass_blade:
+  note: The other half. Weak alone, because crits are rare.
+  tags: [blade, crit]
+  attrs: { cost: 6, rarity: uncommon }
+  modifiers:
+    - event: strike
+      if: "crit"
+      do: [{ set: mult, to: "mult * 2" }]

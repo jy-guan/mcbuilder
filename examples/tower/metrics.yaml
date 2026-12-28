@@ -1,0 +1,3 @@
+floor_reached: { value: "floor", at: run_end }
+gold_left: { value: "gold", at: run_end }
+fight_margin: { value: "score - floor_target[floor]", at: fight_end, by: "floor" }

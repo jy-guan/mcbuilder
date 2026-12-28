@@ -1,0 +1,19 @@
+id: shop
+entry: stock
+nodes:
+  stock:
+    type: chance
+    draw:
+      from: items
+      count: 2
+      exclude: [owned]
+      weight: "rarity_weight[item.rarity]"
+      into: offers
+    next: buy
+  buy:
+    type: choice
+    pick: { from: offers, if: "item.cost <= gold and count(owned) < 3" }
+    do: [{ add: gold, by: "-item.cost" }, { move: item, to: owned }]
+    next: buy
+    pass: leave
+  leave: { type: end }

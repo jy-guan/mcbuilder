@@ -1,0 +1,12 @@
+random: { type: random }
+big_spender:
+  type: weighted
+  scores:
+    climb.between: { shop: "gold", train: "4" }
+    shop.buy: { pick: "item.cost", pass: "0" }
+combo_seeker:
+  type: weighted
+  note: Only buys crit items, and shops whenever it can afford one.
+  scores:
+    climb.between: { shop: "gold", train: "4" }
+    shop.buy: { pick: "if(tagged(item, 'crit'), 10, -1)", pass: "0" }

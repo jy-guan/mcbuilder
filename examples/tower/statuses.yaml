@@ -1,0 +1,6 @@
+focused:
+  expires: { after: 2, event: fight_end }
+  modifiers:
+    - event: strike
+      if: "damage > 0"
+      do: [{ add: damage, by: 1 }]

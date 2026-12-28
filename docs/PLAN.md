@@ -26,7 +26,7 @@ crates/engine     config model, expressions, simulation, exact solver; no file o
 crates/cli        `mcb` binary: validate, run, exact, trace
 crates/server     local HTTP API; reads and writes project files   (milestone 2)
 web/              Vite + React + TypeScript + Mantine + React Flow (milestone 2)
-examples/         coinflip, shop, target, balatro (balatro includes a Rust module crate)
+examples/         tower, coinflip, shop, target, balatro (balatro includes a Rust module crate)
 projects/         gitignored; optional home for private projects
 ```
 
@@ -53,50 +53,10 @@ or Next.js. Package manager: npm.
 | Policy | Scores the available options at each choice node |
 | Metric | Value recorded at the end of a run or at a named event |
 
-### Config sketch
+### Config format
 
-```yaml
-# game.yaml
-version: 1
-start: main
-include:
-  state: state.yaml
-  items: items.yaml
-  graphs: [graphs/main.yaml, graphs/shop.yaml]
-  policies: policies.yaml
-  metrics: metrics.yaml
-```
-
-```yaml
-# items.yaml
-- id: lucky_coin
-  tags: [luck]
-  attrs: { cost: 4, rarity: common }
-  modifiers:
-    - event: score
-      if: "count(owned, 'luck') >= 2"
-      do: [{ set: mult, to: "mult * 2" }]
-```
-
-```yaml
-# graphs/shop.yaml
-id: shop
-entry: stock
-nodes:
-  stock:
-    type: chance
-    draw: { pool: items, count: 2, weight: "rarity_weight(item)", into: offers }
-    next: buy
-  buy:
-    type: choice
-    options: { from: offers, if: "item.cost <= money", pass: leave }
-    do: [{ add: money, by: "-item.cost" }, { move: item, to: owned }]
-    next: buy
-  leave: { type: end }
-```
-
-This is the intended shape. Step 1 settles the exact schema. `rarity_weight` stands
-for a lookup table declared by the project.
+[FORMAT.md](FORMAT.md) defines it, and [examples/tower](../examples/tower) is a complete
+sample. Agreed before step 1.
 
 ### Decisions that are costly to change later
 
@@ -112,16 +72,41 @@ for a lookup table declared by the project.
   tree view depends on this to simulate onwards from any node.
 - **Formulas in YAML stay small; Rust modules have no such limit.** An expression is
   a one-line formula in config, such as `"mult * 2"`. The built-in language has
-  arithmetic, comparison, logic, lookup tables, `min`, `max`, `floor`, `count` and
-  `sum`, with no loops or functions defined in YAML. Anything more is a Rust module.
+  arithmetic, comparison, logic, lookup tables, `if`, `min`, `max`, `floor`, `count`,
+  `sum` and `tagged`, with no loops or functions defined in YAML. Anything more is a Rust module.
   Modules that use no randomness can be called from an expression like any other
   function: `"poker_rank(hand) >= 5"`. Names are checked once, at load.
 - **Every loop is bounded** by a per-run step limit. Hitting it is a reported error,
   not a silent loss.
 - **YAML keys avoid `on`, `yes` and `no`,** which some parsers read as booleans.
-  `serde_yaml` is archived, so step 1 picks a maintained parser.
+  The parser is `serde-saphyr`: `serde_yaml` is archived, and its forks had no release
+  after 2024. It needs Rust 1.89.
 - **Notes go in `note:` fields.** The UI will rewrite config files, and YAML
   comments would be lost.
+
+- **The engine stays a library with no file or network I/O.** That keeps thin Python
+  bindings possible later, with custom modules still in Rust.
+
+### Why Rust
+
+Measured on an Apple M4 before step 1, with throwaway versions that all gave identical
+results. Median runs per second on 10 threads. "Large game" is synthetic: 150 items, 12
+owned, 40 floors, at least 20 swings each.
+
+| | Large game | Poker hands | Code (characters) |
+|---|---|---|---|
+| Rust | 26,500 | 25,800,000 | 16,700 |
+| Python + Rust | 30,800 | 82,000 (logic in Python) | 14,700 |
+| C# | 19,100 | 5,100,000 (6,300,000 tuned) | 13,900 |
+| TypeScript | 12,100 | 3,000,000 | 13,400 |
+| Swift | 6,500 | 3,800,000 | 13,600 |
+| Elixir | 2,700 | 2,000,000 | 12,100 |
+
+None was expertly tuned, so small gaps mean little. Lessons for the engine:
+
+- Resolve names to indexes at load, and turn formulas into closures. That was fast enough.
+- Share one read-only model between threads; give each thread its own run state.
+- Runs on 10 threads were about 4.4 times as fast as on 1: this chip has 4 fast cores.
 
 ### Choosing a target, then sampling around it
 
@@ -184,13 +169,13 @@ One commit per step, made only when its check passes.
 | # | Step | Done when |
 |---|---|---|
 | 0 | Rust workspace, `.gitignore`, README, CI (format, lint, test) | CI is green |
-| 1 | Config loading, validation, JSON Schema export for editor completion | Broken fixtures (missing file, unknown name, dangling edge, bad type) each give an error naming the file and field |
+| 1 | Config loading, validation, and JSON Schemas that include the project's own names, for editor drop-downs | `tower` loads; broken fixtures (missing file, unknown name, dangling edge, bad type) each give an error naming the file and field; `tower` passes its own schemas and a wrong event name fails them |
 | 2 | Expression parser and evaluator | Unit tests pass; a registered Rust function can be called; unknown names fail at load, not during a run |
 | 3 | Runtime: state, `chance`, `effect`, `check`, `call`, `end`, random streams, snapshots | `coinflip` runs; 1 thread and 8 threads match exactly; a resumed snapshot matches the original run |
 | 4 | Exact solver: enumerates outcomes and merges equal states | `coinflip` matches a hand calculation; simulation agrees with the solver within sampling error |
 | 5 | Collections, items, statuses, modifiers, events | Ordering, expiry and depth-limit tests pass; a two-item combo gives a hand-calculated score |
 | 6 | `choice` nodes, policies, the `Module` trait, `table` and `spatial` modules | `shop` and `target` run; `spatial` matches the closed-form hit rate for a centred circle, both continuous and banded; a test crate outside the engine registers its own module and runs it from config |
-| 7 | Parallel runner, campaigns, metrics, CLI output (text and JSON), progress bar | Win rate has a confidence interval; quantiles, end reasons, loss margin and runs until first win are reported; `mcb trace` explains one run |
+| 7 | Parallel runner, campaigns, metrics, CLI output (text and JSON), progress bar | Win rate has a confidence interval; quantiles, end reasons, loss margin and runs until first win are reported; `mcb trace` explains one run; `tower` win rates match the independent script (about 11% for `big_spender`); a generated large game runs as a stress test and its speed is recorded here |
 | 8 | Balatro example: economy and shop | Checks in the next section pass |
 | 9 | Balatro example: poker module and full runs | Checks in the next section pass; speed is measured and recorded here |
 
@@ -250,7 +235,9 @@ text, and a README note that the example is unofficial.
 2. **Aggregate view:** server and web app. Win rate, end reasons, score
    distributions, policy comparison and the "is it enticing" signals. Combos are
    ranked by *injection*: grant items A, B, both or neither at a fixed point, and
-   measure what the pair adds beyond the two separate effects.
+   measure what the pair adds beyond the two separate effects. Every pair of 150 items
+   at 10,000 runs each is 112 million runs, over an hour at the speed above. So screen
+   all pairs with few runs, then spend more only on the promising ones.
 3. **Tree view:** lazy expansion from snapshots, "N others" grouping, search,
    pinned paths, and sample counts on every probability.
 4. **Editing:** graph canvas, item and event forms, save to files, before/after

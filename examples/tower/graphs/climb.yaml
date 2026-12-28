@@ -1,0 +1,30 @@
+id: climb
+entry: fight
+nodes:
+  fight:
+    type: call
+    graph: fight
+    next: { cleared: reward, failed: lose }
+  reward:
+    type: effect
+    do: [{ add: gold, by: "2 + floor" }]
+    next: at_top
+  at_top:
+    type: check
+    cases: [{ if: "floor == 5", next: win }]
+    else: between
+  between:
+    type: choice
+    options:
+      shop: { next: shop }
+      train: { do: [{ gain: focused }], next: ascend }
+  shop:
+    type: call
+    graph: shop
+    next: ascend
+  ascend:
+    type: effect
+    do: [{ add: floor, by: 1 }]
+    next: fight
+  win: { type: end, outcome: win, do: [{ add: climbs, by: 1 }] }
+  lose: { type: end, outcome: loss }
