@@ -428,7 +428,7 @@ impl Game {
         run: u64,
         campaign: NonZeroU64,
     ) -> Trace {
-        let first = run - run % campaign.get();
+        let first = run - run % campaign;
         let mut traced = self.start(policy, seed, first);
         for number in first..run {
             if traced.finish().is_err() {
