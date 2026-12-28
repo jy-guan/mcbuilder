@@ -111,13 +111,15 @@ None was expertly tuned, so small gaps mean little. Lessons for the engine:
 - Runs on 10 threads were about 4.4 times as fast as on 1: this chip has 4 fast cores.
 
 The engine itself, at step 3, plays `coinflip` (about 21 nodes a run) at 4.8 million runs per
-second on 1 thread and 30 million on 10. Two things to revisit:
+second on 1 thread and 30 million on 10.
 
 The exact solver, at step 4, follows about 2 million states per second on 1 thread
 (649,263 states, from a model of 5 variables and 30 five-way rolls). A state counts
 once for each number of steps it can be reached in, so long retry loops cost more.
 Whoever calls it sets the most states to follow. Deep recursion makes each state larger,
 which that limit does not count.
+
+Two things to revisit:
 
 - Step 5: each thread's buffers are padded so that threads do not share cache lines, which
   otherwise more than halved the speed on 10 threads. Measure again once runs hold items.
