@@ -46,7 +46,7 @@ or Next.js. Package manager: npm.
 | Campaign | A series of runs by one simulated player, carrying persistent state forward |
 | Collection | Ordered list of item instances, with optional capacity |
 | Item | Tags, attributes and modifiers |
-| Status | Like an item, but expires after a set number of a named event, such as 2 x `round_end` |
+| Status | Like an item, but expires after a set number of a named event, such as 2 x `round_end`. Stacks, each with its own countdown |
 | Modifier | Reacts to an event: `event`, optional `if`, then `do` |
 | Node | `chance`, `choice`, `effect`, `check`, `call` (run a subgraph) or `end` |
 | Module | Named Rust logic, built in or supplied by the project; callable from effects, modifiers, chance nodes and policies |
@@ -173,9 +173,9 @@ One commit per step, made only when its check passes.
 | 2 | Expression parser and evaluator | Unit tests pass; a registered Rust function can be called; unknown names fail at load, not during a run |
 | 3 | Runtime: state, `chance`, `effect`, `check`, `call`, `end`, random streams, snapshots | `coinflip` runs; 1 thread and 8 threads match exactly; a resumed snapshot matches the original run |
 | 4 | Exact solver: enumerates outcomes and merges equal states | `coinflip` matches a hand calculation; simulation agrees with the solver within sampling error |
-| 5 | Collections, items, statuses, modifiers, events | Ordering, expiry and depth-limit tests pass; a two-item combo gives a hand-calculated score |
+| 5 | Collections, items, statuses, modifiers, events | Ordering, stacking, expiry and depth-limit tests pass; a two-item combo gives a hand-calculated score |
 | 6 | `choice` nodes, policies, the `Module` trait, `table` and `spatial` modules | `shop` and `target` run; `spatial` matches the closed-form hit rate for a centred circle, both continuous and banded; a test crate outside the engine registers its own module and runs it from config |
-| 7 | Parallel runner, campaigns, metrics, CLI output (text and JSON), progress bar | Win rate has a confidence interval; quantiles, end reasons, loss margin and runs until first win are reported; `mcb trace` explains one run; `tower` win rates match the independent script (about 11% for `big_spender`); a generated large game runs as a stress test and its speed is recorded here |
+| 7 | Parallel runner, campaigns, metrics, CLI output (text and JSON), progress bar | Win rate has a confidence interval; quantiles, end reasons, loss margin and runs until first win are reported; `mcb trace` explains one run; `tower` win rates match the independent script (about 11.3% for `big_spender`, and 2.1% for `random`, which is the one that stacks statuses); a generated large game runs as a stress test and its speed is recorded here |
 | 8 | Balatro example: economy and shop | Checks in the next section pass |
 | 9 | Balatro example: poker module and full runs | Checks in the next section pass; speed is measured and recorded here |
 

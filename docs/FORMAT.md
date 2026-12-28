@@ -51,9 +51,15 @@ A modifier has an `event`, an optional `if`, and a `do` list of effects. Inside 
 
 ## Statuses file
 
-Each status has `modifiers` and `expires: { after: 2, event: fight_end }`. Gaining a
-status that is already held resets its count; it does not stack. A status reacts to an
-event before that event counts towards its expiry.
+Each status has `modifiers` and `expires: { after: 2, event: fight_end }`.
+
+- **Statuses stack.** Each gain adds a stack with its own countdown. Gaining a
+  three-round status in round 1 and again in round 2 gives two stacks in rounds 2 and 3,
+  and one in rounds 1 and 4.
+- Modifiers run once per stack, oldest first. Two stacks of `add: damage, by: 1` add 2,
+  but two stacks of `set: mult, to: "mult * 2"` multiply by 4.
+- Only stacks held when an event is raised react to it and count it. A stack reacts
+  before the event counts towards its expiry, so its last event still has its effect.
 
 ## Effects
 
@@ -62,11 +68,11 @@ event before that event counts towards its expiry.
 | `{ set: mult, to: "mult * 2" }` | Replace a variable |
 | `{ add: gold, by: 2 }` | Add to a number variable |
 | `{ emit: strike }` | Raise an event |
-| `{ gain: focused }` | Gain a status |
+| `{ gain: focused }` | Add one stack of a status |
 | `{ move: item, to: owned }` | Move the picked item. Only allowed in a `pick` node's `do` |
 
 When an event is raised, items react first (collections in declared order, then item
-order, then modifier order), then statuses, then metrics are recorded.
+order, then modifier order), then statuses (oldest stack first), then metrics are recorded.
 
 ## Graph files
 
