@@ -1,9 +1,10 @@
 //! JSON Schemas (draft-07) that carry a project's own names, so that an editor
 //! can offer them.
 
+use indexmap::IndexSet;
 use serde_json::{Map, Value as Json, json};
 
-use crate::check::{choice_nodes, outcomes};
+use crate::check::{Place, choice_nodes, outcomes};
 use crate::formula::{Parameter, Registry};
 use crate::load::reader::{FUNCTIONS, RESERVED, valid_name};
 use crate::load::state::usable;
@@ -60,7 +61,7 @@ pub(crate) fn generate(project: &Project, modules: &Modules) -> Vec<SchemaFile> 
     let files = &project.files;
     let mut schemas = vec![
         file("game", vec!["game.yaml".into()], game(&names)),
-        file("state", files.state.clone(), state()),
+        file("state", files.state.clone(), state(&names)),
         file("items", files.items.clone(), items(&names)),
         file("statuses", files.statuses.clone(), statuses(&names)),
         file("policies", files.policies.clone(), policies(project)),
@@ -96,6 +97,9 @@ struct Names<'a> {
     variables: Vec<&'a str>,
     numbers: Vec<&'a str>,
     graphs: Vec<&'a str>,
+    items: Vec<&'a str>,
+    /// The ability names of all items.
+    abilities: Vec<&'a str>,
     modules: &'a Modules,
 }
 
@@ -113,6 +117,12 @@ impl<'a> Names<'a> {
             variables: usable(project.variables.keys()),
             numbers: usable(numbers),
             graphs: usable(project.graphs.keys()),
+            items: usable(project.items.keys()),
+            abilities: {
+                let items = project.items.values();
+                let abilities = items.flat_map(|item| item.abilities.keys());
+                usable(abilities.collect::<IndexSet<_>>().into_iter())
+            },
             modules,
         }
     }
@@ -178,6 +188,14 @@ fn by_type(kinds: Vec<Json>, types: &[&str], description: &str) -> Json {
 fn formula_names(definition: Json, description: &str) -> Json {
     let mut schema = named(definition, description);
     schema["propertyNames"]["not"] = json!({ "enum": RESERVED });
+    schema
+}
+
+/// Collections cannot be called `items`, which a draw takes to mean every item.
+fn collection_names(definition: Json) -> Json {
+    let mut schema = formula_names(definition, "Item collections.");
+    let taken: Vec<&str> = RESERVED.into_iter().chain(["items"]).collect();
+    schema["propertyNames"]["not"] = json!({ "enum": taken });
     schema
 }
 
@@ -263,7 +281,7 @@ fn game(names: &Names) -> Json {
     )
 }
 
-fn state() -> Json {
+fn state(names: &Names) -> Json {
     let lasts = json!({
         "enum": ["run", "campaign"],
         "description": "How long it persists; default run."
@@ -288,15 +306,29 @@ fn state() -> Json {
         object(properties, &required, "A variable.")
     };
     let start = |ty: &str| json!({ "type": ty, "description": "The initial value." });
-    let collection = or_empty(object(
+    let number_held = positive("How many it holds at first.");
+    let held: Map<String, Json> = names
+        .items
+        .iter()
+        .map(|item| ((*item).to_string(), number_held.clone()))
+        .collect();
+    let at_first = json!({
+        "type": ["object", "null"],
+        "description": "The items it holds at first, and how many of each.",
+        "properties": held,
+        "additionalProperties": false,
+    });
+    let mut collections = object(
         json!({
             "active": { "type": "boolean", "description": "Whether its items react to events; default false." },
             "capacity": positive("Maximum number of items."),
             "lasts": lasts,
+            "start": at_first,
         }),
         &[],
         "An ordered list of items.",
-    ));
+    );
+    collections = or_empty(collections);
     let table = json!({
         "type": ["object", "null"],
         "description": "A lookup from a number or text key to a number.",
@@ -317,7 +349,7 @@ fn state() -> Json {
                 ),
                 "State variables.",
             ),
-            "collections": formula_names(collection, "Item collections."),
+            "collections": collection_names(collections),
             "tables": formula_names(table, "Lookup tables, read as table[key]."),
         }),
         &[],
@@ -427,7 +459,7 @@ fn shape_schema(shape: &Shape) -> Json {
 }
 
 /// The effects allowed in a `do` list.
-fn effects(names: &Names, may_move: bool) -> Json {
+fn effects(names: &Names, place: Place) -> Json {
     let effect = |key: &str, subject: Json, other: Option<(&str, Json)>, description: &str| {
         let mut properties = Map::new();
         properties.insert(key.into(), subject);
@@ -468,15 +500,32 @@ fn effects(names: &Names, may_move: bool) -> Json {
     for module in each_module(modules) {
         kinds.push(module_use(module, json!({}), "Run a module."));
     }
-    if may_move {
+    if place == Place::Pick {
+        kinds.push(effect(
+            "use",
+            one_of(&names.abilities, "The ability of the picked item to run."),
+            None,
+            "Run an ability of the picked item.",
+        ));
+    }
+    let destination = || one_of(&names.collections, "The destination collection.");
+    if matches!(place, Place::Pick | Place::Ability) {
         kinds.push(effect(
             "move",
             json!({ "const": "item", "description": "The picked item." }),
-            Some((
-                "to",
-                one_of(&names.collections, "The destination collection."),
-            )),
+            Some(("to", destination())),
             "Move the picked item.",
+        ));
+    }
+    if place != Place::Modifier {
+        kinds.push(object(
+            json!({
+                "move": { "const": "all", "description": "Every item of a collection." },
+                "from": one_of(&names.collections, "The collection emptied."),
+                "to": destination(),
+            }),
+            &["move", "from", "to"],
+            "Move every item of a collection to the end of another.",
         ));
     }
     let mut effect = json!({ "anyOf": kinds });
@@ -494,7 +543,7 @@ fn modifiers(names: &Names) -> Json {
             json!({
                 "event": one_of(&names.events, "The event reacted to."),
                 "if": condition("React only when true."),
-                "do": effects(names, false),
+                "do": effects(names, Place::Modifier),
             }),
             &["event", "do"],
             "A reaction to an event.",
@@ -512,6 +561,17 @@ fn items(names: &Names) -> Json {
                 "Fixed values, read as item.name. A name has one type across items.",
             ),
             "modifiers": modifiers(names),
+            "abilities": named(
+                object(
+                    json!({
+                        "if": condition("Whether it can be used."),
+                        "do": effects(names, Place::Ability),
+                    }),
+                    &["do"],
+                    "What the item does when used.",
+                ),
+                "What the player can do with it, by name.",
+            ),
         }),
         &[],
         "An item.",
@@ -633,18 +693,22 @@ fn graph_schema(project: &Project, names: &Names, id: &str, graph: &Graph) -> Js
         "A case; the first match wins.",
     );
     let outcome = object(
-        json!({ "weight": weight(), "do": effects(names, false), "next": next() }),
+        json!({ "weight": weight(), "do": effects(names, Place::Node), "next": next() }),
         &["weight"],
         "A random outcome.",
     );
     let chosen = or_empty(object(
-        json!({ "do": effects(names, false), "next": next() }),
+        json!({ "do": effects(names, Place::Node), "next": next() }),
         &[],
         "An outcome the module may pick.",
     ));
+    let sources: Vec<&str> = ["items"]
+        .into_iter()
+        .chain(names.collections.iter().copied())
+        .collect();
     let draw = object(
         json!({
-            "from": { "const": "items" },
+            "from": one_of(&sources, "All the project's items, or a collection to take from."),
             "count": positive("How many to draw."),
             "into": one_of(&names.collections, "Emptied, then filled, unless keeping."),
             "exclude": list(
@@ -660,7 +724,7 @@ fn graph_schema(project: &Project, names: &Names, id: &str, graph: &Graph) -> Js
     let option = or_empty(object(
         json!({
             "if": condition("Whether the option is available."),
-            "do": effects(names, false),
+            "do": effects(names, Place::Node),
             "next": next(),
         }),
         &[],
@@ -684,7 +748,7 @@ fn graph_schema(project: &Project, names: &Names, id: &str, graph: &Graph) -> Js
     let mut kinds = vec![
         kind(
             "effect",
-            json!({ "do": effects(names, false), "next": next() }),
+            json!({ "do": effects(names, Place::Node), "next": next() }),
             &["do", "next"],
             "Runs effects.",
         ),
@@ -725,7 +789,7 @@ fn graph_schema(project: &Project, names: &Names, id: &str, graph: &Graph) -> Js
             "choice",
             json!({
                 "pick": pick,
-                "do": effects(names, true),
+                "do": effects(names, Place::Pick),
                 "next": node("The node after picking."),
                 "pass": node("The node when nothing is picked."),
             }),
@@ -736,7 +800,7 @@ fn graph_schema(project: &Project, names: &Names, id: &str, graph: &Graph) -> Js
             "end",
             json!({
                 "outcome": name("The outcome reported to the caller."),
-                "do": effects(names, false),
+                "do": effects(names, Place::Node),
             }),
             &[],
             "Ends the graph.",

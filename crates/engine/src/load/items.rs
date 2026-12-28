@@ -3,11 +3,12 @@
 use indexmap::IndexMap;
 
 use super::reader::{At, Reader};
-use crate::model::{Effect, Expires, Item, Modifier, Status, Value};
+use crate::model::{Ability, Effect, Expires, Item, Modifier, Status, Value};
+use crate::yaml::Yaml;
 
 pub(super) fn item(reader: &mut Reader, at: &At) -> Item {
     let mut item = Item::default();
-    let Some(fields) = reader.fields(at, &["tags", "attrs", "modifiers"]) else {
+    let Some(fields) = reader.fields(at, &["tags", "attrs", "modifiers", "abilities"]) else {
         return item;
     };
     if let Some(at) = fields.get("tags") {
@@ -33,7 +34,28 @@ pub(super) fn item(reader: &mut Reader, at: &At) -> Item {
     if let Some(at) = fields.get("modifiers") {
         item.modifiers = modifiers(reader, &at);
     }
+    if let Some(at) = fields.get("abilities") {
+        for (name, at) in reader.names(&at) {
+            if let Some(ability) = ability(reader, &at) {
+                item.abilities.insert(name, ability);
+            }
+        }
+    }
     item
+}
+
+fn ability(reader: &mut Reader, at: &At) -> Option<Ability> {
+    let fields = reader.fields(at, &["if", "do"])?;
+    let condition = fields.get("if").and_then(|at| reader.condition(&at));
+    let effects = reader
+        .required(&fields, "do")
+        .map(|at| effects(reader, &at))
+        .unwrap_or_default();
+    Some(Ability {
+        origin: at.origin(),
+        condition,
+        effects,
+    })
 }
 
 pub(super) fn status(reader: &mut Reader, at: &At) -> Status {
@@ -101,7 +123,7 @@ fn modifiers(reader: &mut Reader, at: &At) -> Vec<Modifier> {
     modifiers
 }
 
-const KINDS: [&str; 6] = ["set", "add", "emit", "gain", "move", "module"];
+const KINDS: [&str; 7] = ["set", "add", "emit", "gain", "use", "move", "module"];
 
 /// A `do` list.
 pub(super) fn effects(reader: &mut Reader, at: &At) -> Vec<Effect> {
@@ -110,13 +132,16 @@ pub(super) fn effects(reader: &mut Reader, at: &At) -> Vec<Effect> {
 }
 
 fn effect(reader: &mut Reader, at: &At) -> Option<Effect> {
-    let all: Vec<&str> = KINDS.into_iter().chain(["to", "by", "with"]).collect();
+    let all: Vec<&str> = KINDS
+        .into_iter()
+        .chain(["to", "by", "with", "from"])
+        .collect();
     let fields = reader.fields(at, &all)?;
     let mut kinds = KINDS.into_iter().filter(|kind| fields.has(kind));
     let (Some(kind), None) = (kinds.next(), kinds.next()) else {
         reader.error(
             at,
-            "an effect has exactly one of set, add, emit, gain, move or module",
+            "an effect has exactly one of set, add, emit, gain, use, move or module",
         );
         return None;
     };
@@ -127,8 +152,11 @@ fn effect(reader: &mut Reader, at: &At) -> Option<Effect> {
         "module" => Some("with"),
         _ => None,
     };
-    for extra in ["to", "by", "with"] {
+    let all =
+        kind == "move" && matches!(fields.get(kind)?.node.value, Yaml::Text(ref t) if t == "all");
+    for extra in ["to", "by", "with", "from"] {
         if Some(extra) != other
+            && !(all && extra == "from")
             && let Some(at) = fields.get(extra)
         {
             reader.error(&at, format!("'{kind}' takes no '{extra}'"));
@@ -157,12 +185,26 @@ fn effect(reader: &mut Reader, at: &At) -> Option<Effect> {
         }
         "emit" => reader.reference(&subject).map(Effect::Emit),
         "gain" => reader.reference(&subject).map(Effect::Gain),
+        "use" => reader.reference(&subject).map(Effect::Use),
         "module" => reader
             .module_call(&subject, fields.get("with"))
             .map(Effect::Module),
+        _ if all => {
+            let from = reader
+                .required(&fields, "from")
+                .and_then(|at| reader.reference(&at));
+            let to = reader
+                .required(&fields, "to")
+                .and_then(|at| reader.reference(&at));
+            Some(Effect::MoveAll {
+                from: from?,
+                to: to?,
+            })
+        }
         _ => {
             if reader.text(&subject).is_some_and(|text| text != "item") {
-                reader.error(&subject, "only 'item', the picked item, can be moved");
+                let message = "only 'item', the picked item, or 'all' can be moved";
+                reader.error(&subject, message);
             }
             let at = reader.required(&fields, "to")?;
             reader.reference(&at).map(|to| Effect::Move { to })

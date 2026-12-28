@@ -1,0 +1,15 @@
+random: { type: random }
+attacker:
+  type: weighted
+  note: Plays the card that hits hardest, and takes the hardest-hitting reward.
+  scores:
+    fight.play: { pick: "item.punch", pass: "0" }
+    climb.reward: { pick: "item.punch", pass: "0" }
+careful:
+  type: weighted
+  note: Blocks first, until the foe's next strike is covered.
+  scores:
+    fight.play:
+      pick: "if(item.shield > 0 and block < foe_attack[fight] + turn, 100, item.punch)"
+      pass: "0"
+    climb.reward: { pick: "item.punch", pass: "0" }

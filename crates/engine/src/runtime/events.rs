@@ -23,7 +23,15 @@ impl<'g> Run<'g> {
             Effect::Emit { event, origin } => self.emit(*event, depth, origin),
             Effect::Gain { status } => self.gain(*status, depth),
             Effect::Module(call) => self.run_module(call, item, depth),
-            Effect::Move { from, to, origin } => self.move_picked(*from, *to, origin),
+            Effect::Move { to, origin } => {
+                let item = item.expect("only a picked item is moved");
+                self.move_picked(item, *to, origin)
+            }
+            Effect::MoveAll { from, to, origin } => self.move_all(*from, *to, origin),
+            Effect::Use { ability } => {
+                let item = item.expect("only a picked item is used");
+                self.use_ability(*ability, item, depth)
+            }
         }
     }
 

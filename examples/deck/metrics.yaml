@@ -1,0 +1,6 @@
+hp_left: { value: "hp", at: run_end }
+fights_won: { value: "if(foe <= 0, fight, fight - 1)", at: run_end }
+cards_owned:
+  value: "count(deck) + count(hand) + count(discard) + count(spent) + count(powers)"
+  at: run_end
+turns: { value: "turn", at: fight_end, by: "fight" }

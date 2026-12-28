@@ -173,6 +173,8 @@ pub struct Collection {
     pub capacity: Option<u32>,
     /// How long it persists.
     pub lasts: Lasts,
+    /// The items it holds at first, and how many of each, in file order.
+    pub start: Vec<(Ref, u32)>,
 }
 
 /// A key of a lookup table.
@@ -200,6 +202,19 @@ pub struct Item {
     pub attrs: IndexMap<String, (Scalar, Origin)>,
     /// Reactions to events.
     pub modifiers: Vec<Modifier>,
+    /// What it does when used, by name.
+    pub abilities: IndexMap<String, Ability>,
+}
+
+/// What an item does when the player uses it.
+#[derive(Debug)]
+pub struct Ability {
+    /// Where it is defined.
+    pub origin: Origin,
+    /// Whether it can be used.
+    pub condition: Option<Value>,
+    /// What it does.
+    pub effects: Vec<Effect>,
 }
 
 /// A reaction to an event.
@@ -243,6 +258,15 @@ pub enum Effect {
         /// The destination.
         to: Ref,
     },
+    /// Move every item of one collection to the end of another.
+    MoveAll {
+        /// The collection emptied.
+        from: Ref,
+        /// The destination.
+        to: Ref,
+    },
+    /// Run the picked item's ability of this name.
+    Use(Ref),
     /// Run a module and apply the effects it returns.
     Module(ModuleCall),
 }
@@ -344,6 +368,8 @@ pub enum NodeKind {
     },
     /// Draws items without replacement.
     Draw {
+        /// The collection drawn from; `None` means every item of the project.
+        from: Option<Ref>,
         /// How many to draw.
         count: u32,
         /// The collection drawn into.

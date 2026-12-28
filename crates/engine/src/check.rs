@@ -20,6 +20,56 @@ pub(crate) fn check(errors: &mut Vec<Error>, project: &Project, broken: &HashSet
     check.run();
 }
 
+/// Where a list of effects is, which decides what it may hold.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Place {
+    /// A modifier's `do`.
+    Modifier,
+    /// The `do` of a node, or of an outcome or option, other than a pick.
+    Node,
+    Pick,
+    Ability,
+}
+
+/// The effects that cannot be where they are, and why.
+pub(crate) fn misplaced(place: Place, effects: &[Effect]) -> Vec<(&Ref, &'static str)> {
+    let (mut moved, mut used) = (false, false);
+    let mut problems = Vec::new();
+    for effect in effects {
+        match effect {
+            Effect::Move { to } => {
+                if !matches!(place, Place::Pick | Place::Ability) {
+                    let message =
+                        "'move: item' is only allowed in a pick node's 'do' and in an ability";
+                    problems.push((to, message));
+                } else if moved {
+                    problems.push((to, "an item can only be moved once"));
+                }
+                moved = true;
+            }
+            Effect::MoveAll { from, to } => {
+                if place == Place::Modifier {
+                    let message = "'move: all' cannot be used in a modifier, which runs while \
+                                   collections are walked";
+                    problems.push((from, message));
+                } else if from.name == to.name {
+                    problems.push((to, "'from' and 'to' are the same collection"));
+                }
+            }
+            Effect::Use(name) => {
+                if place != Place::Pick {
+                    problems.push((name, "'use' is only allowed in a pick node's 'do'"));
+                } else if used {
+                    problems.push((name, "an item can only be used once"));
+                }
+                used = true;
+            }
+            _ => {}
+        }
+    }
+    problems
+}
+
 struct Check<'a> {
     errors: &'a mut Vec<Error>,
     project: &'a Project,
@@ -85,7 +135,11 @@ impl Check<'_> {
         }
         for item in project.items.values() {
             self.modifiers(&item.modifiers);
+            for ability in item.abilities.values() {
+                self.effects(&ability.effects, Place::Ability);
+            }
         }
+        self.starting_items();
         self.attribute_types();
         for status in project.statuses.values() {
             self.modifiers(&status.modifiers);
@@ -117,12 +171,45 @@ impl Check<'_> {
             if let Some(event) = &modifier.event {
                 self.event(event);
             }
-            self.effects(&modifier.effects, false);
+            self.effects(&modifier.effects, Place::Modifier);
         }
     }
 
-    fn effects(&mut self, effects: &[Effect], may_move: bool) {
-        let mut moved = false;
+    fn starting_items(&mut self) {
+        if !self.known(Kind::Items) {
+            return;
+        }
+        let project = self.project;
+        for collection in project.collections.values() {
+            for (item, _) in &collection.start {
+                let names = project.items.keys().map(String::as_str);
+                self.resolve(item, "item", names);
+            }
+        }
+    }
+
+    /// An ability that is used must be one that some item has.
+    fn ability(&mut self, name: &Ref) {
+        if self.known(Kind::Items) {
+            let items = self.project.items.values();
+            let names: IndexSet<&str> = items
+                .flat_map(|item| item.abilities.keys().map(String::as_str))
+                .collect();
+            let wanted = name.name.as_str();
+            if !names.contains(wanted) {
+                let hint = suggestion(wanted, names.iter().copied());
+                self.error(
+                    &name.origin,
+                    format!("no item has an ability '{wanted}'{hint}"),
+                );
+            }
+        }
+    }
+
+    fn effects(&mut self, effects: &[Effect], place: Place) {
+        for (at, message) in misplaced(place, effects) {
+            self.error(&at.origin, message);
+        }
         for effect in effects {
             match effect {
                 Effect::Set {
@@ -144,15 +231,12 @@ impl Check<'_> {
                         self.resolve(status, "status", names);
                     }
                 }
-                Effect::Move { to } => {
-                    if !may_move {
-                        self.error(&to.origin, "'move' is only allowed in a pick node's 'do'");
-                    } else if moved {
-                        self.error(&to.origin, "an item can only be moved once");
-                    }
-                    moved = true;
+                Effect::Move { to } => self.collection(to),
+                Effect::MoveAll { from, to } => {
+                    self.collection(from);
                     self.collection(to);
                 }
+                Effect::Use(name) => self.ability(name),
             }
         }
     }
@@ -236,26 +320,33 @@ impl Check<'_> {
     fn node(&mut self, node: &Node) {
         match &node.kind {
             NodeKind::Effect { effects, .. } | NodeKind::End { effects, .. } => {
-                self.effects(effects, false);
+                self.effects(effects, Place::Node);
             }
             NodeKind::Chance { outcomes, .. } => {
                 for outcome in outcomes.values() {
-                    self.effects(&outcome.effects, false);
+                    self.effects(&outcome.effects, Place::Node);
                 }
             }
             NodeKind::Choice { options, .. } => {
                 for option in options.values() {
-                    self.effects(&option.effects, false);
+                    self.effects(&option.effects, Place::Node);
                 }
             }
             NodeKind::Draw {
+                from,
                 count,
                 into,
                 exclude,
                 ..
             } => {
-                for collection in into.iter().chain(exclude) {
+                for collection in from.iter().chain(into).chain(exclude) {
                     self.collection(collection);
+                }
+                if let (Some(from), Some(into)) = (from, into)
+                    && from.name == into.name
+                {
+                    let message = "cannot draw from the collection drawn into";
+                    self.error(&from.origin, message);
                 }
                 if let Some(into) = into {
                     self.room(node, *count, into);
@@ -265,7 +356,7 @@ impl Check<'_> {
                 if let Some(from) = from {
                     self.collection(from);
                 }
-                self.effects(effects, true);
+                self.effects(effects, Place::Pick);
             }
             NodeKind::Call { graph, next } => {
                 if let Some(graph) = graph {

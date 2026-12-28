@@ -719,7 +719,11 @@ fn the_solver_reports_how_far_it_got() {
 /// from those a run starts with.
 fn replayed(trace: &Trace) -> (BTreeMap<String, Value>, BTreeMap<String, Vec<String>>) {
     let mut variables = BTreeMap::new();
-    let mut collections = BTreeMap::new();
+    let mut collections: BTreeMap<String, Vec<String>> = trace
+        .start
+        .iter()
+        .map(|(name, items)| (name.clone(), items.clone()))
+        .collect();
     for entry in trace.steps.iter().flat_map(|step| &step.events) {
         match &entry.what {
             What::Change { variable, from, to } => {
@@ -734,7 +738,9 @@ fn replayed(trace: &Trace) -> (BTreeMap<String, Value>, BTreeMap<String, Vec<Str
                 let held = collections.insert(collection.clone(), to.clone());
                 assert!(held.is_none_or(|held| held == *from), "{collection}");
             }
-            What::Draw { into, kept, items } => {
+            What::Draw {
+                into, kept, items, ..
+            } => {
                 let held = collections.entry(into.clone()).or_default();
                 held.truncate(*kept);
                 held.extend_from_slice(items);
@@ -791,6 +797,31 @@ fn a_trace_is_the_run_that_is_simulated() {
             for (collection, items) in collections {
                 let found: Vec<&str> = game.items(snapshot.state(), &collection).unwrap().collect();
                 assert_eq!(found, items, "run {number}: {collection}");
+            }
+        }
+    }
+}
+
+/// Abilities, moves of everything and draws from a pile among them.
+#[test]
+fn a_trace_of_the_deck_can_be_followed() {
+    let game = build(&example("deck").into_project().unwrap());
+    let collections = [
+        "deck", "hand", "discard", "spent", "rewards", "powers", "charms",
+    ];
+    for policy in ["random", "attacker", "careful"] {
+        let policy = game.policy(policy);
+        for number in 0..200 {
+            let trace = game.trace(policy, 4, number, NonZeroU64::MIN);
+            assert_eq!(trace.error, None);
+            let mut run = game.start(policy, 4, number);
+            run.finish().unwrap();
+            let state = run.snapshot().state();
+            let (_, held) = replayed(&trace);
+            for name in collections {
+                let found: Vec<&str> = game.items(state, name).unwrap().collect();
+                let followed = held.get(name).cloned().unwrap_or_default();
+                assert_eq!(found, followed, "run {number}: {name}");
             }
         }
     }

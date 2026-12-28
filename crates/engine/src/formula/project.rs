@@ -67,7 +67,12 @@ impl Walk<'_, '_> {
     fn run(&mut self) {
         let project = self.project;
         for (index, item) in project.items.values().enumerate() {
-            self.modifiers(&item.modifiers, Scope::Owner(ItemId(index)));
+            let scope = Scope::Owner(ItemId(index));
+            self.modifiers(&item.modifiers, scope);
+            for ability in item.abilities.values() {
+                self.condition(&ability.condition, scope);
+                self.effects(&ability.effects, scope);
+            }
         }
         for status in project.statuses.values() {
             self.modifiers(&status.modifiers, Scope::NoItem);
@@ -116,7 +121,11 @@ impl Walk<'_, '_> {
                 }
                 Effect::Add { by, .. } => self.value(by, scope, &Expected::Number),
                 Effect::Module(call) => self.module(call, Use::Effects, scope, &[]),
-                Effect::Emit(_) | Effect::Gain(_) | Effect::Move { .. } => {}
+                Effect::Emit(_)
+                | Effect::Gain(_)
+                | Effect::Move { .. }
+                | Effect::MoveAll { .. }
+                | Effect::Use(_) => {}
             }
         }
     }

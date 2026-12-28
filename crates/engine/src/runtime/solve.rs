@@ -12,7 +12,7 @@ use std::mem;
 use indexmap::IndexMap;
 
 use super::random::Dice;
-use super::run::{Open, Run, Snapshot};
+use super::run::{Open, Run, Snapshot, take_first};
 use super::{Draw, Game, NodeId};
 use crate::error::Error;
 use crate::formula::{ItemId, State};
@@ -204,7 +204,13 @@ impl Search<'_> {
                     self.unfinished += chance;
                     return Ok(());
                 }
-                self.draws(draw, &mut snapshot, &mut weights, room, chance)
+                match draw.from {
+                    Some(from) => {
+                        let mut pile = alike(&snapshot.state.collections[from], &weights);
+                        self.draws_from(draw, from, &mut snapshot, &mut pile, room, chance)
+                    }
+                    None => self.draws(draw, &mut snapshot, &mut weights, room, chance),
+                }
             }
         }
     }
@@ -237,6 +243,63 @@ impl Search<'_> {
         }
         Ok(())
     }
+
+    /// [`Search::draws`] from a collection. Copies of an item are followed
+    /// once, with their weights added, as they lead to the same states.
+    fn draws_from(
+        &mut self,
+        draw: &Draw,
+        from: usize,
+        snapshot: &mut Snapshot,
+        pile: &mut [Copies],
+        left: u32,
+        chance: f64,
+    ) -> Result<(), Unsolved> {
+        let weight = |copies: &Copies| copies.weight * f64::from(copies.left);
+        let total: f64 = pile.iter().map(weight).sum();
+        if left == 0 || total == 0.0 {
+            return self.reach(snapshot.clone(), chance);
+        }
+        for index in 0..pile.len() {
+            let share = chance * (weight(&pile[index]) / total);
+            if share == 0.0 {
+                continue;
+            }
+            let item = pile[index].item;
+            pile[index].left -= 1;
+            let place = take_first(&mut snapshot.state.collections[from], item);
+            snapshot.state.collections[draw.into].push(item);
+            self.draws_from(draw, from, snapshot, pile, left - 1, share)?;
+            snapshot.state.collections[draw.into].pop();
+            snapshot.state.collections[from].insert(place, item);
+            pile[index].left += 1;
+        }
+        Ok(())
+    }
+}
+
+/// The copies of one item in a collection being drawn from.
+struct Copies {
+    item: ItemId,
+    /// The weight of each.
+    weight: f64,
+    left: u32,
+}
+
+/// Groups what a collection holds by item, in order of first appearance.
+fn alike(held: &[ItemId], weights: &[f64]) -> Vec<Copies> {
+    let mut pile: Vec<Copies> = Vec::new();
+    for (&item, &weight) in held.iter().zip(weights) {
+        match pile.iter_mut().find(|copies| copies.item == item) {
+            Some(copies) => copies.left += 1,
+            None => pile.push(Copies {
+                item,
+                weight,
+                left: 1,
+            }),
+        }
+    }
+    pile
 }
 
 /// A run that rolls nothing.

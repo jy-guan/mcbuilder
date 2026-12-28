@@ -7,10 +7,11 @@
 
 use std::num::NonZeroU64;
 
+use indexmap::IndexMap;
 use serde::{Serialize, Serializer};
 
 use super::run::{Record, Run};
-use super::{Action, Formula, Game, Kind, NodeId, Pick, PolicyId};
+use super::{Action, Draw, Formula, Game, Kind, NodeId, Pick, PolicyId};
 use crate::error::Error;
 use crate::formula::{ItemId, State, Type};
 
@@ -25,6 +26,10 @@ pub struct Trace {
     /// the same player fails.
     pub run: u64,
     pub campaign: u64,
+    /// The collections that hold items as the run begins, without which the
+    /// changes to them cannot be followed.
+    #[serde(skip_serializing_if = "IndexMap::is_empty", serialize_with = "by_name")]
+    pub start: IndexMap<String, Vec<String>>,
     pub steps: Vec<Step>,
     /// The `end` node reached, unless the run failed.
     pub end: Option<String>,
@@ -39,6 +44,14 @@ fn message<S: Serializer>(error: &Option<Error>, serializer: S) -> Result<S::Ok,
         Some(error) => serializer.collect_str(error),
         None => serializer.serialize_none(),
     }
+}
+
+// `indexmap` is built without its own serde support.
+fn by_name<S: Serializer>(
+    map: &IndexMap<String, Vec<String>>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.collect_map(map)
 }
 
 /// One node run.
@@ -70,6 +83,10 @@ pub enum What {
     /// Items drawn, in order. They follow the first `kept` items of `into`,
     /// which is 0 if it was emptied.
     Draw {
+        /// The collection the items were taken out of, unless they are from
+        /// all the project's items. Its change follows.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        from: Option<String>,
         into: String,
         kept: usize,
         items: Vec<String>,
@@ -78,6 +95,9 @@ pub enum What {
     Event { event: String },
     /// An item reacts. What follows at a greater depth is its doing.
     Item { item: String },
+    /// An item's ability is used. What follows at a greater depth is its
+    /// doing.
+    Ability { item: String, ability: String },
     /// A stack of a status reacts.
     Status { status: String },
     /// A variable changed.
@@ -268,6 +288,21 @@ impl Run<'_> {
         self.log_enter(what);
     }
 
+    #[cold]
+    #[inline(never)]
+    pub(super) fn log_ability(&mut self, item: ItemId, ability: usize) {
+        let (name, _) = self
+            .game
+            .abilities
+            .get_index(ability)
+            .expect("its own ability");
+        let what = What::Ability {
+            item: self.game.item(item).name().to_string(),
+            ability: name.clone(),
+        };
+        self.log_enter(what);
+    }
+
     /// Before ended stacks are removed.
     #[cold]
     #[inline(never)]
@@ -291,19 +326,22 @@ impl Run<'_> {
         self.log_push(what);
     }
 
-    /// What was drawn into collection `into`, after the `kept` items it held.
+    /// What a draw added after the `kept` items that `into` held.
     #[cold]
     #[inline(never)]
-    pub(super) fn log_draw(&mut self, into: usize, kept: usize) {
-        let game = self.game;
+    pub(super) fn log_draw(&mut self, draw: &Draw, kept: usize) {
+        let (game, into) = (self.game, draw.into);
         let held = &self.snapshot.state.collections[into];
         let Some(log) = &mut self.log else { return };
         log.push(What::Draw {
+            from: draw.from.map(|from| game.collections[from].clone()),
             into: game.collections[into].clone(),
             kept,
             items: names(game, &held[kept..]),
         });
         log.last.collections[into].clone_from(held);
+        // What was taken out of the collection drawn from.
+        self.log_changes();
     }
 
     /// An outcome or option rolled from `weights`.
@@ -447,6 +485,14 @@ impl Game {
             depth: 0,
             last: traced.snapshot.state.clone(),
         }));
+        let held = traced.snapshot.state.collections.iter();
+        let start = self
+            .collections
+            .iter()
+            .zip(held)
+            .filter(|(_, held)| !held.is_empty())
+            .map(|(name, held)| (name.clone(), names(self, held)))
+            .collect();
         let mut steps = Vec::new();
         let mut error = None;
         while let Some(node) = traced.snapshot.position() {
@@ -472,6 +518,7 @@ impl Game {
             seed,
             run,
             campaign: campaign.get(),
+            start,
             steps,
             end: end.map(|end| self.name(end).1.to_string()),
             outcome: end.and_then(|end| self.outcome(end)).map(str::to_string),

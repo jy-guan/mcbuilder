@@ -1,4 +1,5 @@
-//! Choice nodes: what a policy makes of them, and moving the picked item.
+//! Choice nodes: what a policy makes of them, using the picked item, and moving
+//! items.
 //!
 //! A random policy leaves the choice open, to be rolled or followed like a
 //! chance. A weighted one takes it here, rolling nothing.
@@ -72,10 +73,13 @@ impl<'g> Run<'g> {
         let mut total = 1.0;
         for index in 0..held {
             let item = self.snapshot.state.collections[choice.from][index];
-            let available = match &choice.condition {
+            let mut available = match &choice.condition {
                 Some(condition) => self.value(condition, Some(item))? != 0.0,
                 None => true,
             };
+            if available && let Some(ability) = choice.uses {
+                available = self.usable(ability, item)?;
+            }
             let weight = f64::from(u8::from(available));
             self.weights.push(weight);
             total += weight;
@@ -131,34 +135,110 @@ impl<'g> Run<'g> {
             self.snapshot.node = choice.pass;
             return Ok(());
         };
-        self.picked = index;
+        self.place = choice.from;
         self.apply(&choice.effects, Some(item), 0)?;
         self.snapshot.node = choice.next;
         Ok(())
     }
 
-    /// Moves the picked item to the end of a collection. It is named by its
-    /// place, since a collection may hold the same item twice.
+    /// Whether `item` has this ability and its `if` is true.
+    fn usable(&self, ability: usize, item: ItemId) -> Result<bool, Error> {
+        let game: &'g Game = self.game;
+        Ok(match &game.abilities[ability][item.0] {
+            Some(ability) => match &ability.condition {
+                Some(condition) => self.value(condition, Some(item))? != 0.0,
+                None => true,
+            },
+            None => false,
+        })
+    }
+
+    /// Runs an ability of the picked item. Its `if` was worked out when the
+    /// item was offered.
+    pub(super) fn use_ability(
+        &mut self,
+        ability: usize,
+        item: ItemId,
+        depth: u32,
+    ) -> Result<(), Error> {
+        let game: &'g Game = self.game;
+        let (_, by_item) = game.abilities.get_index(ability).expect("its own ability");
+        let used = by_item[item.0]
+            .as_ref()
+            .expect("only items with it are offered");
+        if self.log.is_some() {
+            self.log_ability(item, ability);
+        }
+        self.apply(&used.effects, Some(item), depth)?;
+        if self.log.is_some() {
+            self.log_leave();
+        }
+        Ok(())
+    }
+
+    /// Moves the picked item to the end of a collection. Copies are alike, so
+    /// the first one is taken, and equal states stay equal.
     pub(super) fn move_picked(
+        &mut self,
+        item: ItemId,
+        to: usize,
+        origin: &Origin,
+    ) -> Result<(), Error> {
+        let from = self.place;
+        let held = &self.snapshot.state.collections[from];
+        let Some(index) = held.iter().position(|&other| other == item) else {
+            let message = format!(
+                "'{}' is no longer in '{}', where it was last put (a 'move: all' took it), \
+                 so it cannot be moved",
+                self.game.item(item).name(),
+                self.game.collections[from],
+            );
+            return Err(problem(origin, message));
+        };
+        if from != to {
+            self.fits(to, 1, "guard this with an 'if' on the pick", origin)?;
+        }
+        let collections = &mut self.snapshot.state.collections;
+        collections[from].remove(index);
+        collections[to].push(item);
+        self.place = to;
+        Ok(())
+    }
+
+    /// Moves everything in one collection to the end of another.
+    pub(super) fn move_all(
         &mut self,
         from: usize,
         to: usize,
         origin: &Origin,
     ) -> Result<(), Error> {
-        let collections = &mut self.snapshot.state.collections;
-        let capacity = self.game.capacities[to];
-        if let Some(capacity) = capacity
-            && from != to
-            && collections[to].len() >= capacity as usize
-        {
-            let name = &self.game.collections[to];
-            let message = format!(
-                "'{name}' is full: it holds at most {capacity}; guard this with an 'if' on the pick"
-            );
-            return Err(problem(origin, message));
+        let number = self.snapshot.state.collections[from].len();
+        self.fits(to, number, "nothing was moved", origin)?;
+        // Flushed on both sides, so that a trace shows it where it happens.
+        if self.log.is_some() {
+            self.log_changes();
         }
-        let item: ItemId = collections[from].remove(self.picked);
-        collections[to].push(item);
+        let collections = &mut self.snapshot.state.collections;
+        let mut moved = std::mem::take(&mut collections[from]);
+        collections[to].append(&mut moved);
+        // Put back for the memory it has set aside.
+        collections[from] = moved;
+        if self.log.is_some() {
+            self.log_changes();
+        }
         Ok(())
+    }
+
+    /// Fails if `number` more items do not fit in a collection.
+    fn fits(&self, to: usize, number: usize, then: &str, origin: &Origin) -> Result<(), Error> {
+        let held = self.snapshot.state.collections[to].len();
+        match self.game.capacities[to] {
+            Some(capacity) if held + number > capacity as usize => {
+                let name = &self.game.collections[to];
+                let message = format!("'{name}' is full: it holds at most {capacity}; {then}");
+                Err(problem(origin, message))
+            }
+            _ => Ok(()),
+        }
     }
 }

@@ -259,3 +259,29 @@ fn a_reader_that_goes_away_ends_the_program_quietly() {
     drop(child.stderr.take());
     assert_eq!(child.wait().unwrap().code(), Some(1));
 }
+
+#[test]
+fn a_trace_shows_starting_items_abilities_and_piles() {
+    let arguments = ["trace", "--policy", "careful"];
+    let output = mcb(&arguments, "deck");
+    let shown = text(&output.stdout);
+    for part in [
+        "At the start:\n   deck: [jab, ",
+        "item guard uses play",
+        "draw from deck into hand: [",
+        "draw from deck, adding to hand: [",
+    ] {
+        assert!(shown.contains(part), "{part}");
+    }
+    let trace = json(&[&arguments[..], &["--json"]].concat(), "deck");
+    assert_eq!(trace["start"]["charms"][0], "ring");
+    let events: Vec<&Value> = trace["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|step| step["events"].as_array().unwrap())
+        .collect();
+    let of = |kind: &str| events.iter().find(|event| event["type"] == kind).unwrap();
+    assert_eq!(of("draw")["from"], "deck");
+    assert_eq!(of("ability")["ability"], "play");
+}

@@ -4,7 +4,7 @@ mcbuilder is a general tool for modelling games of chance and choice. You author
 a small graph of events. The tool simulates it many times, then shows the results
 as an explorable probability tree and as aggregate statistics.
 
-Status: **milestone 1 in progress. Steps 0 to 8 are done; step 9 is next.**
+Status: **milestone 1 in progress. Steps 0 to 8a are done; step 8b is next.**
 
 ## Principles
 
@@ -148,10 +148,8 @@ To revisit:
   1.7 GB of memory. The default of 5 million states is enough for the other two.
 - Milestone 4: a module cannot check its own fixed numbers when a project is loaded, so
   `radius: -1` or a polygon with two corners is an error only when the node runs.
-- Step 8 found these awkward for a real game. Each needs a second, unrelated example before
-  the format changes: a formula cannot ask for one particular item, so each combo needs a
-  tag; an item has no numbers of its own, so a joker that grows uses a variable, which works
-  only while it can be owned once; a collection cannot start with items in it.
+- A formula cannot ask for one particular item, so each combo needs a tag. This needs a
+  second, unrelated example before the format changes.
 
 ### Choosing a target, then sampling around it
 
@@ -230,6 +228,8 @@ One commit per step, made only when its check passes.
 | 6 | `choice` nodes, `pick` and `move`, policies, `table` and `spatial` modules for chance nodes | `shop` and `target` run; `spatial` matches the closed-form hit rate for a centred circle, both continuous and banded; a test crate outside the engine registers its own module and runs it from config |
 | 7 | Parallel runner, campaigns, metrics, CLI output (text and JSON), progress bar | Win rate has a confidence interval; quantiles, end reasons, loss margin and runs until first win are reported; `mcb trace` explains one run; `tower` win rates match the exact ones above; a generated large game runs as a stress test and its speed is recorded here |
 | 8 | Balatro example: economy and shop | Checks in the next section pass |
+| 8a | Items with abilities, collections that start with items, drawing from a collection and moving all of one | A `deck` example matches a separate simulation; the solver agrees with hand calculations on piles with copies |
+| 8b | Counters that belong to each copy of an item | A charm that acts on every third attack; Balatro's growing jokers use counters and give the same results as before |
 | 9 | Balatro example: poker module and full runs | Checks in the next section pass; speed is measured and recorded here |
 
 **Policies in milestone 1:** `random`, and `weighted`, which picks the option with

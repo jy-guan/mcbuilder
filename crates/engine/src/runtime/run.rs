@@ -108,8 +108,8 @@ pub struct Run<'g> {
     pub(super) counted: Vec<usize>,
     /// Room for the stacks shown to a stacking module.
     pub(super) views: Vec<StackView>,
-    /// Where the item being picked is in its collection.
-    pub(super) picked: usize,
+    /// The collection that the picked item was last put in.
+    pub(super) place: usize,
     /// Room for the entries of a chance module.
     pub(super) values: Vec<f64>,
     /// What the metrics have recorded in this run.
@@ -160,7 +160,7 @@ impl Game {
             dice: Dice::Unused,
             counted: Vec::new(),
             views: Vec::new(),
-            picked: 0,
+            place: 0,
             values: Vec::new(),
             records: Vec::new(),
             recording: true,
@@ -307,7 +307,7 @@ impl<'g> Run<'g> {
                 let kept = self.snapshot.state.collections[draw.into].len();
                 self.draw(draw, &mut stream);
                 if self.log.is_some() {
-                    self.log_draw(draw.into, kept);
+                    self.log_draw(draw, kept);
                 }
             }
             Open::Pick(choice, total) => {
@@ -325,6 +325,9 @@ impl<'g> Run<'g> {
     /// Draws from the items whose weights are in `weights`.
     #[inline(never)]
     fn draw(&mut self, draw: &Draw, stream: &mut Stream) {
+        if let Some(from) = draw.from {
+            return self.draw_from(draw, from, stream);
+        }
         for _ in 0..self.room(draw) {
             // Added up afresh, so that rounding does not build up.
             let total: f64 = self.weights.iter().sum();
@@ -334,6 +337,29 @@ impl<'g> Run<'g> {
             let picked = pick(&self.weights, total, stream.next_f64());
             self.weights[picked] = 0.0;
             self.snapshot.state.collections[draw.into].push(ItemId(picked));
+        }
+        self.snapshot.node = draw.next;
+    }
+
+    /// Draws from the copies in collection `from`, whose weights are in
+    /// `weights`, and takes them out of it.
+    fn draw_from(&mut self, draw: &Draw, from: usize, stream: &mut Stream) {
+        let kept = self.snapshot.state.collections[draw.into].len();
+        for _ in 0..self.room(draw) {
+            let total: f64 = self.weights.iter().sum();
+            if total == 0.0 {
+                break;
+            }
+            let picked = pick(&self.weights, total, stream.next_f64());
+            self.weights[picked] = 0.0;
+            let item = self.snapshot.state.collections[from][picked];
+            self.snapshot.state.collections[draw.into].push(item);
+        }
+        // Taken out afterwards, so that `weights` keeps matching the places.
+        let collections = &mut self.snapshot.state.collections;
+        for index in kept..collections[draw.into].len() {
+            let item = collections[draw.into][index];
+            take_first(&mut collections[from], item);
         }
         self.snapshot.node = draw.next;
     }
@@ -519,7 +545,8 @@ impl<'g> Run<'g> {
     }
 
     /// Empties the collection a draw fills, unless it keeps it, then fills
-    /// `weights` with the weight of each item, which is 0 for one that cannot
+    /// `weights` with the weight of each item that could be drawn: every item,
+    /// or each place in the collection drawn from. It is 0 for one that cannot
     /// be drawn.
     #[inline(never)]
     fn weigh_items(&mut self, node: NodeId, draw: &Draw) -> Result<(), Error> {
@@ -533,8 +560,16 @@ impl<'g> Run<'g> {
         }
         self.weights.clear();
         let mut total = 0.0;
-        for item in (0..self.game.items.len()).map(ItemId) {
+        let candidates = match draw.from {
+            Some(from) => self.snapshot.state.collections[from].len(),
+            None => self.game.items.len(),
+        };
+        for candidate in 0..candidates {
             let held = &self.snapshot.state.collections;
+            let item = match draw.from {
+                Some(from) => held[from][candidate],
+                None => ItemId(candidate),
+            };
             let excluded = draw.exclude.iter().any(|&c| held[c].contains(&item));
             let weight = match &draw.weight {
                 _ if excluded => 0.0,
@@ -566,6 +601,14 @@ impl<'g> Run<'g> {
         self.snapshot.node = outcome.next;
         Ok(())
     }
+}
+
+/// Removes the first copy of an item, which must be there.
+pub(super) fn take_first(held: &mut Vec<ItemId>, item: ItemId) -> usize {
+    let index = held.iter().position(|&other| other == item);
+    let index = index.expect("a copy of the item");
+    held.remove(index);
+    index
 }
 
 pub(crate) fn env(state: &State, item: Option<ItemId>) -> Env<'_> {

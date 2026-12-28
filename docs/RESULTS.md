@@ -117,4 +117,7 @@ the `share` of runs that it covers. Each policy also has `states`, the number fo
 `unfinished`, the chance of passing the step limit.
 
 `trace` prints `project`, `policy`, `seed`, `run`, `campaign`, `steps` (a list, each with its
-`node` and `events` in the order they happened), `end`, `outcome` and `error`.
+`node` and `events` in the order they happened), `end`, `outcome` and `error`. If some
+collections hold items as the run begins, `start` lists them. An item's ability that is used
+is an event of type `ability`, and a draw from a collection names it in `from`, followed by
+the change to it.

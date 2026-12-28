@@ -3,10 +3,10 @@
 use indexmap::{IndexMap, IndexSet};
 
 use super::{
-    Action, Change, Draw, Effect, EndOutcome, Event, Formula, Game, Item, Kind, Metric,
+    Ability, Action, Change, Draw, Effect, EndOutcome, Event, Formula, Game, Item, Kind, Metric,
     ModuleChance, Node, NodeId, Outcome, Pick, Policy, Reaction, Return, Scores, Status, random,
 };
-use crate::check::outcomes;
+use crate::check::{Place, misplaced, outcomes};
 use crate::error::Error;
 use crate::formula::{CompiledCall, Compiler, Expected, ItemId, Registry, Scope};
 use crate::model::{self, CallNext, Lasts, NodeKind, Origin, Project, Ref, Value, VarType};
@@ -22,6 +22,7 @@ impl Game {
             project,
             compiler: Compiler::new(project, registry),
             graphs: IndexMap::new(),
+            abilities: IndexMap::new(),
             errors: Vec::new(),
         };
         builder.index_graphs();
@@ -43,6 +44,8 @@ struct Builder<'a> {
     project: &'a Project,
     compiler: Compiler<'a>,
     graphs: IndexMap<&'a str, Graph<'a>>,
+    /// Each ability name, with what each item does under it.
+    abilities: IndexMap<String, Vec<Option<Ability>>>,
     errors: Vec<Error>,
 }
 
@@ -149,6 +152,7 @@ impl<'a> Builder<'a> {
                 limit: project.limits.steps,
                 event_depth: project.limits.event_depth,
                 items,
+                abilities: self.abilities,
                 collections: project.collections.keys().cloned().collect(),
                 capacities: project.collections.values().map(|c| c.capacity).collect(),
                 active: (0..)
@@ -208,12 +212,32 @@ impl<'a> Builder<'a> {
         let project = self.project;
         let count = project.items.len();
         let mut items = Vec::with_capacity(count);
+        for name in project
+            .items
+            .values()
+            .flat_map(|item| item.abilities.keys())
+        {
+            let none = || std::iter::repeat_with(|| None).take(count).collect();
+            self.abilities.entry(name.clone()).or_insert_with(none);
+        }
         for (index, (name, item)) in project.items.iter().enumerate() {
             let scope = Scope::Owner(ItemId(index));
             for (event, reaction) in self.reactions(&item.modifiers, scope, events) {
                 let reactions = &mut events[event].items;
                 reactions.resize_with(count, Vec::new);
                 reactions[index].push(reaction);
+            }
+            for (name, ability) in &item.abilities {
+                let condition = match &ability.condition {
+                    Some(value) => self
+                        .scoped(value, scope, &Expected::Boolean, &ability.origin)
+                        .map(Some),
+                    None => Some(None),
+                };
+                let effects = self.effects(&ability.effects, scope, Place::Ability);
+                if let (Some(condition), Some(effects)) = (condition, effects) {
+                    self.abilities[name.as_str()][index] = Some(Ability { condition, effects });
+                }
             }
             let attrs = item.attrs.iter();
             items.push(Item {
@@ -303,7 +327,7 @@ impl<'a> Builder<'a> {
                     .map(Some),
                 None => Some(None),
             };
-            let effects = self.effects(&modifier.effects, scope);
+            let effects = self.effects(&modifier.effects, scope, Place::Modifier);
             if let (Some(event), Some(condition), Some(effects)) = (event, condition, effects) {
                 reactions.push((event, Reaction { condition, effects }));
             }
@@ -495,7 +519,7 @@ impl<'a> Builder<'a> {
         let place = &node.origin;
         match &node.kind {
             NodeKind::Effect { effects, next } => {
-                let effects = self.effects(effects, Scope::NoItem);
+                let effects = self.effects(effects, Scope::NoItem, Place::Node);
                 let next = self.link(id, next.as_ref(), place);
                 Some(Action::Effect {
                     effects: effects?,
@@ -535,10 +559,11 @@ impl<'a> Builder<'a> {
                 });
                 Some(Action::End {
                     outcome,
-                    effects: self.effects(effects, Scope::NoItem)?,
+                    effects: self.effects(effects, Scope::NoItem, Place::Node)?,
                 })
             }
             NodeKind::Draw {
+                from,
                 count,
                 into,
                 exclude,
@@ -552,6 +577,10 @@ impl<'a> Builder<'a> {
                         self.report(place, "missing 'into'");
                         None
                     }
+                };
+                let from = match from {
+                    Some(from) => self.collection(from).map(Some),
+                    None => Some(None),
                 };
                 let exclude: Vec<_> = exclude.iter().map(|c| self.collection(c)).collect();
                 let weight = match weight {
@@ -568,6 +597,7 @@ impl<'a> Builder<'a> {
                 };
                 let next = self.link(id, next.as_ref(), place);
                 Some(Action::Draw(Draw {
+                    from: from?,
                     count: *count,
                     into: into?,
                     exclude: exclude.into_iter().collect::<Option<_>>()?,
@@ -597,12 +627,17 @@ impl<'a> Builder<'a> {
                         .map(Some),
                     None => Some(None),
                 };
-                let effects = self.pick_effects(effects, from);
+                let used = effects.iter().find_map(|effect| match effect {
+                    model::Effect::Use(name) => self.abilities.get_index_of(&name.name),
+                    _ => None,
+                });
+                let effects = self.effects(effects, Scope::AnyItem, Place::Pick);
                 let next = self.link(id, next.as_ref(), place);
                 let pass = self.link(id, pass.as_ref(), place);
                 Some(Action::Pick(Box::new(Pick {
                     from: from?,
                     condition: condition?,
+                    uses: used,
                     effects: effects?,
                     next: next?,
                     pass: pass?,
@@ -674,7 +709,7 @@ impl<'a> Builder<'a> {
         next: Option<&Ref>,
         default: Option<NodeId>,
     ) -> Option<Outcome> {
-        let effects = self.effects(effects, Scope::NoItem);
+        let effects = self.effects(effects, Scope::NoItem, Place::Node);
         let next = match (next, default) {
             (None, Some(default)) => Some(default),
             (own, _) => self.link(id, own, place),
@@ -719,36 +754,6 @@ impl<'a> Builder<'a> {
             conditions,
             options,
         })
-    }
-
-    /// The `do` of a pick node, the one place an item can be moved, and only
-    /// once.
-    fn pick_effects(
-        &mut self,
-        effects: &[model::Effect],
-        from: Option<usize>,
-    ) -> Option<Vec<Effect>> {
-        let mut moved = false;
-        let built: Vec<_> = effects
-            .iter()
-            .map(|effect| {
-                let model::Effect::Move { to } = effect else {
-                    return self.effect(effect, Scope::AnyItem);
-                };
-                if moved {
-                    self.report(&to.origin, "an item can only be moved once");
-                    return None;
-                }
-                moved = true;
-                let to_index = self.collection(to);
-                Some(Effect::Move {
-                    from: from?,
-                    to: to_index?,
-                    origin: to.origin.clone(),
-                })
-            })
-            .collect();
-        built.into_iter().collect()
     }
 
     fn call(
@@ -850,12 +855,22 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn effects(&mut self, effects: &[model::Effect], scope: Scope) -> Option<Vec<Effect>> {
+    fn effects(
+        &mut self,
+        effects: &[model::Effect],
+        scope: Scope,
+        place: Place,
+    ) -> Option<Vec<Effect>> {
+        let misplaced = misplaced(place, effects);
+        for (at, message) in &misplaced {
+            self.report(&at.origin, *message);
+        }
         let built: Vec<_> = effects
             .iter()
             .map(|effect| self.effect(effect, scope))
             .collect();
-        built.into_iter().collect()
+        let built: Option<Vec<Effect>> = built.into_iter().collect();
+        built.filter(|_| misplaced.is_empty())
     }
 
     fn effect(&mut self, effect: &model::Effect, scope: Scope) -> Option<Effect> {
@@ -893,8 +908,26 @@ impl<'a> Builder<'a> {
                 return Some(Effect::Module(Box::new(call)));
             }
             model::Effect::Move { to } => {
-                self.report(&to.origin, "'move' is only allowed in a pick node's 'do'");
-                return None;
+                return Some(Effect::Move {
+                    to: self.collection(to)?,
+                    origin: to.origin.clone(),
+                });
+            }
+            model::Effect::MoveAll { from, to } => {
+                let (from_index, to_index) = (self.collection(from), self.collection(to));
+                return Some(Effect::MoveAll {
+                    from: from_index?,
+                    to: to_index?,
+                    origin: to.origin.clone(),
+                });
+            }
+            model::Effect::Use(name) => {
+                let found = self.abilities.get_index_of(&name.name);
+                if found.is_none() {
+                    let message = format!("no item has an ability '{}'", name.name);
+                    self.report(&name.origin, message);
+                }
+                return Some(Effect::Use { ability: found? });
             }
         };
         let Some((index, _, target)) = self.project.variables.get_full(&variable.name) else {

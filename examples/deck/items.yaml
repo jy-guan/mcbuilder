@@ -1,0 +1,75 @@
+jab:
+  tags: [card]
+  attrs: { cost: 1, rarity: basic, punch: 6, shield: 0 }
+  abilities:
+    play:
+      if: "item.cost <= energy"
+      do:
+        - { add: energy, by: "-item.cost" }
+        - { add: foe, by: -6 }
+        - { emit: jab_played }
+
+guard:
+  tags: [card]
+  attrs: { cost: 1, rarity: basic, punch: 1, shield: 5 }
+  abilities:
+    play:
+      if: "item.cost <= energy"
+      do:
+        - { add: energy, by: "-item.cost" }
+        - { add: block, by: 5 }
+
+heavy:
+  tags: [card]
+  attrs: { cost: 2, rarity: uncommon, punch: 14, shield: 0 }
+  abilities:
+    play:
+      if: "item.cost <= energy"
+      do:
+        - { add: energy, by: "-item.cost" }
+        - { add: foe, by: -14 }
+
+quick:
+  tags: [card]
+  attrs: { cost: 0, rarity: common, punch: 2, shield: 3 }
+  abilities:
+    play:
+      if: "item.cost <= energy"
+      do:
+        - { add: energy, by: "-item.cost" }
+        - { add: block, by: 3 }
+        - { add: to_draw, by: 1 }
+
+sharpen:
+  note: Stays in play, and makes every jab hit harder.
+  tags: [card]
+  attrs: { cost: 1, rarity: uncommon, punch: 8, shield: 0 }
+  abilities:
+    play:
+      if: "item.cost <= energy"
+      do:
+        - { add: energy, by: "-item.cost" }
+        - { move: item, to: powers }
+  modifiers:
+    - event: jab_played
+      do: [{ add: foe, by: -3 }]
+
+last_stand:
+  note: A big hit, once per fight.
+  tags: [card]
+  attrs: { cost: 1, rarity: rare, punch: 20, shield: 0 }
+  abilities:
+    play:
+      if: "item.cost <= energy"
+      do:
+        - { add: energy, by: "-item.cost" }
+        - { add: foe, by: -20 }
+        - { move: item, to: spent }
+
+ring:
+  note: One more card on the first turn of each fight.
+  tags: [charm]
+  modifiers:
+    - event: turn_start
+      if: "turn == 1"
+      do: [{ add: to_draw, by: 1 }]

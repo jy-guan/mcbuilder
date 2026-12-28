@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use crate::common::{build, close, example};
 
-const EXAMPLES: [&str; 5] = ["coinflip", "tower", "shop", "target", "balatro"];
+const EXAMPLES: [&str; 6] = ["coinflip", "tower", "shop", "target", "deck", "balatro"];
 
 fn game(name: &str) -> Game {
     build(&example(name).into_project().unwrap())
@@ -126,6 +126,37 @@ fn every_example_passes_its_own_schemas() {
             );
         }
     }
+}
+
+#[test]
+fn schemas_offer_the_names_of_items_and_abilities() {
+    let loaded = example("deck");
+    let fails = |file: &str, from: &str, to: &str| {
+        let good = read("deck", file);
+        assert!(good.contains(from), "{from}");
+        let text = good.replacen(from, to, 1);
+        assert!(!passes(&loaded, file, &text), "{to:?} passed");
+    };
+    fails("state.yaml", "jab: 4", "jap: 4");
+    fails("state.yaml", "jab: 4", "jab: 0");
+    fails("state.yaml", "  spent:", "  items:");
+    let fight = "graphs/fight.yaml";
+    fails(fight, "use: play", "use: plan");
+    fails(fight, "from: deck", "from: dock");
+    fails(fight, "from: discard", "from: dis");
+    fails(fight, "move: all", "move: some");
+    fails(
+        fight,
+        "[{ move: all, from: discard, to: deck }]",
+        "[{ use: play }]",
+    );
+    fails("items.yaml", "to: powers", "to: power");
+    fails("items.yaml", "{ add: block, by: 5 }", "{ use: play }");
+    fails(
+        "items.yaml",
+        "do: [{ add: foe, by: -3 }]",
+        "do: [{ move: all, from: deck, to: hand }]",
+    );
 }
 
 #[test]

@@ -428,13 +428,19 @@ fn entry(what: &What) -> String {
         What::Chance { options, picked } => decision("chance", options, picked),
         What::Choice { options, picked } => decision("choice", options, picked),
         What::Draw {
+            from,
             into,
-            kept: 0,
+            kept,
             items,
-        } => format!("draw into {into}: {}", list(items)),
-        What::Draw { into, items, .. } => format!("draw, adding to {into}: {}", list(items)),
+        } => {
+            let from = from.as_ref().map(|from| format!(" from {from}"));
+            let from = from.unwrap_or_default();
+            let how = if *kept == 0 { " into" } else { ", adding to" };
+            format!("draw{from}{how} {into}: {}", list(items))
+        }
         What::Event { event } => format!("event {event}"),
         What::Item { item } => format!("item {item}"),
+        What::Ability { item, ability } => format!("item {item} uses {ability}"),
         What::Status { status } => format!("status {status}"),
         What::Change { variable, from, to } => {
             format!("{variable}: {} -> {}", group(from), group(to))
@@ -465,6 +471,12 @@ pub(crate) fn trace(trace: &Trace) -> String {
         out.push_str(&format!(", campaigns of {}", count(trace.campaign)));
     }
     out.push('\n');
+    if !trace.start.is_empty() {
+        out.push_str("\nAt the start:\n");
+        for (collection, items) in &trace.start {
+            out.push_str(&format!("   {collection}: {}\n", list(items)));
+        }
+    }
     for (number, step) in trace.steps.iter().enumerate() {
         out.push_str(&format!("\n{}. {}\n", number + 1, step.node));
         for event in &step.events {

@@ -3,8 +3,12 @@
 use std::collections::HashMap;
 
 use super::reader::{At, Reader, valid_name};
-use crate::model::{Collection, Lasts, Project, Scalar, Table, TableKey, VarType, Variable};
+use crate::model::{Collection, Lasts, Project, Ref, Scalar, Table, TableKey, VarType, Variable};
 use crate::yaml::{Yaml, line_of};
+
+/// The most items a collection can start with. Every run gets its own copy, so a
+/// mistyped number could use up all the memory.
+const MOST_AT_FIRST: u64 = 10_000;
 
 /// Where each variable, collection and table was declared. The three share the
 /// syntax of formulas, so they share names.
@@ -24,6 +28,11 @@ pub(super) fn read(reader: &mut Reader, root: &At, project: &mut Project, declar
         };
         for (name, at) in reader.names(&at) {
             reader.check_reserved(&at, &name, kind);
+            if kind == "collection" && name == "items" {
+                let message = "a collection cannot be called 'items', which a draw takes to mean \
+                               every item";
+                reader.error(&at, message);
+            }
             if let Some((other, file)) = declared.get(&name) {
                 let message = format!("'{name}' is already a {other} in {file}");
                 reader.error(&at, message);
@@ -140,8 +149,9 @@ fn collection(reader: &mut Reader, at: &At) -> Collection {
         active: false,
         capacity: None,
         lasts: Lasts::Run,
+        start: Vec::new(),
     };
-    let Some(fields) = reader.fields(at, &["active", "capacity", "lasts"]) else {
+    let Some(fields) = reader.fields(at, &["active", "capacity", "lasts", "start"]) else {
         return collection;
     };
     if let Some(at) = fields.get("active") {
@@ -151,6 +161,25 @@ fn collection(reader: &mut Reader, at: &At) -> Collection {
         collection.capacity = reader.positive(&at);
     }
     collection.lasts = lasts(reader, fields.get("lasts"));
+    if let Some(at) = fields.get("start") {
+        let mut total = 0;
+        for (name, at) in reader.entries(&at) {
+            if let Some(number) = reader.positive(&at) {
+                total += u64::from(number);
+                let origin = at.origin();
+                collection.start.push((Ref { name, origin }, number));
+            }
+        }
+        if let Some(capacity) = collection.capacity
+            && total > u64::from(capacity)
+        {
+            let message = format!("holds {total} items at first, but at most {capacity}");
+            reader.error(&at, message);
+        } else if total > MOST_AT_FIRST {
+            let message = format!("holds {total} items at first; the limit is {MOST_AT_FIRST}");
+            reader.error(&at, message);
+        }
+    }
     collection
 }
 

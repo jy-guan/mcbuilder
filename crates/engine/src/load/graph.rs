@@ -217,6 +217,7 @@ fn draw(reader: &mut Reader, fields: &Fields) -> NodeKind {
             reader.error(&at, format!("'{field}' cannot be used with 'draw'"));
         }
     }
+    let mut from = None;
     let mut count = 1;
     let mut into = None;
     let mut exclude = Vec::new();
@@ -226,11 +227,7 @@ fn draw(reader: &mut Reader, fields: &Fields) -> NodeKind {
         && let Some(draw) =
             reader.fields(&at, &["from", "count", "into", "exclude", "weight", "keep"])
     {
-        if let Some(at) = reader.required(&draw, "from")
-            && reader.text(&at).is_some_and(|from| from != "items")
-        {
-            reader.error(&at, "can only draw from 'items'");
-        }
+        from = required_ref(reader, &draw, "from").filter(|from| from.name != "items");
         if let Some(at) = reader.required(&draw, "count") {
             count = reader.positive(&at).unwrap_or(1);
         }
@@ -251,6 +248,7 @@ fn draw(reader: &mut Reader, fields: &Fields) -> NodeKind {
         }
     }
     NodeKind::Draw {
+        from,
         count,
         into,
         exclude,

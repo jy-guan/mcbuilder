@@ -17,7 +17,7 @@ A project is a folder with a `game.yaml`, which links to the other files.
   tools read them as booleans.
 - Variables, collections and tables share one set of names. None of them, and no module,
   can be called `item`, `and`, `or`, `not`, `true` or `false`. Modules also cannot take
-  the name of a formula function.
+  the name of a formula function. A collection cannot be called `items`.
 
 **Values and formulas.** Where a formula is allowed, a YAML number or boolean is a
 plain value and a YAML string is always a formula: `by: 1`, `by: "2 + floor"`.
@@ -42,18 +42,36 @@ Text inside a formula takes single quotes: `"tagged(item, 'crit')"`.
   - `lasts` is `run` (default) or `campaign`. A [campaign](RESULTS.md#campaigns) is a series
     of runs by one player.
 - `collections`: ordered lists of items. Options: `active` (default false),
-  `capacity` and `lasts`. **Only items in an active collection react to events.** Moving
+  `capacity`, `lasts` and `start`. **Only items in an active collection react to events.** Moving
   an item into a full collection is an error, so guard it with an `if`.
+  - `start` gives the items it holds at first, as a map from item to number, such as
+    `{ jab: 4, block: 4 }`, up to 10,000 in all. If it lasts a `campaign`, only a new player gets them.
+  - A collection can hold several copies of an item. Copies are interchangeable, so taking
+    one takes the first.
 - `tables`: named lookups from a number or text key to a number, read as
   `floor_target[floor]`. A missing key is an error.
 
 ## Items file
 
-Each item has optional `tags` (list), `attrs` (number, boolean or text values) and
-`modifiers`. An attribute must have the same type on every item that has it.
+Each item has optional `tags` (list), `attrs` (number, boolean or text values),
+`modifiers` and `abilities`. An attribute must have the same type on every item that has it.
 
 A modifier has an `event`, an optional `if`, and a `do` list of effects. Inside it,
 `item` is the item that owns the modifier.
+
+An ability is what an item does when the player uses it, as when playing a card. Each is
+named, and has an optional `if` and a `do` list, where `item` is the item itself:
+
+```yaml
+jab:
+  attrs: { cost: 1 }
+  abilities:
+    play: { if: "item.cost <= energy", do: [{ add: energy, by: "-item.cost" }, { add: foe, by: -6 }] }
+```
+
+A `pick` node with `{ use: play }` in its `do` offers only the items that have a `play`
+ability whose `if` is true, and runs it for the one picked. An ability works in any
+collection, active or not.
 
 ## Statuses file
 
@@ -96,10 +114,16 @@ focused:
 | `{ add: gold, by: 2 }` | Add to a number variable |
 | `{ emit: strike }` | Raise an event |
 | `{ gain: focused }` | Add one stack of a status |
-| `{ move: item, to: owned }` | Move the picked item to the end of a collection. Only allowed in a `pick` node's `do`, and only once |
+| `{ use: play }` | Run the picked item's ability of that name. Only allowed in a `pick` node's `do`, and only once |
+| `{ move: item, to: owned }` | Move the picked item to the end of a collection. Only allowed in a `pick` node's `do` and in an ability, once in each |
+| `{ move: all, from: discard, to: deck }` | Move every item of a collection to the end of another, keeping their order. Only allowed in a node's `do` and in an ability |
 | `{ module: my_rule, with: { size: 2 } }` | Run a [module](#modules), then apply the effects it returns |
 
 The effects in a list run in order, and each sees the changes made before it.
+
+An ability's `move: item` moves the item from wherever it is by then. So a node can put a
+played card in the discard pile first, and a card that is used up can then move itself on:
+`do: [{ move: item, to: discard }, { use: play }]`.
 
 When an event is raised, items react first (collections in declared order, then item
 order, then modifier order), then statuses (oldest stack first, whatever its status), then
@@ -116,7 +140,7 @@ One graph per file: `id`, `entry` and `nodes`. Nodes only link within their own 
 | `check` | `cases`: list of `{ if, next }`; `else`. First match wins |
 | `chance` with `outcomes` | Named outcomes with `weight` and optional `do` and `next`; `next` on the node is the default |
 | `chance` with `module` | `module`, optional `with`, and named `outcomes` with optional `do` and `next` but no `weight`; the [module](#modules) picks the outcome. `next` on the node is the default |
-| `chance` with `draw` | `from: items`, `count`, `into`, optional `exclude` (collections), `weight` and `keep`; `next` |
+| `chance` with `draw` | `from` (`items` or a collection), `count`, `into`, optional `exclude` (collections), `weight` and `keep`; `next` |
 | `choice` with `options` | Named options with optional `if`, `do` and `next`; `next` on the node is the default |
 | `choice` with `pick` | `pick: { from, if }`, `do`, `next`, and `pass`, the node to go to if nothing is picked |
 | `call` | `graph`; `next`, either one node or a map from each outcome of that graph to a node |
@@ -127,12 +151,15 @@ One graph per file: `id`, `entry` and `nodes`. Nodes only link within their own 
 - `draw` empties `into`, then works out every weight once and draws without replacement.
   Items end up in the order drawn. If fewer items are available, it draws what there is; an
   item of weight 0 is not available. `count` cannot be more than the capacity of `into`.
+- `from: items` draws from every item in the project, one copy of each. `from: deck` takes
+  items out of that collection, and each copy in it has its own weight. The pile itself
+  need not be shuffled, as each draw is random.
 - With `keep`, a condition, a draw adds to what is in `into` whenever it is true, and stops
   if `into` becomes full. This refills a hand, or stocks a shop one slot at a time. Items
   already there can be drawn again unless `exclude` lists `into` too.
 - At a `choice` node, the player's [policy](#policies-file) decides. An option is available
   if its `if` is true or left out. Having no available option is an error.
-- `pick` offers each item of `from` whose `if` is true, and passing, which is always
+- `pick` offers each item of `from` whose `if` is true, copies included, and passing, which is always
   possible. In its `do`, `item` still means the picked item after it has moved.
 - An `end` in the start graph ends the run. In a called graph it returns to the caller.
 - `next` can map outcomes only if every `end` in the called graph has an `outcome`.
@@ -182,7 +209,7 @@ Numbers, `true`, `false`, `'text'`, variables, `item.attr`, `table[key]`, `+ - *
   never be true, such as `item.rarity == 'comon'`.
 - `if`, `and` and `or` work out only the parts they need, so they can guard the rest:
   `"swings > 0 and score / swings > 2"`.
-- `item` is available in an item's modifiers, a draw's `weight`, a `pick` node's `if` and
+- `item` is available in an item's modifiers and abilities, a draw's `weight`, a `pick` node's `if` and
   `do`, and a policy's `pick` score.
 - `item.attr` is an error if that item lacks the attribute. `sum` counts it as 0.
 - Dividing by zero, and results too large to represent, are errors.

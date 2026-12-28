@@ -249,8 +249,7 @@ impl<'a> Compiler<'a> {
         self.texts.iter().map(|text| &**text)
     }
 
-    /// The state a run starts in: each variable's `start`, and empty
-    /// collections.
+    /// The state a run starts in: the `start` of each variable and collection.
     pub fn start_state(&mut self) -> State {
         let project = self.project;
         let variables = project
@@ -265,7 +264,18 @@ impl<'a> Compiler<'a> {
             .collect();
         State {
             variables,
-            collections: vec![Vec::new(); project.collections.len()],
+            // Unknown names are reported when the project is loaded.
+            collections: project
+                .collections
+                .values()
+                .map(|collection| {
+                    let held = collection.start.iter().filter_map(|(item, number)| {
+                        let id = ItemId(project.items.get_index_of(&item.name)?);
+                        Some(std::iter::repeat_n(id, *number as usize))
+                    });
+                    held.flatten().collect()
+                })
+                .collect(),
             stacks: Vec::new(),
         }
     }

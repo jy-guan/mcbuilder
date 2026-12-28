@@ -1,0 +1,14 @@
+version: 1
+name: Deck
+note: >-
+  Three fights with a deck of cards that grows. Each turn you draw cards and play them
+  with energy, then the foe strikes. After a win, take one of three new cards or pass.
+  What a card does is in its `play` ability; `punch` and `shield` only guide the policies.
+start: climb
+include:
+  state: state.yaml
+  items: items.yaml
+  graphs: [graphs/climb.yaml, graphs/fight.yaml]
+  policies: policies.yaml
+  metrics: metrics.yaml
+events: [turn_start, jab_played, fight_end]

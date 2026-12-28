@@ -1,0 +1,37 @@
+id: climb
+entry: meet
+nodes:
+  meet:
+    type: effect
+    do:
+      - { set: foe, to: "foe_hp[fight]" }
+      - { set: turn, to: 0 }
+    next: fight
+  fight:
+    type: call
+    graph: fight
+    next: { won: result, lost: lose }
+  result:
+    type: check
+    cases: [{ if: "fight == 3", next: win }]
+    else: offer
+  offer:
+    type: chance
+    draw:
+      from: items
+      count: 3
+      weight: "if(tagged(item, 'card'), rarity_weight[item.rarity], 0)"
+      into: rewards
+    next: reward
+  reward:
+    type: choice
+    pick: { from: rewards }
+    do: [{ move: item, to: deck }]
+    next: onward
+    pass: onward
+  onward:
+    type: effect
+    do: [{ add: fight, by: 1 }]
+    next: meet
+  win: { type: end, outcome: win }
+  lose: { type: end, outcome: loss }

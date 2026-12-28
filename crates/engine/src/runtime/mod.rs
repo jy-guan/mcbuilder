@@ -63,6 +63,8 @@ pub struct Game {
     event_depth: u32,
     /// Every item, in the order of [`ItemId`].
     items: Vec<Item>,
+    /// Each ability name, with what each item does under it.
+    abilities: IndexMap<String, Vec<Option<Ability>>>,
     /// Each collection's name, in the order of [`State::collections`].
     collections: IndexSet<String>,
     /// The most each collection holds, if limited.
@@ -152,6 +154,12 @@ struct Event {
     metrics: Vec<usize>,
 }
 
+/// What an item does when used.
+struct Ability {
+    condition: Option<Formula>,
+    effects: Vec<Effect>,
+}
+
 /// One modifier.
 struct Reaction {
     condition: Option<Formula>,
@@ -235,11 +243,22 @@ enum Effect {
         status: usize,
     },
     Module(Box<CompiledCall>),
-    /// Moves the picked item. Only among the effects of a `pick` node.
+    /// Moves the picked item. Only among the effects of a `pick` node and of
+    /// abilities.
     Move {
+        to: usize,
+        origin: Origin,
+    },
+    /// Moves every item of a collection. Never among a modifier's effects.
+    MoveAll {
         from: usize,
         to: usize,
         origin: Origin,
+    },
+    /// Runs an ability of the picked item, by its position among
+    /// [`Game::abilities`]. Only among the effects of a `pick` node.
+    Use {
+        ability: usize,
     },
 }
 
@@ -252,6 +271,8 @@ struct Change {
 
 /// A `chance` node that draws items.
 struct Draw {
+    /// Without one, every item of the project.
+    from: Option<usize>,
     count: u32,
     into: usize,
     exclude: Vec<usize>,
@@ -279,6 +300,8 @@ struct ModuleChance {
 struct Pick {
     from: usize,
     condition: Option<Formula>,
+    /// The ability its effects use, which limits what is offered.
+    uses: Option<usize>,
     effects: Vec<Effect>,
     next: NodeId,
     pass: NodeId,

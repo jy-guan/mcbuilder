@@ -24,6 +24,7 @@ A project is a folder with a `game.yaml`; [the format](docs/FORMAT.md) describes
 | [tower](examples/tower) | Items, statuses, events, draws, choices and metrics |
 | [shop](examples/shop) | Buying drawn items, small enough to solve and to check by hand |
 | [target](examples/target) | Aiming with a random spread, using the built-in `spatial` module |
+| [deck](examples/deck) | A deck of cards that grows: abilities, starting items and drawing from a pile |
 | [balatro](examples/balatro) | A larger game: an unofficial, simplified model of Balatro's money and shop |
 | [dice](examples/dice) | Adding your own module in Rust, in a small crate of its own |
 

@@ -1,0 +1,20 @@
+variables:
+  fight: { type: number, start: 1 }
+  hp: { type: number, start: 60 }
+  foe: { type: number, start: 0, note: "The foe's health." }
+  turn: { type: number, start: 0 }
+  energy: { type: number, start: 0 }
+  block: { type: number, start: 0 }
+  to_draw: { type: number, start: 0 }
+collections:
+  deck: { start: { jab: 4, guard: 4 } }
+  hand: { capacity: 10 }
+  discard: {}
+  spent: { note: Cards used up until the fight is over. }
+  rewards: {}
+  powers: { active: true, note: Cards that stay in play for the fight. }
+  charms: { active: true, start: { ring: 1 } }
+tables:
+  foe_hp: { 1: 30, 2: 45, 3: 70 }
+  foe_attack: { 1: 6, 2: 9, 3: 12 }
+  rarity_weight: { basic: 0, common: 60, uncommon: 30, rare: 10 }

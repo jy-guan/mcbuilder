@@ -1,0 +1,65 @@
+id: fight
+entry: begin_turn
+nodes:
+  begin_turn:
+    type: effect
+    do:
+      - { add: turn, by: 1 }
+      - { set: energy, to: 3 }
+      - { set: block, to: 0 }
+      - { set: to_draw, to: 4 }
+      - { emit: turn_start }
+    next: drawing
+  drawing:
+    type: check
+    cases:
+      - { if: "to_draw == 0 or count(hand) >= 10", next: stop_drawing }
+      - { if: "count(deck) > 0", next: draw_one }
+      - { if: "count(discard) > 0", next: reshuffle }
+    else: stop_drawing
+  draw_one:
+    type: chance
+    draw: { from: deck, count: 1, into: hand, keep: true }
+    next: drew
+  drew:
+    type: effect
+    do: [{ add: to_draw, by: -1 }]
+    next: drawing
+  reshuffle:
+    type: effect
+    do: [{ move: all, from: discard, to: deck }]
+    next: drawing
+  stop_drawing:
+    type: effect
+    do: [{ set: to_draw, to: 0 }]
+    next: play
+  play:
+    type: choice
+    pick: { from: hand }
+    do: [{ move: item, to: discard }, { use: play }]
+    next: foe_check
+    pass: end_turn
+  foe_check:
+    type: check
+    cases: [{ if: "foe <= 0", next: won }]
+    else: drawing
+  end_turn:
+    type: effect
+    do:
+      - { move: all, from: hand, to: discard }
+      - { add: hp, by: "-max(0, foe_attack[fight] + turn - block)" }
+    next: alive
+  alive:
+    type: check
+    cases: [{ if: "hp <= 0", next: lost }]
+    else: begin_turn
+  won:
+    type: effect
+    do:
+      - { move: all, from: hand, to: deck }
+      - { move: all, from: discard, to: deck }
+      - { move: all, from: spent, to: deck }
+      - { move: all, from: powers, to: deck }
+    next: cleared
+  cleared: { type: end, outcome: won, do: [{ emit: fight_end }] }
+  lost: { type: end, outcome: lost, do: [{ emit: fight_end }] }

@@ -277,7 +277,7 @@ fn a_weighted_choice_rolls_nothing() {
 }
 
 #[test]
-fn moving_takes_the_item_at_its_place() {
+fn moving_takes_the_first_copy() {
     // `fill` builds [a, b, a] in `bag`; `again` then moves within `bag`.
     let policies = "fill:
   type: weighted
@@ -318,15 +318,15 @@ r: { type: random }
     assert_eq!(held(&game, run.snapshot().state(), "bag"), ["a", "b", "a"]);
     assert!(held(&game, run.snapshot().state(), "offers").is_empty());
 
-    // Another policy chooses from here: each place, or passing, has 1/4. The
-    // last `a` is already at the end.
+    // Another policy chooses from here: each place, or passing, has 1/4. Either
+    // `a` picked, it is the first that goes to the end.
     let snapshot = run.into_snapshot().with_policy(game.policy("r"));
     assert_eq!(snapshot.policy(), game.policy("r"));
     let solution = game.solve(snapshot, 100).unwrap();
     let order = |items: [&str; 3]| solution.chance(|end| held(&game, &end.state, "bag") == items);
-    close(order(["b", "a", "a"]), 0.25);
+    close(order(["b", "a", "a"]), 0.5);
     close(order(["a", "a", "b"]), 0.25);
-    close(order(["a", "b", "a"]), 0.5);
+    close(order(["a", "b", "a"]), 0.25);
 }
 
 #[test]
