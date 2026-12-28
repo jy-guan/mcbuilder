@@ -4,52 +4,14 @@ mod common;
 
 use std::num::NonZeroUsize;
 
-use mcbuilder_engine::model::{Project, Scalar};
+use mcbuilder_engine::model::Scalar;
 use mcbuilder_engine::runtime::{Game, Snapshot};
 use mcbuilder_engine::{Error, Registry, load};
 
-use crate::common::{Tower, example};
-
-fn coinflip() -> Project {
-    example("coinflip").into_project().unwrap()
-}
-
-fn build(project: &Project) -> Game {
-    Game::new(project, &Registry::default()).unwrap()
-}
-
-/// A project with these variables and graphs, starting in graph `main`.
-fn project(limit: u32, variables: &str, graphs: &[&str]) -> Project {
-    let files: Vec<String> = (0..graphs.len()).map(|i| format!("g{i}.yaml")).collect();
-    let game = format!(
-        "version: 1\nstart: main\nlimits: {{ steps: {limit} }}\n\
-         include: {{ state: state.yaml, graphs: [{}] }}\n",
-        files.join(", ")
-    );
-    let state = format!("variables:\n{variables}");
-    let loaded = load(&Registry::default(), |file| {
-        Ok(match file {
-            "game.yaml" => game.clone(),
-            "state.yaml" => state.clone(),
-            _ => graphs[files.iter().position(|f| f == file).unwrap()].to_string(),
-        })
-    });
-    loaded.into_project().unwrap()
-}
-
-/// A game of one graph, `main`, with these nodes; `entry` is `a`.
-fn game(variables: &str, nodes: &str) -> Game {
-    build(&project(1000, variables, &[&main_graph(nodes)]))
-}
-
-fn main_graph(nodes: &str) -> String {
-    format!("id: main\nentry: a\nnodes:\n{nodes}")
-}
-
-const X: &str = "  x: { type: number, start: 0 }\n";
+use crate::common::{Tower, X, build, coinflip, game, main_graph, nested, project};
 
 fn number(game: &Game, snapshot: &Snapshot, name: &str) -> f64 {
-    match game.variable(snapshot, name) {
+    match game.variable(snapshot.state(), name) {
         Some(Scalar::Number(n)) => n,
         other => panic!("{name} is {other:?}"),
     }
@@ -362,12 +324,18 @@ fn variables_come_back_in_their_own_type() {
     );
     let text = |text: &str| Some(Scalar::Text(text.to_string()));
     let start = game.start(0, 0);
-    assert_eq!(game.variable(start.snapshot(), "mood"), text("calm"));
+    assert_eq!(
+        game.variable(start.snapshot().state(), "mood"),
+        text("calm")
+    );
     let end = finish(&game, 0, 0);
-    assert_eq!(game.variable(&end, "mood"), text("angry"));
-    assert_eq!(game.variable(&end, "seen"), text("calm"));
-    assert_eq!(game.variable(&end, "done"), Some(Scalar::Boolean(true)));
-    assert_eq!(game.variable(&end, "other"), None);
+    assert_eq!(game.variable(end.state(), "mood"), text("angry"));
+    assert_eq!(game.variable(end.state(), "seen"), text("calm"));
+    assert_eq!(
+        game.variable(end.state(), "done"),
+        Some(Scalar::Boolean(true))
+    );
+    assert_eq!(game.variable(end.state(), "other"), None);
 }
 
 /// A chance between two outcomes, with these weights.
@@ -441,43 +409,6 @@ fn an_outcome_next_overrides_the_nodes() {
         own += u32::from(x == 1.0);
     }
     assert!((50..150).contains(&own));
-}
-
-/// `main` calls `count`, which calls itself until `x` is 5 and then `leaf`.
-fn nested() -> Project {
-    let main = main_graph(
-        "  a: { type: call, graph: count, next: { odd: b, even: c } }
-  b: { type: end, outcome: odd }
-  c: { type: end, outcome: even }
-",
-    );
-    let count = "id: count
-entry: more
-nodes:
-  more: { type: effect, do: [{ add: x, by: 1 }], next: enough }
-  enough:
-    type: check
-    cases: [{ if: \"x < 5\", next: again }]
-    else: last
-  again: { type: call, graph: count, next: { odd: back_odd, even: back_even } }
-  back_odd: { type: effect, do: [{ add: returns, by: 1 }], next: odd }
-  back_even: { type: effect, do: [{ add: returns, by: 1 }], next: even }
-  last: { type: call, graph: leaf, next: pick }
-  pick:
-    type: chance
-    outcomes:
-      odd: { weight: 1, next: odd }
-      even: { weight: 1, next: even }
-  odd: { type: end, outcome: odd }
-  even: { type: end, outcome: even }
-";
-    let leaf = "id: leaf
-entry: a
-nodes:
-  a: { type: end, do: [{ add: x, by: 100 }] }
-";
-    let variables = format!("{X}  returns: {{ type: number, start: 0 }}\n");
-    project(1000, &variables, &[&main, count, leaf])
 }
 
 #[test]

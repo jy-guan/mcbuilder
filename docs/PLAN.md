@@ -4,7 +4,7 @@ mcbuilder is a general tool for modelling games of chance and choice. You author
 a small graph of events. The tool simulates it many times, then shows the results
 as an explorable probability tree and as aggregate statistics.
 
-Status: **milestone 1 in progress. Steps 0 to 3 are done; step 4 is next.**
+Status: **milestone 1 in progress. Steps 0 to 4 are done; step 5 is next.**
 
 ## Principles
 
@@ -112,6 +112,12 @@ None was expertly tuned, so small gaps mean little. Lessons for the engine:
 
 The engine itself, at step 3, plays `coinflip` (about 21 nodes a run) at 4.8 million runs per
 second on 1 thread and 30 million on 10. Two things to revisit:
+
+The exact solver, at step 4, follows about 2 million states per second on 1 thread
+(649,263 states, from a model of 5 variables and 30 five-way rolls). A state counts
+once for each number of steps it can be reached in, so long retry loops cost more.
+Whoever calls it sets the most states to follow. Deep recursion makes each state larger,
+which that limit does not count.
 
 - Step 5: each thread's buffers are padded so that threads do not share cache lines, which
   otherwise more than halved the speed on 10 threads. Measure again once runs hold items.

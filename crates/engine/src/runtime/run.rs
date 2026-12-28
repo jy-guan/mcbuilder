@@ -13,17 +13,17 @@ use crate::formula::{Env, State};
 /// contents mean nothing, and using it may panic.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Snapshot {
-    seed: u64,
-    run: u64,
-    state: State,
+    pub(super) seed: u64,
+    pub(super) run: u64,
+    pub(super) state: State,
     /// The node about to run, or the one the run ended at.
-    node: NodeId,
-    finished: bool,
+    pub(super) node: NodeId,
+    pub(super) finished: bool,
     /// The `call` nodes still to return to, innermost last.
-    calls: Vec<NodeId>,
+    pub(super) calls: Vec<NodeId>,
     /// How often each node has run.
-    visits: Vec<u32>,
-    steps: u32,
+    pub(super) visits: Vec<u32>,
+    pub(super) steps: u32,
 }
 
 impl Snapshot {
@@ -72,9 +72,9 @@ const LINE: usize = 128;
 /// A run in progress.
 pub struct Run<'g> {
     game: &'g Game,
-    snapshot: Snapshot,
+    pub(super) snapshot: Snapshot,
     /// Room to work out the weights of a `chance` node.
-    weights: Vec<f64>,
+    pub(super) weights: Vec<f64>,
 }
 
 impl Game {
@@ -169,7 +169,25 @@ impl<'g> Run<'g> {
         let visit = self.snapshot.visits[id.0];
         self.snapshot.visits[id.0] += 1;
 
-        match &node.action {
+        if let Some((outcomes, total)) = self.act(id)? {
+            let snapshot = &self.snapshot;
+            let mut stream = Stream::new(snapshot.seed, snapshot.run, node.identity, visit);
+            let picked = pick(&self.weights, total, stream.next_f64());
+            self.take(&outcomes[picked])?;
+        }
+        Ok(true)
+    }
+
+    /// Runs node `id`, where the run is. A `chance` node is left for the caller
+    /// to choose from: its weights are put in `weights`, and its outcomes and
+    /// their total are returned, one of which to pass to [`Run::take`].
+    ///
+    /// Steps and visits are not counted here.
+    // This and what it calls are inlined: without that, simulating is slower.
+    #[inline(always)]
+    pub(super) fn act(&mut self, id: NodeId) -> Result<Option<(&'g [Outcome], f64)>, Error> {
+        let game = self.game;
+        match &game.nodes[id.0].action {
             Action::Effect { effects, next } => {
                 self.apply(effects)?;
                 self.snapshot.node = *next;
@@ -188,10 +206,7 @@ impl<'g> Run<'g> {
             }
             Action::Chance { outcomes } => {
                 let total = self.weigh(id, outcomes)?;
-                let snapshot = &self.snapshot;
-                let mut stream = Stream::new(snapshot.seed, snapshot.run, node.identity, visit);
-                let picked = pick(&self.weights, total, stream.next_f64());
-                self.take(&outcomes[picked])?;
+                return Ok(Some((outcomes, total)));
             }
             Action::Call { entry, .. } => {
                 self.snapshot.calls.push(id);
@@ -201,7 +216,7 @@ impl<'g> Run<'g> {
                 self.apply(effects)?;
                 let Some(caller) = self.snapshot.calls.pop() else {
                     self.snapshot.finished = true;
-                    return Ok(true);
+                    return Ok(None);
                 };
                 let Action::Call { next, .. } = &game.nodes[caller.0].action else {
                     unreachable!("only call nodes are returned to");
@@ -215,7 +230,7 @@ impl<'g> Run<'g> {
                 };
             }
         }
-        Ok(true)
+        Ok(None)
     }
 
     /// Steps to the end of the run and returns the `end` node reached.
@@ -227,6 +242,7 @@ impl<'g> Run<'g> {
     }
 
     /// Applies effects in order, each seeing the changes of those before.
+    #[inline(always)]
     fn apply(&mut self, effects: &[Effect]) -> Result<(), Error> {
         for effect in effects {
             let formula = &effect.value;
@@ -247,6 +263,7 @@ impl<'g> Run<'g> {
     }
 
     /// Fills `weights` for a `chance` node and returns their total.
+    #[inline(always)]
     fn weigh(&mut self, node: NodeId, outcomes: &[Outcome]) -> Result<f64, Error> {
         self.weights.clear();
         let mut total = 0.0;
@@ -278,7 +295,8 @@ impl<'g> Run<'g> {
     }
 
     /// Applies an outcome and moves to its target.
-    fn take(&mut self, outcome: &Outcome) -> Result<(), Error> {
+    #[inline(always)]
+    pub(super) fn take(&mut self, outcome: &Outcome) -> Result<(), Error> {
         self.apply(&outcome.effects)?;
         self.snapshot.node = outcome.next;
         Ok(())

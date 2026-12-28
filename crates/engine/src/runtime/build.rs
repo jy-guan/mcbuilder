@@ -2,7 +2,9 @@
 
 use indexmap::{IndexMap, IndexSet};
 
-use super::{Action, Effect, End, Formula, Game, Kind, Node, NodeId, Outcome, Return, random};
+use super::{
+    Action, Effect, EndOutcome, Formula, Game, Kind, Node, NodeId, Outcome, Return, random,
+};
 use crate::check::outcomes;
 use crate::error::Error;
 use crate::formula::{Compiler, Expected, Registry, Scope};
@@ -226,7 +228,7 @@ impl<'a> Builder<'a> {
             } => self.chance(id, place, module.as_ref(), outcomes, next.as_ref()),
             NodeKind::Call { graph, next } => self.call(id, place, graph.as_ref(), next),
             NodeKind::End { outcome, effects } => {
-                let outcome = outcome.as_ref().map(|name| End {
+                let outcome = outcome.as_ref().map(|name| EndOutcome {
                     name: name.clone(),
                     // Every outcome of the graph is in the set.
                     index: self.graphs[id]

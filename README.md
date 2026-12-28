@@ -3,8 +3,9 @@
 A general tool for modelling games of chance and choice.
 
 **Status: early development.** The engine can simulate simple graphs (`effect`,
-`check`, weighted `chance`, `call` and `end`), but there is no `mcb` command for
-that yet. The `mcb` binary can check a project and write editor schemas for it.
+`check`, weighted `chance`, `call` and `end`) and also solve small ones exactly,
+but there is no `mcb` command for either yet. The `mcb` binary can check a project
+and write editor schemas for it.
 
 ## The idea
 

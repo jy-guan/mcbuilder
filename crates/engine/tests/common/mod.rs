@@ -1,10 +1,13 @@
-//! The Tower example held in memory, so tests can break copies of it.
+//! Projects for tests: the examples, small ones held in memory, and copies of
+//! Tower to break.
 
 // Each test binary uses its own part of this.
 #![allow(dead_code)]
 
 use std::collections::BTreeMap;
 
+use mcbuilder_engine::model::Project;
+use mcbuilder_engine::runtime::Game;
 use mcbuilder_engine::{Loaded, Registry, load};
 
 pub const FILES: [&str; 9] = [
@@ -114,4 +117,79 @@ pub fn example(name: &str) -> Loaded {
     load(&Registry::default(), |file| {
         std::fs::read_to_string(format!("{root}/{name}/{file}")).map_err(|e| e.to_string())
     })
+}
+
+pub fn coinflip() -> Project {
+    example("coinflip").into_project().unwrap()
+}
+
+pub fn build(project: &Project) -> Game {
+    Game::new(project, &Registry::default()).unwrap()
+}
+
+/// A project with these variables and graphs, starting in graph `main`.
+pub fn project(limit: u32, variables: &str, graphs: &[&str]) -> Project {
+    let files: Vec<String> = (0..graphs.len()).map(|i| format!("g{i}.yaml")).collect();
+    let game = format!(
+        "version: 1\nstart: main\nlimits: {{ steps: {limit} }}\n\
+         include: {{ state: state.yaml, graphs: [{}] }}\n",
+        files.join(", ")
+    );
+    let state = format!("variables:\n{variables}");
+    let loaded = load(&Registry::default(), |file| {
+        Ok(match file {
+            "game.yaml" => game.clone(),
+            "state.yaml" => state.clone(),
+            _ => graphs[files.iter().position(|f| f == file).unwrap()].to_string(),
+        })
+    });
+    loaded.into_project().unwrap()
+}
+
+/// A game of one graph, `main`, with these nodes; `entry` is `a`.
+pub fn game(variables: &str, nodes: &str) -> Game {
+    build(&project(1000, variables, &[&main_graph(nodes)]))
+}
+
+pub fn main_graph(nodes: &str) -> String {
+    format!("id: main\nentry: a\nnodes:\n{nodes}")
+}
+
+pub const X: &str = "  x: { type: number, start: 0 }\n";
+
+/// `main` calls `count`, which calls itself until `x` is 5 and then `leaf`.
+pub fn nested() -> Project {
+    let main = main_graph(
+        "  a: { type: call, graph: count, next: { odd: b, even: c } }
+  b: { type: end, outcome: odd }
+  c: { type: end, outcome: even }
+",
+    );
+    let count = "id: count
+entry: more
+nodes:
+  more: { type: effect, do: [{ add: x, by: 1 }], next: enough }
+  enough:
+    type: check
+    cases: [{ if: \"x < 5\", next: again }]
+    else: last
+  again: { type: call, graph: count, next: { odd: back_odd, even: back_even } }
+  back_odd: { type: effect, do: [{ add: returns, by: 1 }], next: odd }
+  back_even: { type: effect, do: [{ add: returns, by: 1 }], next: even }
+  last: { type: call, graph: leaf, next: pick }
+  pick:
+    type: chance
+    outcomes:
+      odd: { weight: 1, next: odd }
+      even: { weight: 1, next: even }
+  odd: { type: end, outcome: odd }
+  even: { type: end, outcome: even }
+";
+    let leaf = "id: leaf
+entry: a
+nodes:
+  a: { type: end, do: [{ add: x, by: 100 }] }
+";
+    let variables = format!("{X}  returns: {{ type: number, start: 0 }}\n");
+    project(1000, &variables, &[&main, count, leaf])
 }
