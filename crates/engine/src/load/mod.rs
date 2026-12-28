@@ -21,6 +21,9 @@ use crate::yaml::{self, Node};
 
 const GAME: &str = "game.yaml";
 
+/// The deepest that `limits.event_depth` may allow.
+const MAX_DEPTH: u32 = 100;
+
 /// The kinds of included file, in loading order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Kind {
@@ -61,6 +64,7 @@ pub struct Loaded {
     errors: Vec<Error>,
     /// A file could not be read or parsed, so some names are unknown.
     incomplete: bool,
+    modules: schema::Modules,
 }
 
 impl Loaded {
@@ -84,14 +88,15 @@ impl Loaded {
     /// `None` if a file could not be read or parsed, since names would be
     /// missing from the schemas.
     pub fn schemas(&self) -> Option<Vec<SchemaFile>> {
-        (!self.incomplete).then(|| schema::generate(&self.project))
+        (!self.incomplete).then(|| schema::generate(&self.project, &self.modules))
     }
 }
 
 /// Reads and validates a project, including every formula in it.
 ///
-/// `registry` holds the Rust functions that formulas may call besides the
-/// built-in ones; a project that needs none takes `Registry::default()`.
+/// `registry` holds the Rust functions and modules that the project may use
+/// besides the built-in ones; a project that needs none takes
+/// `Registry::default()`.
 /// `read` returns the text of a file, given its `/`-separated path relative to
 /// the project folder, or says why it cannot. It is only asked for `game.yaml`
 /// and files included by it, none of which lie outside the folder.
@@ -128,6 +133,7 @@ pub fn load(registry: &Registry, mut read: impl FnMut(&str) -> Result<String, St
         project,
         errors,
         incomplete,
+        modules: schema::Modules::new(registry),
     }
 }
 
@@ -278,6 +284,12 @@ impl Loader {
                 steps: limit("steps", default.steps),
                 event_depth: limit("event_depth", default.event_depth),
             };
+            // Nested events use the program's stack, which is not endless.
+            if self.project.limits.event_depth > MAX_DEPTH
+                && let Some(at) = limits.get("event_depth")
+            {
+                reader.error(&at, format!("cannot be more than {MAX_DEPTH}"));
+            }
         }
 
         self.includes(&fields)

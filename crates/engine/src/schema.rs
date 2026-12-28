@@ -4,9 +4,11 @@
 use serde_json::{Map, Value as Json, json};
 
 use crate::check::{choice_nodes, outcomes};
+use crate::formula::Registry;
 use crate::load::reader::{FUNCTIONS, RESERVED, valid_name};
 use crate::load::state::usable;
 use crate::model::{Graph, Project, VarType};
+use crate::module::Use;
 
 /// One generated schema.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,8 +23,25 @@ pub struct SchemaFile {
 
 const NAME: &str = "^[a-z][a-z0-9_]*$";
 
-pub(crate) fn generate(project: &Project) -> Vec<SchemaFile> {
-    let names = Names::new(project);
+/// The names of the modules that can be used in each place.
+#[derive(Debug)]
+pub(crate) struct Modules {
+    effects: Vec<String>,
+    stacking: Vec<String>,
+}
+
+impl Modules {
+    pub fn new(registry: &Registry) -> Self {
+        let names = |used| registry.module_names(used).map(str::to_string).collect();
+        Self {
+            effects: names(Use::Effects),
+            stacking: names(Use::Stacking),
+        }
+    }
+}
+
+pub(crate) fn generate(project: &Project, modules: &Modules) -> Vec<SchemaFile> {
+    let names = Names::new(project, modules);
     let files = &project.files;
     let mut schemas = vec![
         file("game", vec!["game.yaml".into()], game(&names)),
@@ -62,10 +81,12 @@ struct Names<'a> {
     variables: Vec<&'a str>,
     numbers: Vec<&'a str>,
     graphs: Vec<&'a str>,
+    do_modules: Vec<&'a str>,
+    stacking_modules: Vec<&'a str>,
 }
 
 impl<'a> Names<'a> {
-    fn new(project: &'a Project) -> Self {
+    fn new(project: &'a Project, modules: &'a Modules) -> Self {
         let numbers = project
             .variables
             .iter()
@@ -78,6 +99,8 @@ impl<'a> Names<'a> {
             variables: usable(project.variables.keys()),
             numbers: usable(numbers),
             graphs: usable(project.graphs.keys()),
+            do_modules: modules.effects.iter().map(String::as_str).collect(),
+            stacking_modules: modules.stacking.iter().map(String::as_str).collect(),
         }
     }
 }
@@ -342,7 +365,10 @@ fn effects(names: &Names, may_move: bool) -> Json {
     ];
     kinds.push(effect(
         "module",
-        module_name("The module to run; it returns effects to apply."),
+        one_of(
+            &names.do_modules,
+            "The module to run; it returns effects to apply.",
+        ),
         None,
         "Run a module.",
     ));
@@ -411,13 +437,10 @@ fn statuses(names: &Names) -> Json {
     );
     let stacking = object(
         json!({
-            "module": {
-                "description": "A built-in stacking rule or a module of the project.",
-                "anyOf": [
-                    { "enum": ["separate", "together"] },
-                    module_name("A module of the project."),
-                ],
-            },
+            "module": one_of(
+                &names.stacking_modules,
+                "A built-in stacking rule or a module of the project.",
+            ),
             "with": parameters(),
         }),
         &["module"],

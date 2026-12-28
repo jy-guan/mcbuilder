@@ -14,6 +14,18 @@ fn one_error(tower: Tower, file: &str, from: &str, to: &str, path: &str, what: &
     tower.edit(file, from, to).fails(&[(&place, what)]);
 }
 
+/// Adds the use of a module `m`, given a bad formula, at `path`.
+#[track_caller]
+fn unknown_module(file: &str, from: &str, to: &str, path: &str) {
+    Tower::new().edit(file, from, to).fails(&[
+        (&format!("{file}: {path}.module: "), "no module called 'm'"),
+        (
+            &format!("{file}: {path}.with.k: "),
+            "no variable called 'golt' (did you mean 'gold'?)",
+        ),
+    ]);
+}
+
 #[test]
 fn tower_stays_valid() {
     assert_eq!(Tower::new().errors(), Vec::<String>::new());
@@ -46,12 +58,12 @@ fn a_bad_formula_is_reported_wherever_it_is() {
         "lucky_coin.modifiers[0].do[0].by",
         golt,
     );
-    check(
+    // A formula given to a module is checked even if the module is unknown.
+    unknown_module(
         items,
         "by: 2 }",
         "by: 2 }, { module: m, with: { k: \"golt\" } }",
-        "lucky_coin.modifiers[0].do[1].with.k",
-        golt,
+        "lucky_coin.modifiers[0].do[1]",
     );
     let statuses = "statuses.yaml";
     check(
@@ -75,12 +87,11 @@ fn a_bad_formula_is_reported_wherever_it_is() {
         "focused.modifiers[0].do[1].to",
         "this needs true or false",
     );
-    check(
+    unknown_module(
         statuses,
         "by: 1 }",
         "by: 1 }, { module: m, with: { k: \"golt\" } }",
-        "focused.modifiers[0].do[1].with.k",
-        golt,
+        "focused.modifiers[0].do[1]",
     );
     check(
         statuses,
@@ -169,12 +180,11 @@ fn a_bad_formula_is_reported_wherever_it_is() {
         "nodes.buy.do[0].by",
         "no item has an attribute 'cots'",
     );
-    check(
+    unknown_module(
         shop,
         "{ move: item, to: owned }",
         "{ move: item, to: owned }, { module: m, with: { k: \"golt\" } }",
-        "nodes.buy.do[2].with.k",
-        golt,
+        "nodes.buy.do[2]",
     );
     let policies = "policies.yaml";
     check(

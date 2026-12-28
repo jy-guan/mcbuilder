@@ -22,6 +22,20 @@ pub struct State {
     pub variables: Vec<f64>,
     /// The items of each collection, in declaration order.
     pub collections: Vec<Vec<ItemId>>,
+    /// The stacks of every status, in the order they were gained.
+    pub stacks: Vec<Stack>,
+}
+
+/// One stack of a status.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Stack {
+    /// Its status, by position in
+    /// [`Project::statuses`](crate::model::Project::statuses).
+    pub status: usize,
+    /// How many more events it lasts; 0 once it has run out.
+    pub left: u32,
+    /// Ended, but not yet removed. Only so while an event is being handled.
+    pub ended: bool,
 }
 
 /// What a formula is evaluated against.

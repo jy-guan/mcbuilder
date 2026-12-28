@@ -351,7 +351,7 @@ impl Reader {
         if let Some(at) = with {
             for (key, at) in self.names(&at) {
                 if let Some(value) = self.value(&at) {
-                    parameters.insert(key, value);
+                    parameters.insert(key, (value, at.origin()));
                 }
             }
         }

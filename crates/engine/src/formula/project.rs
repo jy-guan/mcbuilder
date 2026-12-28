@@ -10,6 +10,7 @@ use crate::load::Broken;
 use crate::model::{
     Effect, Modifier, ModuleCall, Node, NodeKind, Origin, Policy, Project, Ref, Value,
 };
+use crate::module::Use;
 
 pub(crate) fn check_project(
     errors: &mut Vec<Error>,
@@ -74,7 +75,7 @@ impl Walk<'_, '_> {
                 self.value(&expires.after, Scope::NoItem, &Expected::Number);
             }
             if let Some(stacking) = &status.stacking {
-                self.module(stacking, Scope::NoItem);
+                self.module(stacking, Use::Stacking, Scope::NoItem);
             }
         }
         for graph in project.graphs.values() {
@@ -114,7 +115,7 @@ impl Walk<'_, '_> {
                     self.value(to, scope, &expected);
                 }
                 Effect::Add { by, .. } => self.value(by, scope, &Expected::Number),
-                Effect::Module(call) => self.module(call, scope),
+                Effect::Module(call) => self.module(call, Use::Effects, scope),
                 Effect::Emit(_) | Effect::Gain(_) | Effect::Move { .. } => {}
             }
         }
@@ -127,9 +128,12 @@ impl Walk<'_, '_> {
             .map_or(Expected::Any, |variable| Expected::of(&variable.ty))
     }
 
-    fn module(&mut self, call: &ModuleCall, scope: Scope) {
-        for value in call.with.values() {
-            self.value(value, scope, &Expected::Any);
+    /// Checks a module used in a `do` list or for stacking.
+    fn module(&mut self, call: &ModuleCall, used: Use, scope: Scope) {
+        if let Err(problems) = self.compiler.compile_call(call, used, scope) {
+            for (origin, message) in problems {
+                self.report(&origin, message);
+            }
         }
     }
 
@@ -146,8 +150,9 @@ impl Walk<'_, '_> {
             NodeKind::Chance {
                 module, outcomes, ..
             } => {
-                if let Some(module) = module {
-                    self.module(module, Scope::NoItem);
+                // Modules that pick an outcome are not checked yet.
+                for (value, _) in module.iter().flat_map(|call| call.with.values()) {
+                    self.value(value, Scope::NoItem, &Expected::Any);
                 }
                 for outcome in outcomes.values() {
                     if let Some(weight) = &outcome.weight {

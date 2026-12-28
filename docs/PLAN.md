@@ -4,7 +4,7 @@ mcbuilder is a general tool for modelling games of chance and choice. You author
 a small graph of events. The tool simulates it many times, then shows the results
 as an explorable probability tree and as aggregate statistics.
 
-Status: **milestone 1 in progress. Steps 0 to 4 are done; step 5 is next.**
+Status: **milestone 1 in progress. Steps 0 to 5 are done; step 6 is next.**
 
 ## Principles
 
@@ -119,10 +119,15 @@ once for each number of steps it can be reached in, so long retry loops cost mor
 Whoever calls it sets the most states to follow. Deep recursion makes each state larger,
 which that limit does not count.
 
-Two things to revisit:
+At step 5, a synthetic game of 150 items, 12 of them held and reacting, plus 6 statuses,
+runs at 0.21 million runs per second on 1 thread and 1.26 million on 10. Padding each
+thread's buffers, so that threads do not share cache lines, still gains about 5% there.
+Release builds use link-time optimisation, which made `coinflip` about 15% faster.
 
-- Step 5: each thread's buffers are padded so that threads do not share cache lines, which
-  otherwise more than halved the speed on 10 threads. Measure again once runs hold items.
+To revisit:
+
+- Step 6: while the solver follows every outcome, it cannot follow a module that asks for a
+  random number. Modules that pick an outcome should be able to list their chances.
 - Step 7: results are kept per 1,024 runs until the end. Merge them as they finish if
   metrics make them large.
 
@@ -194,8 +199,8 @@ One commit per step, made only when its check passes.
 | 2 | Expression parser and evaluator | Unit tests pass; a registered Rust function can be called; unknown names fail at load, not during a run; `mcb validate` reports formula errors by file and field |
 | 3 | Runtime: state, `chance`, `effect`, `check`, `call`, `end`, random streams, snapshots | `coinflip` runs; 1 thread and 8 threads match exactly; a resumed snapshot matches the original run |
 | 4 | Exact solver: enumerates outcomes and merges equal states | `coinflip` matches a hand calculation; simulation agrees with the solver within sampling error |
-| 5 | Collections, items, statuses, modifiers, events; the `Module` trait, used by effects and stacking | Ordering, stacking, expiry and depth-limit tests pass; `separate` and `together` are modules with no special access; an unknown module name fails at load; a two-item combo gives a hand-calculated score |
-| 6 | `choice` nodes, policies, `table` and `spatial` modules for chance nodes | `shop` and `target` run; `spatial` matches the closed-form hit rate for a centred circle, both continuous and banded; a test crate outside the engine registers its own module and runs it from config |
+| 5 | Collections, items, statuses, modifiers, events, `draw`; the `Module` trait, used by effects and stacking | Ordering, stacking, expiry and depth-limit tests pass; `separate` and `together` are modules with no special access; an unknown module name fails at load; a two-item combo gives a hand-calculated score |
+| 6 | `choice` nodes, `pick` and `move`, policies, `table` and `spatial` modules for chance nodes | `shop` and `target` run; `spatial` matches the closed-form hit rate for a centred circle, both continuous and banded; a test crate outside the engine registers its own module and runs it from config |
 | 7 | Parallel runner, campaigns, metrics, CLI output (text and JSON), progress bar | Win rate has a confidence interval; quantiles, end reasons, loss margin and runs until first win are reported; `mcb trace` explains one run; `tower` win rates match the independent script (about 11.3% for `big_spender`, and 2.1% for `random`, which is the one that stacks statuses); a generated large game runs as a stress test and its speed is recorded here |
 | 8 | Balatro example: economy and shop | Checks in the next section pass |
 | 9 | Balatro example: poker module and full runs | Checks in the next section pass; speed is measured and recorded here |

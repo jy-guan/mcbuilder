@@ -135,7 +135,7 @@ impl Check<'_> {
                     by_origin,
                 } => self.assign(variable, by, by_origin, true),
                 Effect::Emit(event) => self.event(event),
-                // There is no registry of modules to check against yet.
+                // Checked with the formulas, which have the registry.
                 Effect::Module(_) => {}
                 Effect::Gain(status) => {
                     if self.known(Kind::Statuses) {
@@ -244,9 +244,17 @@ impl Check<'_> {
                     self.effects(&option.effects, false);
                 }
             }
-            NodeKind::Draw { into, exclude, .. } => {
+            NodeKind::Draw {
+                count,
+                into,
+                exclude,
+                ..
+            } => {
                 for collection in into.iter().chain(exclude) {
                     self.collection(collection);
+                }
+                if let Some(into) = into {
+                    self.room(node, *count, into);
                 }
             }
             NodeKind::Pick { from, effects, .. } => {
@@ -264,6 +272,22 @@ impl Check<'_> {
                 }
             }
             NodeKind::Check { .. } | NodeKind::Invalid => {}
+        }
+    }
+
+    /// A draw must fit in the collection it fills.
+    fn room(&mut self, node: &Node, count: u32, into: &Ref) {
+        let collection = self.project.collections.get(&into.name);
+        if let Some(capacity) = collection.and_then(|c| c.capacity)
+            && count > capacity
+        {
+            let origin = Origin {
+                path: format!("{}.draw.count", node.origin.path),
+                ..into.origin.clone()
+            };
+            let name = &into.name;
+            let message = format!("cannot draw {count}: '{name}' holds at most {capacity}");
+            self.error(&origin, message);
         }
     }
 

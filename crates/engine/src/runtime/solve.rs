@@ -11,10 +11,11 @@ use std::mem;
 
 use indexmap::IndexMap;
 
-use super::run::Snapshot;
-use super::{Game, NodeId};
+use super::random::Dice;
+use super::run::{Open, Run, Snapshot};
+use super::{Draw, Game, NodeId};
 use crate::error::Error;
-use crate::formula::State;
+use crate::formula::{ItemId, State};
 
 /// The exact chances of every way a run can go on from one position.
 #[derive(Debug, Clone, PartialEq)]
@@ -41,7 +42,7 @@ impl Solution {
 pub struct End {
     /// The `end` node of the start graph.
     pub node: NodeId,
-    /// The variables and collections.
+    /// The variables, collections and stacks.
     pub state: State,
     /// The chance of ending at this node in this state.
     pub chance: f64,
@@ -57,6 +58,9 @@ pub enum Unsolved {
     },
     /// A state that can be reached has an error.
     Failed(Error),
+    /// A module asks for a random number in a state that can be reached, and
+    /// its outcomes cannot be followed. The error names the module and place.
+    Random(Error),
 }
 
 impl fmt::Display for Unsolved {
@@ -67,7 +71,7 @@ impl fmt::Display for Unsolved {
                 "there are more than {most} states to follow, \
                  so the project can only be simulated, or needs a higher limit"
             ),
-            Self::Failed(error) => error.fmt(f),
+            Self::Failed(error) | Self::Random(error) => error.fmt(f),
         }
     }
 }
@@ -76,7 +80,7 @@ impl std::error::Error for Unsolved {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::TooLarge { .. } => None,
-            Self::Failed(error) => Some(error),
+            Self::Failed(error) | Self::Random(error) => Some(error),
         }
     }
 }
@@ -103,6 +107,7 @@ impl PartialEq for Position {
             && self.0.calls == other.0.calls
             && self.bits().eq(other.bits())
             && self.0.state.collections == other.0.state.collections
+            && self.0.state.stacks == other.0.state.stacks
     }
 }
 
@@ -114,6 +119,7 @@ impl Hash for Position {
         self.0.calls.hash(hasher);
         self.bits().for_each(|bits| bits.hash(hasher));
         self.0.state.collections.hash(hasher);
+        self.0.state.stacks.hash(hasher);
     }
 }
 
@@ -154,22 +160,80 @@ impl Search<'_> {
         let game = self.game;
         let id = snapshot.node;
         snapshot.steps += 1;
-        let mut run = game.resume(snapshot);
-        let Some((outcomes, total)) = run.act(id)? else {
-            return self.reach(run.snapshot, chance);
-        };
-        let (from, weights) = (run.snapshot, run.weights);
-        for (outcome, weight) in outcomes.iter().zip(weights) {
+        let mut run = exact(game, snapshot);
+        match run.act(id).map_err(|error| stopped(&run, error))? {
+            Open::Nothing => self.reach(run.snapshot, chance),
+            Open::Outcomes(outcomes, total) => {
+                let (from, weights) = (run.snapshot, run.weights);
+                for (outcome, weight) in outcomes.iter().zip(weights) {
+                    let share = chance * (weight / total);
+                    // A weight of 0, or a chance too small to represent.
+                    if share == 0.0 {
+                        continue;
+                    }
+                    let mut branch = exact(game, from.clone());
+                    let taken = branch.take(outcome);
+                    taken.map_err(|error| stopped(&branch, error))?;
+                    self.reach(branch.snapshot, share)?;
+                }
+                Ok(())
+            }
+            Open::Draw(draw) => {
+                let (mut snapshot, mut weights) = (run.snapshot, run.weights);
+                snapshot.node = draw.next;
+                // Nothing drawn at the last step is ever looked at.
+                if snapshot.steps >= game.limit {
+                    self.unfinished += chance;
+                    return Ok(());
+                }
+                self.draws(draw, &mut snapshot, &mut weights, draw.count, chance)
+            }
+        }
+    }
+
+    /// Reaches every order in which `left` more items can be drawn, one at a
+    /// time.
+    fn draws(
+        &mut self,
+        draw: &Draw,
+        snapshot: &mut Snapshot,
+        weights: &mut [f64],
+        left: u32,
+        chance: f64,
+    ) -> Result<(), Unsolved> {
+        let total: f64 = weights.iter().sum();
+        if left == 0 || total == 0.0 {
+            return self.reach(snapshot.clone(), chance);
+        }
+        for item in 0..weights.len() {
+            let weight = weights[item];
             let share = chance * (weight / total);
-            // A weight of 0, or a chance too small to represent.
             if share == 0.0 {
                 continue;
             }
-            let mut branch = game.resume(from.clone());
-            branch.take(outcome)?;
-            self.reach(branch.snapshot, share)?;
+            weights[item] = 0.0;
+            snapshot.state.collections[draw.into].push(ItemId(item));
+            self.draws(draw, snapshot, weights, left - 1, share)?;
+            snapshot.state.collections[draw.into].pop();
+            weights[item] = weight;
         }
         Ok(())
+    }
+}
+
+/// A run that rolls nothing.
+fn exact(game: &Game, snapshot: Snapshot) -> Run<'_> {
+    let mut run = game.resume(snapshot);
+    run.dice = Dice::Exact;
+    run
+}
+
+/// Why a run that failed cannot be followed.
+fn stopped(run: &Run, error: Error) -> Unsolved {
+    if matches!(run.dice, Dice::Refused(_)) {
+        Unsolved::Random(error)
+    } else {
+        Unsolved::Failed(error)
     }
 }
 

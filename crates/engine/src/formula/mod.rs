@@ -18,13 +18,16 @@ use std::sync::Arc;
 
 use indexmap::{IndexMap, IndexSet};
 
-pub use self::eval::{Env, Fault, ItemId, State};
+pub use self::eval::{Env, Fault, ItemId, Stack, State};
 pub(crate) use self::project::check_project;
 pub use self::registry::{Argument, Parameter, Registry, Returns};
 
 use self::compile::{Attribute, Code, Lookup, Names};
+use crate::error::suggestion;
 use crate::load::Broken;
-use crate::model::{Project, Scalar, Value, VarType};
+use crate::load::reader::{FUNCTIONS, RESERVED, valid_name};
+use crate::model::{ModuleCall, Origin, Project, Scalar, Value, VarType};
+use crate::module::{Entry, Module, Use};
 
 /// What `item` means where a formula is written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,13 +98,18 @@ impl Compiled {
         (self.code)(env)
     }
 
+    /// The text that a result of [`Compiled::eval`] stands for.
+    pub(crate) fn text(&self, value: f64) -> Option<&str> {
+        self.names.text(value)
+    }
+
     /// A result of [`Compiled::eval`] in its own type. A number that stands for
     /// no text of this formula gives an empty text.
     pub fn scalar(&self, value: f64) -> Scalar {
         match self.ty {
             Type::Number => Scalar::Number(value),
             Type::Boolean => Scalar::Boolean(value != 0.0),
-            Type::Text(_) => Scalar::Text(self.names.text(value).unwrap_or_default().to_string()),
+            Type::Text(_) => Scalar::Text(self.text(value).unwrap_or_default().to_string()),
         }
     }
 }
@@ -153,7 +161,7 @@ impl<'a> Compiler<'a> {
         compiler
     }
 
-    fn symbol(&mut self, text: &str) -> u32 {
+    pub(crate) fn symbol(&mut self, text: &str) -> u32 {
         if let Some(index) = self.texts.get_index_of(text) {
             index as u32
         } else {
@@ -258,6 +266,7 @@ impl<'a> Compiler<'a> {
         State {
             variables,
             collections: vec![Vec::new(); project.collections.len()],
+            stacks: Vec::new(),
         }
     }
 
@@ -292,4 +301,134 @@ impl<'a> Compiler<'a> {
             Value::Number(n) => compile::constant(*n, expected).map_err(|error| vec![error]),
         }
     }
+
+    /// Checks and compiles the use of a module in place `used`, where `item`
+    /// means `scope`. The error lists what is wrong and where; it is empty if
+    /// that depends on a file which could not be read.
+    pub(crate) fn compile_call(
+        &mut self,
+        call: &ModuleCall,
+        used: Use,
+        scope: Scope,
+    ) -> Result<CompiledCall, Vec<(Origin, String)>> {
+        let name = call.module.name.as_str();
+        let origin = &call.module.origin;
+        let registry = self.registry;
+        let usable = || registry.module_names(used);
+        let found = registry.modules.get(name);
+        let Some(found) = found.filter(|found| found.uses.contains(&used)) else {
+            let message = if registry.modules.contains_key(name) {
+                let place = match used {
+                    Use::Effects => "in a 'do' list",
+                    Use::Stacking => "for stacking",
+                };
+                format!("module '{name}' cannot be used {place}")
+            } else {
+                let hint = suggestion(name, usable());
+                format!("no module called '{name}'{hint}")
+            };
+            // A name that no module can have is reported where it is read.
+            let possible =
+                valid_name(name) && !RESERVED.contains(&name) && !FUNCTIONS.contains(&name);
+            let mut problems = Vec::from_iter(possible.then(|| (origin.clone(), message)));
+            for (value, at) in call.with.values() {
+                self.check_entry(value, at, scope, &mut problems);
+            }
+            return Err(problems);
+        };
+
+        let mut problems = Vec::new();
+        let mut with = Vec::new();
+        let mut complete = true;
+        for (key, (value, at)) in &call.with {
+            let Some(input) = found.inputs.iter().find(|input| input.name == *key) else {
+                let names = found.inputs.iter().map(|input| input.name.as_str());
+                let hint = suggestion(key, names);
+                let message = format!("module '{name}' takes no '{key}'{hint}");
+                problems.push((at.clone(), message));
+                self.check_entry(value, at, scope, &mut problems);
+                continue;
+            };
+            match self.compile_input(value, scope, input.ty) {
+                (Some(value), errors) if errors.is_empty() => with.push(Entry {
+                    name: key.clone(),
+                    value,
+                    origin: at.clone(),
+                }),
+                (_, errors) => {
+                    complete = false;
+                    problems.extend(errors.into_iter().map(|message| (at.clone(), message)));
+                }
+            }
+        }
+        for input in &found.inputs {
+            if input.required && !call.with.contains_key(&input.name) {
+                let message = format!("module '{name}' needs '{}' in 'with'", input.name);
+                problems.push((origin.clone(), message));
+            }
+        }
+        if !problems.is_empty() || !complete {
+            return Err(problems);
+        }
+        Ok(CompiledCall {
+            name: name.to_string(),
+            module: found.module.clone(),
+            origin: origin.clone(),
+            with,
+        })
+    }
+
+    /// Checks the formula of an entry of `with` that the module does not take.
+    fn check_entry(
+        &mut self,
+        value: &Value,
+        at: &Origin,
+        scope: Scope,
+        problems: &mut Vec<(Origin, String)>,
+    ) {
+        if let Value::Formula(formula) = value {
+            let (_, errors) = compile::compile(self, &formula.source, scope, &Expected::Any);
+            problems.extend(errors.into_iter().map(|message| (at.clone(), message)));
+        }
+    }
+
+    /// Compiles an entry of `with` whose value must have type `parameter`.
+    fn compile_input(
+        &mut self,
+        value: &Value,
+        scope: Scope,
+        parameter: Parameter,
+    ) -> (Option<Compiled>, Vec<String>) {
+        let expected = match parameter {
+            Parameter::Number => Expected::Number,
+            Parameter::Boolean => Expected::Boolean,
+            Parameter::Text => Expected::Any,
+        };
+        let (compiled, mut errors) = match value {
+            Value::Formula(formula) => compile::compile(self, &formula.source, scope, &expected),
+            plain => match self.compile_value(plain, scope, &expected) {
+                Ok(compiled) => (Some(compiled), Vec::new()),
+                Err(errors) => (None, errors),
+            },
+        };
+        // Any type is let through above for a text, since no list of texts is needed.
+        if parameter == Parameter::Text
+            && errors.is_empty()
+            && compiled
+                .as_ref()
+                .is_some_and(|c| !matches!(c.ty, Type::Text(_)))
+        {
+            errors.push("this needs text".to_string());
+        }
+        (compiled, errors)
+    }
+}
+
+/// A use of a module that is ready to run.
+pub(crate) struct CompiledCall {
+    pub name: String,
+    pub module: Arc<dyn Module>,
+    /// Where the module was named.
+    pub origin: Origin,
+    pub with: Vec<Entry>,
 }

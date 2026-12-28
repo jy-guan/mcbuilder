@@ -247,14 +247,14 @@ pub enum Effect {
     Module(ModuleCall),
 }
 
-/// A use of a module. Whether the module exists, and which keys it takes, is
-/// not checked yet.
+/// A use of a module. For a `chance` node, whether the module exists and which
+/// keys it takes is not checked yet.
 #[derive(Debug)]
 pub struct ModuleCall {
     /// The module's name.
     pub module: Ref,
-    /// Its parameters.
-    pub with: IndexMap<String, Value>,
+    /// Its parameters, with where each was written.
+    pub with: IndexMap<String, (Value, Origin)>,
 }
 
 /// A status.

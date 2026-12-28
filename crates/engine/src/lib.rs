@@ -9,12 +9,15 @@ mod error;
 pub mod formula;
 mod load;
 pub mod model;
+pub mod module;
 pub mod runtime;
 mod schema;
+mod stacking;
 mod yaml;
 
 pub use error::Error;
 pub use formula::Registry;
 pub use load::{Loaded, load};
+pub use module::Module;
 pub use runtime::Game;
 pub use schema::SchemaFile;

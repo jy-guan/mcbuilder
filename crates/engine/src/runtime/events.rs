@@ -1,0 +1,293 @@
+//! Events, the stacks of statuses, and calls of modules.
+
+use super::run::{Run, env, problem};
+use super::{Effect, Game, Kind, Reaction};
+use crate::error::Error;
+use crate::formula::{CompiledCall, ItemId, Stack};
+use crate::model::{Origin, Scalar};
+use crate::module::{Call, Cause, EffectCall, Queued, StackView};
+
+impl<'g> Run<'g> {
+    /// An effect other than `set` and `add`.
+    // Never inlined: it leads back to `apply`, and would slow down the rest.
+    #[inline(never)]
+    pub(super) fn perform(
+        &mut self,
+        effect: &Effect,
+        item: Option<ItemId>,
+        depth: u32,
+    ) -> Result<(), Error> {
+        match effect {
+            Effect::Change(_) => unreachable!("changes are applied directly"),
+            Effect::Emit { event, origin } => self.emit(*event, depth, origin),
+            Effect::Gain { status } => self.gain(*status, depth),
+            Effect::Module(call) => self.run_module(call, item, depth),
+        }
+    }
+
+    /// Raises an event from effects at `depth`: items react, then the stacks
+    /// held now, and then those count towards their expiry.
+    fn emit(&mut self, event: usize, depth: u32, origin: &Origin) -> Result<(), Error> {
+        let game = self.game;
+        if depth >= game.event_depth {
+            let most = game.event_depth;
+            let message = format!("events are nested more than {most} deep");
+            return Err(problem(origin, message));
+        }
+        let depth = depth + 1;
+        let reactions = &game.events[event];
+        // Stacks gained from here on neither react to this event nor count it.
+        // Those that end are only marked, so these positions stay good.
+        let held = self.snapshot.state.stacks.len();
+
+        if !reactions.items.is_empty() {
+            for &collection in &game.active {
+                // No effect of a reaction moves items.
+                for index in 0..self.snapshot.state.collections[collection].len() {
+                    let item = self.snapshot.state.collections[collection][index];
+                    for reaction in &reactions.items[item.0] {
+                        self.react(reaction, Some(item), depth)?;
+                    }
+                }
+            }
+        }
+        if !reactions.statuses.is_empty() {
+            for index in 0..held {
+                let status = self.snapshot.state.stacks[index].status;
+                for reaction in &reactions.statuses[status] {
+                    if self.snapshot.state.stacks[index].ended {
+                        break;
+                    }
+                    self.react(reaction, None, depth)?;
+                }
+            }
+        }
+
+        self.counted.clear();
+        for stack in &mut self.snapshot.state.stacks[..held] {
+            if !stack.ended && game.statuses[stack.status].expires == event {
+                stack.left = stack.left.saturating_sub(1);
+                if !self.counted.contains(&stack.status) {
+                    self.counted.push(stack.status);
+                }
+            }
+        }
+        for index in 0..self.counted.len() {
+            self.stack(self.counted[index], Cause::Count)?;
+        }
+        if depth == 1 {
+            self.compact();
+        }
+        Ok(())
+    }
+
+    fn react(
+        &mut self,
+        reaction: &Reaction,
+        item: Option<ItemId>,
+        depth: u32,
+    ) -> Result<(), Error> {
+        if let Some(condition) = &reaction.condition
+            && self.value(condition, item)? == 0.0
+        {
+            return Ok(());
+        }
+        self.apply(&reaction.effects, item, depth)
+    }
+
+    /// Adds a stack of a status.
+    fn gain(&mut self, status: usize, depth: u32) -> Result<(), Error> {
+        let after = &self.game.statuses[status].after;
+        let left = self.value(after, None)?;
+        if !(left >= 1.0 && left <= f64::from(u32::MAX) && left.fract() == 0.0) {
+            let message = format!(
+                "a stack must last a whole number of events from 1 to {}, not {left}",
+                u32::MAX
+            );
+            return Err(problem(&after.origin, message));
+        }
+        self.snapshot.state.stacks.push(Stack {
+            status,
+            left: left as u32,
+            ended: false,
+        });
+        self.stack(status, Cause::Gain)?;
+        if depth == 0 {
+            self.compact();
+        }
+        Ok(())
+    }
+
+    /// Removes the ended stacks, once no event is being handled.
+    fn compact(&mut self) {
+        self.snapshot.state.stacks.retain(|stack| !stack.ended);
+    }
+
+    /// Lets the stacking module of a status decide what happens to its stacks.
+    fn stack(&mut self, status: usize, cause: Cause) -> Result<(), Error> {
+        let game = self.game;
+        let rule = &game.statuses[status].stacking;
+        let values = self.arguments(rule, None)?;
+        let own = |stack: &Stack| stack.status == status && !stack.ended;
+        let stacks = &mut self.snapshot.state.stacks;
+        self.views.clear();
+        let views = stacks.iter().filter(|stack| own(stack));
+        self.views.extend(views.map(|stack| StackView {
+            left: stack.left,
+            ended: false,
+        }));
+        let call = Call {
+            game,
+            state: &self.snapshot.state,
+            item: None,
+            with: &rule.with,
+            values: &values,
+        };
+        let done = rule.module.stack(&call, cause, &mut self.views);
+        done.map_err(|message| failed(rule, message))?;
+        let stacks = self.snapshot.state.stacks.iter_mut();
+        for (stack, view) in stacks.filter(|stack| own(stack)).zip(&self.views) {
+            stack.left = view.left;
+            stack.ended = view.ended;
+        }
+        Ok(())
+    }
+
+    /// The value of each entry of a module's `with`.
+    fn arguments(&self, call: &CompiledCall, item: Option<ItemId>) -> Result<Vec<f64>, Error> {
+        let env = env(&self.snapshot.state, item);
+        let values = call.with.iter().map(|entry| {
+            let value = entry.value.eval(&env);
+            value.map_err(|fault| fault.at(&entry.origin))
+        });
+        values.collect()
+    }
+
+    /// Runs a module of a `do` list, then applies what it queued.
+    fn run_module(
+        &mut self,
+        rule: &CompiledCall,
+        item: Option<ItemId>,
+        depth: u32,
+    ) -> Result<(), Error> {
+        let game = self.game;
+        let values = self.arguments(rule, item)?;
+        let snapshot = &self.snapshot;
+        let node = snapshot.node.0;
+        // The solver keeps no visit counts, and rolls nothing.
+        let visit = snapshot.visits.get(node).map_or(0, |count| count - 1);
+        let mut call = EffectCall {
+            call: Call {
+                game,
+                state: &snapshot.state,
+                item,
+                with: &rule.with,
+                values: &values,
+            },
+            visit: (
+                snapshot.seed,
+                snapshot.run,
+                game.nodes[node].identity,
+                visit,
+            ),
+            dice: &mut self.dice,
+            queued: Vec::new(),
+            problem: None,
+        };
+        let done = rule.module.effects(&mut call);
+        let (queued, wrong) = (call.queued, call.problem);
+        // Checked first: with made-up numbers, an error of the module means nothing.
+        if matches!(self.dice, super::Dice::Refused(_)) {
+            let name = &rule.name;
+            let message =
+                format!("module '{name}' uses randomness, so the project can only be simulated");
+            return Err(problem(&rule.origin, message));
+        }
+        done.and(wrong.map_or(Ok(()), Err))
+            .map_err(|message| failed(rule, message))?;
+        for effect in queued {
+            match effect {
+                Queued::Set { variable, value } => {
+                    self.store(variable, false, value);
+                }
+                Queued::Add { variable, value } => {
+                    if !self.store(variable, true, value) {
+                        return Err(failed(rule, "the result is too large to represent"));
+                    }
+                }
+                Queued::Emit(event) => self.emit(event, depth, &rule.origin)?,
+                Queued::Gain(status) => self.gain(status, depth)?,
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A module's error, at where it is used.
+fn failed(rule: &CompiledCall, message: impl std::fmt::Display) -> Error {
+    problem(&rule.origin, format!("module '{}': {message}", rule.name))
+}
+
+/// Resolving the effects that modules queue. The errors say what is wrong.
+impl Game {
+    fn variable_named(&self, name: &str) -> Result<(usize, &Kind), String> {
+        let found = self.variables.get_full(name);
+        let (index, _, kind) = found.ok_or_else(|| format!("no variable called '{name}'"))?;
+        Ok((index, kind))
+    }
+
+    pub(crate) fn set_to(&self, name: &str, value: &Scalar) -> Result<Queued, String> {
+        let (variable, kind) = self.variable_named(name)?;
+        let value = match (kind, value) {
+            (Kind::Number, Scalar::Number(n)) => finite(*n)?,
+            (Kind::Boolean, Scalar::Boolean(b)) => f64::from(u8::from(*b)),
+            (Kind::Text(allowed), Scalar::Text(text)) => {
+                let mut allowed = allowed.iter();
+                let symbol = allowed.find(|&&symbol| self.texts[symbol as usize] == *text);
+                f64::from(*symbol.ok_or_else(|| format!("'{name}' cannot be '{text}'"))?)
+            }
+            (kind, _) => {
+                let needs = match kind {
+                    Kind::Number => "a number",
+                    Kind::Boolean => "a boolean",
+                    Kind::Text(_) => "text",
+                };
+                return Err(format!("'{name}' needs {needs}"));
+            }
+        };
+        Ok(Queued::Set { variable, value })
+    }
+
+    pub(crate) fn add_to(&self, name: &str, by: f64) -> Result<Queued, String> {
+        let (variable, kind) = self.variable_named(name)?;
+        if !matches!(kind, Kind::Number) {
+            return Err(format!(
+                "'add' needs a number variable, and '{name}' is not one"
+            ));
+        }
+        let value = finite(by)?;
+        Ok(Queued::Add { variable, value })
+    }
+
+    pub(crate) fn emitting(&self, event: &str) -> Result<Queued, String> {
+        let found = self.events.get_index_of(event);
+        // `run_end` is not among them: it cannot be raised.
+        let found = found.ok_or_else(|| format!("no event called '{event}' can be raised"))?;
+        Ok(Queued::Emit(found))
+    }
+
+    pub(crate) fn gaining(&self, status: &str) -> Result<Queued, String> {
+        let found = self.statuses.get_index_of(status);
+        let found = found.ok_or_else(|| format!("no status called '{status}'"))?;
+        Ok(Queued::Gain(found))
+    }
+}
+
+/// A number as it is stored: finite, and never -0.
+fn finite(value: f64) -> Result<f64, String> {
+    if value.is_finite() {
+        Ok(value + 0.0)
+    } else {
+        Err(format!("{value} is not a finite number"))
+    }
+}

@@ -13,3 +13,8 @@ unsafe_code = "forbid"
 
 [workspace.lints.clippy]
 all = "warn"
+
+# Simulating is about 15% faster with these, and building is slower.
+[profile.release]
+lto = "fat"
+codegen-units = 1

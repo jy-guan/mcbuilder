@@ -7,10 +7,14 @@
 //! [`Game::solve`] follows every outcome instead of picking one, so it gives the
 //! exact chance of each way to end, for projects with few enough states.
 //!
-//! So far graphs may use `effect`, `check`, `chance` with weighted outcomes,
-//! `call` and `end` nodes, and the effects `set` and `add`.
+//! Events run the reactions of items and statuses as soon as they are raised,
+//! and Rust [modules](crate::module) add effects and decide how stacks end.
+//!
+//! So far graphs may use `effect`, `check`, `chance` with weighted outcomes or
+//! a draw, `call` and `end` nodes, and every effect but `move`.
 
 mod build;
+mod events;
 mod random;
 mod run;
 mod simulate;
@@ -18,12 +22,13 @@ mod solve;
 
 use std::fmt;
 
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 
+pub(crate) use self::random::Dice;
 pub use self::run::{Run, Snapshot};
 pub use self::simulate::Failure;
 pub use self::solve::{End, Solution, Unsolved};
-use crate::formula::{Compiled, State};
+use crate::formula::{Compiled, CompiledCall, ItemId, State};
 use crate::model::{Origin, Scalar};
 
 /// A node of a [`Game`].
@@ -45,14 +50,79 @@ pub struct Game {
     texts: Vec<String>,
     /// Steps per run.
     limit: u32,
+    /// The deepest that events may be nested.
+    event_depth: u32,
+    /// Every item, in the order of [`ItemId`].
+    items: Vec<Item>,
+    /// Each collection's name, in the order of [`State::collections`].
+    collections: IndexSet<String>,
+    /// The collections whose items react to events.
+    active: Vec<usize>,
+    events: IndexMap<String, Event>,
+    statuses: IndexMap<String, Status>,
+}
+
+/// An item as a [module](crate::module) sees it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Item {
+    name: String,
+    tags: Vec<String>,
+    attrs: IndexMap<String, Scalar>,
+}
+
+impl Item {
+    /// Its name.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Its tags.
+    pub fn tags(&self) -> &[String] {
+        &self.tags
+    }
+
+    /// The value of an attribute, if it has that one.
+    pub fn attr(&self, name: &str) -> Option<&Scalar> {
+        self.attrs.get(name)
+    }
+
+    /// Every attribute, in file order.
+    pub fn attrs(&self) -> impl Iterator<Item = (&str, &Scalar)> {
+        self.attrs
+            .iter()
+            .map(|(name, value)| (name.as_str(), value))
+    }
+}
+
+/// What reacts to an event, worked out in advance.
+#[derive(Default)]
+struct Event {
+    /// The reactions of each item; empty if no item reacts.
+    items: Vec<Vec<Reaction>>,
+    /// The reactions of each status; empty if no status reacts.
+    statuses: Vec<Vec<Reaction>>,
+}
+
+/// One modifier.
+struct Reaction {
+    condition: Option<Formula>,
+    effects: Vec<Effect>,
+}
+
+struct Status {
+    /// The event its stacks count.
+    expires: usize,
+    /// How many of them a new stack lasts.
+    after: Formula,
+    stacking: CompiledCall,
 }
 
 /// How to read a variable's number.
-#[derive(Clone, Copy)]
 enum Kind {
     Number,
     Boolean,
-    Text,
+    /// With the numbers of the texts it allows.
+    Text(Vec<u32>),
 }
 
 struct Node {
@@ -78,6 +148,7 @@ enum Action {
     Chance {
         outcomes: Vec<Outcome>,
     },
+    Draw(Draw),
     Call {
         entry: NodeId,
         next: Return,
@@ -94,11 +165,28 @@ struct Formula {
     origin: Origin,
 }
 
+enum Effect {
+    Change(Change),
+    Emit { event: usize, origin: Origin },
+    Gain { status: usize },
+    Module(Box<CompiledCall>),
+}
+
 /// `set` or `add`.
-struct Effect {
+struct Change {
     variable: usize,
     add: bool,
     value: Formula,
+}
+
+/// A `chance` node that draws items.
+struct Draw {
+    count: u32,
+    into: usize,
+    exclude: Vec<usize>,
+    /// Without one, every item weighs 1.
+    weight: Option<Formula>,
+    next: NodeId,
 }
 
 struct Outcome {
@@ -144,8 +232,46 @@ impl Game {
         Some(match kind {
             Kind::Number => Scalar::Number(value),
             Kind::Boolean => Scalar::Boolean(value != 0.0),
-            Kind::Text => Scalar::Text(self.texts.get(value as usize)?.clone()),
+            Kind::Text(_) => Scalar::Text(self.texts.get(value as usize)?.clone()),
         })
+    }
+
+    /// The names of the items in a collection, in order, or `None` if there is
+    /// no such collection.
+    pub fn items<'a>(
+        &'a self,
+        state: &'a State,
+        collection: &str,
+    ) -> Option<impl Iterator<Item = &'a str> + use<'a>> {
+        Some(self.held(state, collection)?.map(Item::name))
+    }
+
+    /// What is left of each stack of a status, oldest first, or `None` if there
+    /// is no such status.
+    pub fn stacks<'a>(
+        &self,
+        state: &'a State,
+        status: &str,
+    ) -> Option<impl Iterator<Item = u32> + use<'a>> {
+        let status = self.statuses.get_index_of(status)?;
+        let held = state.stacks.iter();
+        let held = held.filter(move |stack| stack.status == status && !stack.ended);
+        Some(held.map(|stack| stack.left))
+    }
+
+    pub(crate) fn item(&self, item: ItemId) -> &Item {
+        &self.items[item.0]
+    }
+
+    /// The items in a collection.
+    pub(crate) fn held<'a>(
+        &'a self,
+        state: &'a State,
+        collection: &str,
+    ) -> Option<impl Iterator<Item = &'a Item> + use<'a>> {
+        let index = self.collections.get_index_of(collection)?;
+        let ids = state.collections[index].iter();
+        Some(ids.map(|&item| self.item(item)))
     }
 }
 

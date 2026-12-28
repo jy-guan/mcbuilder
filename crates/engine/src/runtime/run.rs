@@ -2,10 +2,12 @@
 
 use std::mem::size_of;
 
-use super::random::Stream;
-use super::{Action, Effect, Game, NodeId, Outcome, Return};
+use super::random::{Dice, Stream};
+use super::{Action, Draw, Effect, Formula, Game, NodeId, Outcome, Return};
 use crate::error::Error;
-use crate::formula::{Env, State};
+use crate::formula::{Env, ItemId, State};
+use crate::model::Origin;
+use crate::module::StackView;
 
 /// Everything about a run at one moment, so that it can be saved and resumed.
 ///
@@ -52,7 +54,7 @@ impl Snapshot {
         self.steps
     }
 
-    /// The variables and collections.
+    /// The variables, collections and stacks.
     pub fn state(&self) -> &State {
         &self.state
     }
@@ -71,10 +73,26 @@ const LINE: usize = 128;
 
 /// A run in progress.
 pub struct Run<'g> {
-    game: &'g Game,
+    pub(super) game: &'g Game,
     pub(super) snapshot: Snapshot,
     /// Room to work out the weights of a `chance` node.
     pub(super) weights: Vec<f64>,
+    /// Where a module's random numbers come from in the node being run.
+    pub(super) dice: Dice,
+    /// Room for the statuses that an event has counted.
+    pub(super) counted: Vec<usize>,
+    /// Room for the stacks shown to a stacking module.
+    pub(super) views: Vec<StackView>,
+}
+
+/// What a node leaves to chance, for the caller of [`Run::act`] to settle.
+pub(super) enum Open<'g> {
+    Nothing,
+    /// Outcomes whose weights are in `weights`, and their total. One is to be
+    /// passed to [`Run::take`].
+    Outcomes(&'g [Outcome], f64),
+    /// A draw whose item weights are in `weights`.
+    Draw(&'g Draw),
 }
 
 impl Game {
@@ -98,6 +116,9 @@ impl Game {
             game: self,
             snapshot,
             weights: Vec::new(),
+            dice: Dice::Unused,
+            counted: Vec::new(),
+            views: Vec::new(),
         }
     }
 }
@@ -123,9 +144,13 @@ impl<'g> Run<'g> {
         let snapshot = &mut self.snapshot;
         spare(&mut snapshot.state.variables);
         spare(&mut snapshot.state.collections);
+        snapshot.state.collections.iter_mut().for_each(spare);
+        spare(&mut snapshot.state.stacks);
         spare(&mut snapshot.calls);
         spare(&mut snapshot.visits);
         spare(&mut self.weights);
+        spare(&mut self.counted);
+        spare(&mut self.views);
     }
 
     /// Starts again as another run, keeping the memory already set aside.
@@ -139,6 +164,7 @@ impl<'g> Run<'g> {
             .state
             .collections
             .clone_from(&game.start.collections);
+        snapshot.state.stacks.clone_from(&game.start.stacks);
         snapshot.node = game.entry;
         snapshot.finished = false;
         snapshot.calls.clear();
@@ -158,46 +184,65 @@ impl<'g> Run<'g> {
         let id = self.snapshot.node;
         let node = &game.nodes[id.0];
         if self.snapshot.steps >= game.limit {
-            return Err(Error {
-                file: node.origin.file.to_string(),
-                path: node.origin.path.clone(),
-                line: Some(node.origin.line).filter(|&line| line > 0),
-                message: format!("the run passed the limit of {} steps", game.limit),
-            });
+            let message = format!("the run passed the limit of {} steps", game.limit);
+            return Err(problem(&node.origin, message));
         }
         self.snapshot.steps += 1;
         let visit = self.snapshot.visits[id.0];
         self.snapshot.visits[id.0] += 1;
+        self.dice = Dice::Unused;
 
-        if let Some((outcomes, total)) = self.act(id)? {
-            let snapshot = &self.snapshot;
-            let mut stream = Stream::new(snapshot.seed, snapshot.run, node.identity, visit);
-            let picked = pick(&self.weights, total, stream.next_f64());
-            self.take(&outcomes[picked])?;
+        let open = self.act(id)?;
+        if matches!(open, Open::Nothing) {
+            return Ok(true);
+        }
+        let snapshot = &self.snapshot;
+        let mut stream = Stream::new(snapshot.seed, snapshot.run, node.identity, visit);
+        match open {
+            Open::Nothing => {}
+            Open::Outcomes(outcomes, total) => {
+                let picked = pick(&self.weights, total, stream.next_f64());
+                // A module among the outcome's effects carries on from here.
+                self.dice = Dice::Seeded(stream);
+                self.take(&outcomes[picked])?;
+            }
+            Open::Draw(draw) => self.draw(draw, &mut stream),
         }
         Ok(true)
     }
 
-    /// Runs node `id`, where the run is. A `chance` node is left for the caller
-    /// to choose from: its weights are put in `weights`, and its outcomes and
-    /// their total are returned, one of which to pass to [`Run::take`].
+    /// Draws from the items whose weights are in `weights`.
+    #[inline(never)]
+    fn draw(&mut self, draw: &Draw, stream: &mut Stream) {
+        for _ in 0..draw.count {
+            // Added up afresh, so that rounding does not build up.
+            let total: f64 = self.weights.iter().sum();
+            if total == 0.0 {
+                break;
+            }
+            let picked = pick(&self.weights, total, stream.next_f64());
+            self.weights[picked] = 0.0;
+            self.snapshot.state.collections[draw.into].push(ItemId(picked));
+        }
+        self.snapshot.node = draw.next;
+    }
+
+    /// Runs node `id`, where the run is, up to what is left to chance.
     ///
     /// Steps and visits are not counted here.
     // This and what it calls are inlined: without that, simulating is slower.
     #[inline(always)]
-    pub(super) fn act(&mut self, id: NodeId) -> Result<Option<(&'g [Outcome], f64)>, Error> {
+    pub(super) fn act(&mut self, id: NodeId) -> Result<Open<'g>, Error> {
         let game = self.game;
         match &game.nodes[id.0].action {
             Action::Effect { effects, next } => {
-                self.apply(effects)?;
+                self.apply(effects, None, 0)?;
                 self.snapshot.node = *next;
             }
             Action::Check { cases, otherwise } => {
                 let mut next = *otherwise;
                 for (condition, target) in cases {
-                    let env = env(&self.snapshot.state);
-                    let holds = condition.code.eval(&env);
-                    if holds.map_err(|fault| fault.at(&condition.origin))? != 0.0 {
+                    if self.value(condition, None)? != 0.0 {
                         next = *target;
                         break;
                     }
@@ -206,17 +251,21 @@ impl<'g> Run<'g> {
             }
             Action::Chance { outcomes } => {
                 let total = self.weigh(id, outcomes)?;
-                return Ok(Some((outcomes, total)));
+                return Ok(Open::Outcomes(outcomes, total));
+            }
+            Action::Draw(draw) => {
+                self.weigh_items(id, draw)?;
+                return Ok(Open::Draw(draw));
             }
             Action::Call { entry, .. } => {
                 self.snapshot.calls.push(id);
                 self.snapshot.node = *entry;
             }
             Action::End { outcome, effects } => {
-                self.apply(effects)?;
+                self.apply(effects, None, 0)?;
                 let Some(caller) = self.snapshot.calls.pop() else {
                     self.snapshot.finished = true;
-                    return Ok(None);
+                    return Ok(Open::Nothing);
                 };
                 let Action::Call { next, .. } = &game.nodes[caller.0].action else {
                     unreachable!("only call nodes are returned to");
@@ -230,7 +279,7 @@ impl<'g> Run<'g> {
                 };
             }
         }
-        Ok(None)
+        Ok(Open::Nothing)
     }
 
     /// Steps to the end of the run and returns the `end` node reached.
@@ -241,25 +290,50 @@ impl<'g> Run<'g> {
         Ok(self.snapshot.node)
     }
 
-    /// Applies effects in order, each seeing the changes of those before.
+    /// The value of a formula now, where `item` means `item`.
     #[inline(always)]
-    fn apply(&mut self, effects: &[Effect]) -> Result<(), Error> {
+    pub(super) fn value(&self, formula: &Formula, item: Option<ItemId>) -> Result<f64, Error> {
+        let value = formula.code.eval(&env(&self.snapshot.state, item));
+        value.map_err(|fault| fault.at(&formula.origin))
+    }
+
+    /// Applies effects in order, each seeing the changes of those before.
+    /// `item` owns them, and `depth` is that of the event they react to, or 0.
+    #[inline(always)]
+    pub(super) fn apply(
+        &mut self,
+        effects: &[Effect],
+        item: Option<ItemId>,
+        depth: u32,
+    ) -> Result<(), Error> {
         for effect in effects {
-            let formula = &effect.value;
-            let value = formula.code.eval(&env(&self.snapshot.state));
-            let mut value = value.map_err(|fault| fault.at(&formula.origin))?;
-            let stored = &mut self.snapshot.state.variables[effect.variable];
-            if effect.add {
-                value += *stored;
-                if !value.is_finite() {
-                    return Err(problem(formula, "the result is too large to represent"));
-                }
+            let Effect::Change(change) = effect else {
+                self.perform(effect, item, depth)?;
+                continue;
+            };
+            let value = self.value(&change.value, item)?;
+            if !self.store(change.variable, change.add, value) {
+                let origin = &change.value.origin;
+                return Err(problem(origin, "the result is too large to represent"));
             }
-            // Turns -0 into 0, so that states which are equal also look the
-            // same when the exact solver merges them.
-            *stored = value + 0.0;
         }
         Ok(())
+    }
+
+    /// Sets or adds to a variable; `false` if the sum is too large.
+    #[inline(always)]
+    pub(super) fn store(&mut self, variable: usize, add: bool, mut value: f64) -> bool {
+        let stored = &mut self.snapshot.state.variables[variable];
+        if add {
+            value += *stored;
+            if !value.is_finite() {
+                return false;
+            }
+        }
+        // Turns -0 into 0, so that states which are equal also look the same
+        // when the exact solver merges them.
+        *stored = value + 0.0;
+        true
     }
 
     /// Fills `weights` for a `chance` node and returns their total.
@@ -269,11 +343,10 @@ impl<'g> Run<'g> {
         let mut total = 0.0;
         for outcome in outcomes {
             let formula = &outcome.weight;
-            let weight = formula.code.eval(&env(&self.snapshot.state));
-            let weight = weight.map_err(|fault| fault.at(&formula.origin))?;
+            let weight = self.value(formula, None)?;
             if weight < 0.0 {
                 let message = format!("a weight cannot be negative: {weight}");
-                return Err(problem(formula, message));
+                return Err(problem(&formula.origin, message));
             }
             self.weights.push(weight);
             total += weight;
@@ -285,41 +358,68 @@ impl<'g> Run<'g> {
         } else {
             return Ok(total);
         };
-        let origin = &self.game.nodes[node.0].origin;
-        Err(Error {
-            file: origin.file.to_string(),
-            path: origin.path.clone(),
-            line: Some(origin.line).filter(|&line| line > 0),
-            message: message.to_string(),
-        })
+        Err(problem(&self.game.nodes[node.0].origin, message))
+    }
+
+    /// Empties the collection a draw fills, then fills `weights` with the
+    /// weight of each item, which is 0 for one that cannot be drawn.
+    #[inline(never)]
+    fn weigh_items(&mut self, node: NodeId, draw: &Draw) -> Result<(), Error> {
+        self.snapshot.state.collections[draw.into].clear();
+        self.weights.clear();
+        let mut total = 0.0;
+        for item in (0..self.game.items.len()).map(ItemId) {
+            let held = &self.snapshot.state.collections;
+            let excluded = draw.exclude.iter().any(|&c| held[c].contains(&item));
+            let weight = match &draw.weight {
+                _ if excluded => 0.0,
+                Some(formula) => {
+                    let weight = self.value(formula, Some(item))?;
+                    if weight < 0.0 {
+                        let name = &self.game.items[item.0].name;
+                        let message = format!("a weight cannot be negative: {weight} for '{name}'");
+                        return Err(problem(&formula.origin, message));
+                    }
+                    weight
+                }
+                None => 1.0,
+            };
+            self.weights.push(weight);
+            total += weight;
+        }
+        if !total.is_finite() {
+            let origin = &self.game.nodes[node.0].origin;
+            return Err(problem(origin, "the weights are too large to add up"));
+        }
+        Ok(())
     }
 
     /// Applies an outcome and moves to its target.
     #[inline(always)]
     pub(super) fn take(&mut self, outcome: &Outcome) -> Result<(), Error> {
-        self.apply(&outcome.effects)?;
+        self.apply(&outcome.effects, None, 0)?;
         self.snapshot.node = outcome.next;
         Ok(())
     }
 }
 
-fn env(state: &State) -> Env<'_> {
-    Env { state, item: None }
+pub(super) fn env(state: &State, item: Option<ItemId>) -> Env<'_> {
+    Env { state, item }
 }
 
-/// A problem with the formula's result.
-fn problem(formula: &super::Formula, message: impl Into<String>) -> Error {
+/// A problem found while running.
+pub(super) fn problem(origin: &Origin, message: impl Into<String>) -> Error {
     Error {
-        file: formula.origin.file.to_string(),
-        path: formula.origin.path.clone(),
-        line: Some(formula.origin.line).filter(|&line| line > 0),
+        file: origin.file.to_string(),
+        path: origin.path.clone(),
+        line: Some(origin.line).filter(|&line| line > 0),
         message: message.into(),
     }
 }
 
 /// The position picked by `uniform`, from 0 up to 1, among weights that add up
 /// to `total`. A zero weight is never picked.
-fn pick(weights: &[f64], total: f64, uniform: f64) -> usize {
+pub(super) fn pick(weights: &[f64], total: f64, uniform: f64) -> usize {
     let mut left = uniform * total;
     let mut last = 0;
     for (index, &weight) in weights.iter().enumerate() {

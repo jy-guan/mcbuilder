@@ -32,7 +32,7 @@ Text inside a formula takes single quotes: `"tagged(item, 'crit')"`.
 | `start` | Graph where a run begins |
 | `include` | Files, relative to this one. Keys: `state`, `items`, `statuses`, `graphs`, `policies`, `metrics`. Each takes one path or a list. `state` and `graphs` are required |
 | `events` | Names of every event the project raises. `run_end` is built in, cannot be declared, and can only be used as a metric's `at` |
-| `limits` | Optional. `steps` per run (default 10000) and `event_depth` (default 10). Exceeding either is an error. Each node visited is one step, in called graphs too |
+| `limits` | Optional. `steps` per run (default 10000) and `event_depth` (default 10). Exceeding either is an error, and `event_depth` cannot be set above 100. Each node visited is one step, in called graphs too. An event raised by a node is 1 deep, and one raised by a reaction to it is 2 deep |
 
 ## State file
 
@@ -65,9 +65,13 @@ Each status has `modifiers` and `expires: { after: 2, event: fight_end }`.
   but two stacks of `set: mult, to: "mult * 2"` multiply by 4.
 - Only stacks held when an event is raised react to it and count it. A stack reacts
   before the event counts towards its expiry, so its last event still has its effect.
-- `after` may be a formula, worked out once for each stack when it is gained. Below 1 is
-  an error.
-- `stacking` is optional and names a [module](#modules) that decides how stacks end.
+- A reaction can raise another event, which is finished first. A stack that ends there no
+  longer reacts to the outer event.
+- `after` may be a formula, worked out once for each stack when it is gained. Anything but
+  a whole number of 1 or more is an error; use `floor` to round.
+- `stacking` is optional and names a [module](#modules) that decides how stacks end. It
+  runs when a stack of that status is gained, and after an event has counted towards the
+  expiry of at least one.
 
 | Built-in stacking module | Rule |
 |---|---|
@@ -97,7 +101,9 @@ focused:
 The effects in a list run in order, and each sees the changes made before it.
 
 When an event is raised, items react first (collections in declared order, then item
-order, then modifier order), then statuses (oldest stack first), then metrics are recorded.
+order, then modifier order), then statuses (oldest stack first, whatever its status), then
+metrics are recorded, and last the event counts towards expiry. A modifier's `if` is worked
+out when its turn comes, so it sees what earlier modifiers changed.
 
 ## Graph files
 
@@ -117,8 +123,9 @@ One graph per file: `id`, `entry` and `nodes`. Nodes only link within their own 
 
 - Weights are relative and need not add up to 100. A weight of 0 means never. A negative
   weight is an error, and so is a node whose weights are all zero.
-- `draw` empties `into`, then draws without replacement. If fewer items are available,
-  it draws what there is.
+- `draw` empties `into`, then works out every weight once and draws without replacement.
+  Items end up in the order drawn. If fewer items are available, it draws what there is; an
+  item of weight 0 is not available. `count` cannot be more than the capacity of `into`.
 - An `end` in the start graph ends the run. In a called graph it returns to the caller.
 - `next` can map outcomes only if every `end` in the called graph has an `outcome`.
 - Every node must be reachable from `entry`.
@@ -170,11 +177,13 @@ a project can add its own. Both kinds are used in the same way:
 |---|---|---|
 | Any `do` list | `{ module: name, with: { ... } }` | Effects to apply, in order |
 | `chance` node | `module: name`, `with: { ... }` | The name of an outcome |
-| Status | `stacking: { module: name, with: { ... } }` | The stacks left, after a gain or a count |
+| Status | `stacking: { module: name, with: { ... } }` | Which stacks end, and what is left of each countdown |
 | Any formula | `"name(a, b)"` | A value |
 
 - `with` is optional. Each entry is a value or a formula, worked out each time the module
-  runs.
+  runs. The module says which entries it takes, of which type, and which it needs.
+- A `do` module reads the state as it was when it started. Its effects are applied after it
+  finishes; they can be `set`, `add`, `emit` and `gain`.
 - Only `do` and `chance` modules may use randomness, and only from the engine.
 
 ## Editor drop-downs

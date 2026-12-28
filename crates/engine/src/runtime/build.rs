@@ -3,16 +3,18 @@
 use indexmap::{IndexMap, IndexSet};
 
 use super::{
-    Action, Effect, EndOutcome, Formula, Game, Kind, Node, NodeId, Outcome, Return, random,
+    Action, Change, Draw, Effect, EndOutcome, Event, Formula, Game, Item, Kind, Node, NodeId,
+    Outcome, Reaction, Return, Status, random,
 };
 use crate::check::outcomes;
 use crate::error::Error;
-use crate::formula::{Compiler, Expected, Registry, Scope};
+use crate::formula::{CompiledCall, Compiler, Expected, ItemId, Registry, Scope};
 use crate::model::{self, CallNext, NodeKind, Origin, Project, Ref, Value, VarType};
+use crate::module::Use;
 
 impl Game {
-    /// Builds a valid project. `registry` holds the Rust functions its formulas
-    /// may call, as in [`load`](crate::load).
+    /// Builds a valid project. `registry` holds the Rust functions and modules
+    /// it may use, as in [`load`](crate::load).
     ///
     /// Reports everything that stops the project from running, including
     /// features that cannot be simulated yet.
@@ -109,6 +111,13 @@ impl<'a> Builder<'a> {
         let project = self.project;
         let variables = self.variables();
         let entry = self.start();
+        let mut events: IndexMap<String, Event> = project
+            .events
+            .iter()
+            .map(|name| (name.clone(), Event::default()))
+            .collect();
+        let items = self.items(&mut events);
+        let statuses = self.statuses(&mut events);
         let mut nodes = Vec::new();
         for (id, graph) in &project.graphs {
             for (name, node) in &graph.nodes {
@@ -128,14 +137,24 @@ impl<'a> Builder<'a> {
         for value in &mut start.variables {
             *value += 0.0;
         }
-        match (entry, nodes) {
-            (Some(entry), Some(nodes)) if self.errors.is_empty() => Ok(Game {
+        match (entry, nodes, statuses) {
+            (Some(entry), Some(nodes), Some(statuses)) if self.errors.is_empty() => Ok(Game {
                 nodes,
                 entry,
                 start,
                 variables,
                 texts: self.compiler.texts().map(str::to_string).collect(),
                 limit: project.limits.steps,
+                event_depth: project.limits.event_depth,
+                items,
+                collections: project.collections.keys().cloned().collect(),
+                active: (0..)
+                    .zip(project.collections.values())
+                    .filter(|(_, collection)| collection.active)
+                    .map(|(index, _)| index)
+                    .collect(),
+                events,
+                statuses,
             }),
             _ => Err(self.errors),
         }
@@ -153,7 +172,10 @@ impl<'a> Builder<'a> {
             let kind = match &variable.ty {
                 VarType::Number => Kind::Number,
                 VarType::Boolean => Kind::Boolean,
-                VarType::Text { .. } => Kind::Text,
+                VarType::Text { values } => {
+                    let symbols = values.iter().map(|value| self.compiler.symbol(value));
+                    Kind::Text(symbols.collect())
+                }
                 VarType::Invalid => {
                     self.report(&place, "missing or unknown 'type'");
                     Kind::Number
@@ -162,6 +184,139 @@ impl<'a> Builder<'a> {
             kinds.insert(name.clone(), kind);
         }
         kinds
+    }
+
+    /// Every item, with its modifiers filed under their events.
+    fn items(&mut self, events: &mut IndexMap<String, Event>) -> Vec<Item> {
+        let project = self.project;
+        let count = project.items.len();
+        let mut items = Vec::with_capacity(count);
+        for (index, (name, item)) in project.items.iter().enumerate() {
+            let scope = Scope::Owner(ItemId(index));
+            for (event, reaction) in self.reactions(&item.modifiers, scope, events) {
+                let reactions = &mut events[event].items;
+                reactions.resize_with(count, Vec::new);
+                reactions[index].push(reaction);
+            }
+            let attrs = item.attrs.iter();
+            items.push(Item {
+                name: name.clone(),
+                tags: item.tags.clone(),
+                attrs: attrs
+                    .map(|(name, (value, _))| (name.clone(), value.clone()))
+                    .collect(),
+            });
+        }
+        items
+    }
+
+    /// Every status, with its modifiers filed under their events.
+    fn statuses(
+        &mut self,
+        events: &mut IndexMap<String, Event>,
+    ) -> Option<IndexMap<String, Status>> {
+        let project = self.project;
+        let file = project.files.statuses.first().map_or("game.yaml", |f| f);
+        let count = project.statuses.len();
+        let mut statuses = IndexMap::new();
+        let mut whole = true;
+        for (index, (name, status)) in project.statuses.iter().enumerate() {
+            for (event, reaction) in self.reactions(&status.modifiers, Scope::NoItem, events) {
+                let reactions = &mut events[event].statuses;
+                reactions.resize_with(count, Vec::new);
+                reactions[index].push(reaction);
+            }
+            let place = origin(file, name.clone());
+            let Some(expires) = &status.expires else {
+                self.report(&place, "missing 'expires'");
+                whole = false;
+                continue;
+            };
+            let expiry = self.event(&expires.event, events);
+            let after = self.formula(
+                Some(&expires.after),
+                &Expected::Number,
+                &origin(file, format!("{name}.expires.after")),
+                "after",
+            );
+            // A status without one uses `separate` in the same way.
+            let separate = model::ModuleCall {
+                module: Ref {
+                    name: "separate".to_string(),
+                    origin: place,
+                },
+                with: IndexMap::new(),
+            };
+            let call = status.stacking.as_ref().unwrap_or(&separate);
+            let stacking = self.module(call, Use::Stacking, Scope::NoItem);
+            match (expiry, after, stacking) {
+                (Some(expires), Some(after), Some(stacking)) => {
+                    let status = Status {
+                        expires,
+                        after,
+                        stacking,
+                    };
+                    statuses.insert(name.clone(), status);
+                }
+                _ => whole = false,
+            }
+        }
+        whole.then_some(statuses)
+    }
+
+    /// The modifiers of an item or status, each with its event.
+    fn reactions(
+        &mut self,
+        modifiers: &[model::Modifier],
+        scope: Scope,
+        events: &IndexMap<String, Event>,
+    ) -> Vec<(usize, Reaction)> {
+        let mut reactions = Vec::new();
+        for modifier in modifiers {
+            // Every modifier was read from a file that says where it is.
+            let Some(event) = &modifier.event else {
+                self.report(&origin("game.yaml", "events"), "a modifier has no 'event'");
+                continue;
+            };
+            let place = &event.origin;
+            let event = self.event(event, events);
+            let condition = match &modifier.condition {
+                Some(value) => self
+                    .scoped(value, scope, &Expected::Boolean, place)
+                    .map(Some),
+                None => Some(None),
+            };
+            let effects = self.effects(&modifier.effects, scope);
+            if let (Some(event), Some(condition), Some(effects)) = (event, condition, effects) {
+                reactions.push((event, Reaction { condition, effects }));
+            }
+        }
+        reactions
+    }
+
+    fn event(&mut self, name: &Ref, events: &IndexMap<String, Event>) -> Option<usize> {
+        let event = events.get_index_of(name.name.as_str());
+        if event.is_none() {
+            self.report(&name.origin, format!("no event called '{}'", name.name));
+        }
+        event
+    }
+
+    fn module(
+        &mut self,
+        call: &model::ModuleCall,
+        used: Use,
+        scope: Scope,
+    ) -> Option<CompiledCall> {
+        match self.compiler.compile_call(call, used, scope) {
+            Ok(call) => Some(call),
+            Err(problems) => {
+                for (origin, message) in problems {
+                    self.report(&origin, message);
+                }
+                None
+            }
+        }
     }
 
     /// The first node of a run.
@@ -198,7 +353,7 @@ impl<'a> Builder<'a> {
         let place = &node.origin;
         match &node.kind {
             NodeKind::Effect { effects, next } => {
-                let effects = self.effects(effects);
+                let effects = self.effects(effects, Scope::NoItem);
                 let next = self.link(id, next.as_ref(), place);
                 Some(Action::Effect {
                     effects: effects?,
@@ -238,12 +393,38 @@ impl<'a> Builder<'a> {
                 });
                 Some(Action::End {
                     outcome,
-                    effects: self.effects(effects)?,
+                    effects: self.effects(effects, Scope::NoItem)?,
                 })
             }
-            NodeKind::Draw { .. } => {
-                self.unsupported(place, "draw");
-                None
+            NodeKind::Draw {
+                count,
+                into,
+                exclude,
+                weight,
+                next,
+            } => {
+                let into = match into {
+                    Some(into) => self.collection(into),
+                    None => {
+                        self.report(place, "missing 'into'");
+                        None
+                    }
+                };
+                let exclude: Vec<_> = exclude.iter().map(|c| self.collection(c)).collect();
+                let weight = match weight {
+                    Some(value) => self
+                        .scoped(value, Scope::AnyItem, &Expected::Number, place)
+                        .map(Some),
+                    None => Some(None),
+                };
+                let next = self.link(id, next.as_ref(), place);
+                Some(Action::Draw(Draw {
+                    count: *count,
+                    into: into?,
+                    exclude: exclude.into_iter().collect::<Option<_>>()?,
+                    weight: weight?,
+                    next: next?,
+                }))
             }
             NodeKind::Choice { options, .. } => {
                 self.unsupported(place, "choice");
@@ -293,7 +474,7 @@ impl<'a> Builder<'a> {
             .map(|outcome| {
                 let weight =
                     self.formula(outcome.weight.as_ref(), &Expected::Number, place, "weight");
-                let effects = self.effects(&outcome.effects);
+                let effects = self.effects(&outcome.effects, Scope::NoItem);
                 let next = match (&outcome.next, default) {
                     (None, Some(default)) => Some(default),
                     (own, _) => self.link(id, own.as_ref(), place),
@@ -356,6 +537,17 @@ impl<'a> Builder<'a> {
         })
     }
 
+    fn collection(&mut self, name: &Ref) -> Option<usize> {
+        let index = self.project.collections.get_index_of(&name.name);
+        if index.is_none() {
+            self.report(
+                &name.origin,
+                format!("no collection called '{}'", name.name),
+            );
+        }
+        index
+    }
+
     /// Compiles the value of the field `field` of the node at `place`.
     fn formula(
         &mut self,
@@ -368,12 +560,23 @@ impl<'a> Builder<'a> {
             self.report(place, format!("missing '{field}'"));
             return None;
         };
+        self.scoped(value, Scope::NoItem, expected, place)
+    }
+
+    /// Compiles a value written at `place`, where `item` means `scope`.
+    fn scoped(
+        &mut self,
+        value: &Value,
+        scope: Scope,
+        expected: &Expected,
+        place: &Origin,
+    ) -> Option<Formula> {
         // A plain value has no origin of its own.
         let origin = match value {
             Value::Formula(formula) => &formula.origin,
             _ => place,
         };
-        match self.compiler.compile_value(value, Scope::NoItem, expected) {
+        match self.compiler.compile_value(value, scope, expected) {
             Ok(code) => Some(Formula {
                 code,
                 origin: origin.clone(),
@@ -387,12 +590,15 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn effects(&mut self, effects: &[model::Effect]) -> Option<Vec<Effect>> {
-        let built: Vec<_> = effects.iter().map(|effect| self.effect(effect)).collect();
+    fn effects(&mut self, effects: &[model::Effect], scope: Scope) -> Option<Vec<Effect>> {
+        let built: Vec<_> = effects
+            .iter()
+            .map(|effect| self.effect(effect, scope))
+            .collect();
         built.into_iter().collect()
     }
 
-    fn effect(&mut self, effect: &model::Effect) -> Option<Effect> {
+    fn effect(&mut self, effect: &model::Effect, scope: Scope) -> Option<Effect> {
         let (variable, value, origin, add) = match effect {
             model::Effect::Set {
                 variable,
@@ -404,8 +610,30 @@ impl<'a> Builder<'a> {
                 by,
                 by_origin,
             } => (variable, by, by_origin, true),
-            _ => {
-                self.unsupported_effect(effect);
+            model::Effect::Emit(event) => {
+                let found = self.project.events.iter().position(|e| *e == event.name);
+                if found.is_none() {
+                    self.report(&event.origin, format!("no event called '{}'", event.name));
+                }
+                return Some(Effect::Emit {
+                    event: found?,
+                    origin: event.origin.clone(),
+                });
+            }
+            model::Effect::Gain(status) => {
+                let found = self.project.statuses.get_index_of(&status.name);
+                if found.is_none() {
+                    let message = format!("no status called '{}'", status.name);
+                    self.report(&status.origin, message);
+                }
+                return Some(Effect::Gain { status: found? });
+            }
+            model::Effect::Module(call) => {
+                let call = self.module(call, Use::Effects, scope)?;
+                return Some(Effect::Module(Box::new(call)));
+            }
+            model::Effect::Move { to } => {
+                self.unsupported(&to.origin, "move");
                 return None;
             }
         };
@@ -423,29 +651,20 @@ impl<'a> Builder<'a> {
         } else {
             Expected::of(&target.ty)
         };
-        let value = self.formula(Some(value), &expected, origin, "value")?;
-        Some(Effect {
+        let value = self.scoped(value, scope, &expected, origin)?;
+        Some(Effect::Change(Change {
             variable: index,
             add,
             value,
-        })
+        }))
     }
 
+    /// Reports the effects that cannot be simulated, in a node that cannot be.
     fn unsupported_effects(&mut self, effects: &[model::Effect]) {
         for effect in effects {
-            self.unsupported_effect(effect);
+            if let model::Effect::Move { to } = effect {
+                self.unsupported(&to.origin, "move");
+            }
         }
-    }
-
-    /// Reports the effect unless it can be simulated.
-    fn unsupported_effect(&mut self, effect: &model::Effect) {
-        let (what, origin) = match effect {
-            model::Effect::Set { .. } | model::Effect::Add { .. } => return,
-            model::Effect::Emit(event) => ("emit", &event.origin),
-            model::Effect::Gain(status) => ("gain", &status.origin),
-            model::Effect::Move { to } => ("move", &to.origin),
-            model::Effect::Module(call) => ("module", &call.module.origin),
-        };
-        self.unsupported(origin, what);
     }
 }

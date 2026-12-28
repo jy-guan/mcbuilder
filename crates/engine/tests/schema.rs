@@ -4,6 +4,7 @@ mod common;
 
 use common::Tower;
 use mcbuilder_engine::SchemaFile;
+use mcbuilder_engine::module::{Input, Module, Use};
 use serde_json::Value;
 
 fn schemas(tower: &Tower) -> Vec<SchemaFile> {
@@ -155,7 +156,48 @@ fn module_uses_pass() {
     }
     // A project may supply its own stacking module.
     let own = tower.edit("statuses.yaml", "module: together", "module: highest_only");
-    assert!(passes(&schemas, &own, "statuses.yaml"));
+    assert!(!passes(&schemas, &own, "statuses.yaml"));
+    let mut registry = common::registry();
+    registry.register_module("highest_only", HighestOnly);
+    let registered = own.load_with(&registry).schemas().unwrap();
+    assert!(passes(&registered, &own, "statuses.yaml"));
+}
+
+struct HighestOnly;
+
+impl Module for HighestOnly {
+    fn inputs(&self) -> Vec<Input> {
+        Vec::new()
+    }
+
+    fn uses(&self) -> Vec<Use> {
+        vec![Use::Stacking]
+    }
+}
+
+#[test]
+fn each_place_offers_its_own_modules() {
+    let schemas = schemas(&Tower::new());
+    let climb = &schema_for(&schemas, "graphs/climb.yaml").content;
+    let statuses = &schema_for(&schemas, "statuses.yaml").content;
+    for (schema, names) in [
+        (climb, serde_json::json!(["bonus"])),
+        (statuses, serde_json::json!(["separate", "together"])),
+    ] {
+        let schema: Value = serde_json::from_str(schema).unwrap();
+        assert!(holds(&schema, &names), "{names}");
+    }
+}
+
+/// Whether `wanted` is the `enum` of some part of a schema.
+fn holds(schema: &Value, wanted: &Value) -> bool {
+    match schema {
+        Value::Object(map) => {
+            map.get("enum") == Some(wanted) || map.values().any(|value| holds(value, wanted))
+        }
+        Value::Array(list) => list.iter().any(|value| holds(value, wanted)),
+        _ => false,
+    }
 }
 
 #[test]

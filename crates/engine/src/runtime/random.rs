@@ -27,8 +27,43 @@ pub(super) fn identity(graph: &str, node: &str) -> u64 {
     hash(format!("{graph}.{node}").as_bytes())
 }
 
+/// Where a module's random numbers come from in one node visit.
+pub(crate) enum Dice {
+    /// Nothing has been rolled yet.
+    Unused,
+    /// The stream of the visit, which later rolls carry on from.
+    Seeded(Stream),
+    /// Every outcome is being followed, so there is nothing to roll.
+    Exact,
+    /// A number was asked for while following every outcome.
+    Refused(Stream),
+}
+
+impl Dice {
+    /// The next number of the visit with this seed, run, node and count.
+    pub fn next(&mut self, (seed, run, node, visit): (u64, u64, u64, u32)) -> f64 {
+        match self {
+            Dice::Seeded(stream) | Dice::Refused(stream) => stream.next_f64(),
+            Dice::Unused => {
+                let mut stream = Stream::new(seed, run, node, visit);
+                let number = stream.next_f64();
+                *self = Dice::Seeded(stream);
+                number
+            }
+            // Numbers still vary, so that a module waiting for one in some
+            // range ends.
+            Dice::Exact => {
+                let mut stream = Stream(0);
+                let number = stream.next_f64();
+                *self = Dice::Refused(stream);
+                number
+            }
+        }
+    }
+}
+
 /// A SplitMix64 sequence.
-pub(super) struct Stream(u64);
+pub(crate) struct Stream(u64);
 
 impl Stream {
     /// The stream of one visit to a node; `visit` counts from 0.

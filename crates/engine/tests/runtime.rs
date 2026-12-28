@@ -491,7 +491,7 @@ fn the_lowest_failing_run_is_reported() {
 fn what_cannot_be_simulated_is_reported() {
     let errors = |tower: Tower| -> Vec<String> {
         let project = tower.load().into_project().unwrap();
-        Game::new(&project, &Registry::default())
+        Game::new(&project, &common::registry())
             .unwrap_err()
             .iter()
             .map(ToString::to_string)
@@ -503,23 +503,15 @@ fn what_cannot_be_simulated_is_reported() {
     };
 
     let found = errors(Tower::new());
-    let expected = [
-        ("choice", 1),
-        ("pick", 1),
-        ("draw", 1),
-        ("gain", 1),
-        ("emit", 4),
-        ("move", 1),
-    ];
-    for (what, times) in expected {
-        assert_eq!(count(&found, what), times, "{what} in {found:#?}");
+    for what in ["choice", "pick", "move"] {
+        assert_eq!(count(&found, what), 1, "{what} in {found:#?}");
     }
-    assert_eq!(found.len(), 9, "{found:#?}");
+    assert_eq!(found.len(), 3, "{found:#?}");
 
-    // The module effect and the module picking a chance outcome.
+    // The module picking a chance outcome; module effects and stacking work.
     let found = errors(Tower::with_modules());
-    assert_eq!(count(&found, "module"), 2, "{found:#?}");
-    assert_eq!(found.len(), 11, "{found:#?}");
+    assert_eq!(count(&found, "module"), 1, "{found:#?}");
+    assert_eq!(found.len(), 4, "{found:#?}");
 }
 
 #[test]

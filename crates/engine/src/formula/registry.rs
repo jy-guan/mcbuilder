@@ -1,4 +1,4 @@
-//! Rust functions that formulas can call.
+//! The Rust code a project can use: functions of formulas, and modules.
 
 use std::fmt;
 use std::sync::Arc;
@@ -7,6 +7,8 @@ use indexmap::{IndexMap, IndexSet};
 
 use crate::load::reader::{FUNCTIONS, RESERVED, valid_name};
 use crate::model::Scalar;
+use crate::module::{Input, Module, Use};
+use crate::stacking::{Separate, Together};
 
 /// The type of a function's parameter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,14 +53,36 @@ pub(super) struct Function {
     pub body: Arc<Body>,
 }
 
-/// The Rust functions a project's formulas may call, besides the built-in ones.
+#[derive(Clone)]
+pub(super) struct Registered {
+    pub module: Arc<dyn Module>,
+    pub inputs: Vec<Input>,
+    pub uses: Vec<Use>,
+}
+
+/// The Rust code a project may use: functions that its formulas call, besides
+/// the built-in ones, and [modules](crate::module). The default one holds the
+/// built-in stacking modules, `separate` and `together`.
 ///
 /// A function must be pure: the same arguments always give the same result,
 /// and it uses no randomness, so that runs can be reproduced. Rules that need
-/// the state or randomness are for modules, which are not part of this yet.
-#[derive(Clone, Default)]
+/// the state or randomness are for modules.
+#[derive(Clone)]
 pub struct Registry {
     pub(super) functions: IndexMap<String, Function>,
+    pub(super) modules: IndexMap<String, Registered>,
+}
+
+impl Default for Registry {
+    fn default() -> Self {
+        let mut registry = Self {
+            functions: IndexMap::new(),
+            modules: IndexMap::new(),
+        };
+        registry.register_module("separate", Separate);
+        registry.register_module("together", Together);
+        registry
+    }
 }
 
 impl Registry {
@@ -80,15 +104,7 @@ impl Registry {
         returns: Returns,
         body: impl Fn(&[Argument]) -> Result<Scalar, String> + Send + Sync + 'static,
     ) {
-        assert!(valid_name(name), "'{name}' is not a valid function name");
-        assert!(
-            !RESERVED.contains(&name) && !FUNCTIONS.contains(&name),
-            "'{name}' is already used by formulas"
-        );
-        assert!(
-            !self.functions.contains_key(name),
-            "'{name}' is already registered"
-        );
+        self.check_new(name, "function");
         let returns = match returns {
             Returns::Text(texts) => {
                 assert!(!texts.is_empty(), "'{name}' returns no possible text");
@@ -106,10 +122,59 @@ impl Registry {
             },
         );
     }
+
+    /// Adds a module that projects use by `name`. Functions and modules share
+    /// one set of names.
+    ///
+    /// # Panics
+    ///
+    /// `name` is not a valid name, belongs to formulas or is already
+    /// registered, or the module's inputs have a bad or repeated name.
+    pub fn register_module(&mut self, name: &str, module: impl Module + 'static) {
+        self.check_new(name, "module");
+        let inputs = module.inputs();
+        for (index, input) in inputs.iter().enumerate() {
+            let input = input.name.as_str();
+            assert!(valid_name(input), "'{input}' is not a valid input name");
+            assert!(
+                !inputs[..index].iter().any(|other| other.name == input),
+                "'{name}' has the input '{input}' twice"
+            );
+        }
+        let uses = module.uses();
+        let registered = Registered {
+            module: Arc::new(module),
+            inputs,
+            uses,
+        };
+        self.modules.insert(name.to_string(), registered);
+    }
+
+    fn check_new(&self, name: &str, what: &str) {
+        assert!(valid_name(name), "'{name}' is not a valid {what} name");
+        assert!(
+            !RESERVED.contains(&name) && !FUNCTIONS.contains(&name),
+            "'{name}' is already used by formulas"
+        );
+        assert!(
+            !self.functions.contains_key(name) && !self.modules.contains_key(name),
+            "'{name}' is already registered"
+        );
+    }
+
+    /// The modules that can be used in place `used`, in the order registered.
+    pub(crate) fn module_names(&self, used: Use) -> impl Iterator<Item = &str> {
+        let usable = self
+            .modules
+            .iter()
+            .filter(move |(_, m)| m.uses.contains(&used));
+        usable.map(|(name, _)| name.as_str())
+    }
 }
 
 impl fmt::Debug for Registry {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_set().entries(self.functions.keys()).finish()
+        let names = self.functions.keys().chain(self.modules.keys());
+        f.debug_set().entries(names).finish()
     }
 }

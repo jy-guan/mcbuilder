@@ -6,9 +6,36 @@
 
 use std::collections::BTreeMap;
 
-use mcbuilder_engine::model::Project;
-use mcbuilder_engine::runtime::Game;
+use mcbuilder_engine::formula::State;
+use mcbuilder_engine::model::{Project, Scalar};
+use mcbuilder_engine::module::{EffectCall, Input, Module, Use};
+use mcbuilder_engine::runtime::{Game, Snapshot};
 use mcbuilder_engine::{Loaded, Registry, load};
+
+/// The module effect that [`Tower::with_modules`] uses.
+struct Bonus;
+
+impl Module for Bonus {
+    fn inputs(&self) -> Vec<Input> {
+        Vec::new()
+    }
+
+    fn uses(&self) -> Vec<Use> {
+        vec![Use::Effects]
+    }
+
+    fn effects(&self, call: &mut EffectCall) -> Result<(), String> {
+        call.add("gold", 1.0);
+        Ok(())
+    }
+}
+
+/// The registry that goes with [`Tower::with_modules`].
+pub fn registry() -> Registry {
+    let mut registry = Registry::default();
+    registry.register_module("bonus", Bonus);
+    registry
+}
 
 pub const FILES: [&str; 9] = [
     "game.yaml",
@@ -77,7 +104,7 @@ impl Tower {
     }
 
     pub fn load(&self) -> Loaded {
-        self.load_with(&Registry::default())
+        self.load_with(&registry())
     }
 
     pub fn load_with(&self, registry: &Registry) -> Loaded {
@@ -192,4 +219,104 @@ nodes:
 ";
     let variables = format!("{X}  returns: {{ type: number, start: 0 }}\n");
     project(1000, &variables, &[&main, count, leaf])
+}
+
+/// A project held in memory, with events and items.
+pub struct Small<'a> {
+    pub events: &'a str,
+    pub limits: &'a str,
+    /// The whole state file.
+    pub state: &'a str,
+    pub items: &'a str,
+    pub statuses: &'a str,
+    /// The nodes of the one graph, whose entry is `a`.
+    pub nodes: &'a str,
+}
+
+impl Default for Small<'_> {
+    fn default() -> Self {
+        Self {
+            events: "tick",
+            limits: "steps: 1000",
+            state: "variables:\n  x: { type: number, start: 0 }\n",
+            items: "",
+            statuses: "",
+            nodes: "  a: { type: end }\n",
+        }
+    }
+}
+
+impl Small<'_> {
+    pub fn load(&self, registry: &Registry) -> Loaded {
+        let game = format!(
+            "version: 1\nstart: main\nevents: [{}]\nlimits: {{ {} }}\n\
+             include: {{ state: state.yaml, items: items.yaml, statuses: statuses.yaml, \
+             graphs: main.yaml }}\n",
+            self.events, self.limits
+        );
+        load(registry, |file| {
+            Ok(match file {
+                "game.yaml" => game.clone(),
+                "state.yaml" => self.state.to_string(),
+                "items.yaml" => self.items.to_string(),
+                "statuses.yaml" => self.statuses.to_string(),
+                _ => main_graph(self.nodes),
+            })
+        })
+    }
+
+    pub fn build_with(&self, registry: &Registry) -> Game {
+        let project = self.load(registry).into_project().unwrap();
+        Game::new(&project, registry).unwrap()
+    }
+
+    pub fn build(&self) -> Game {
+        self.build_with(&Registry::default())
+    }
+}
+
+/// An `effect` node for each `do` list, in order, from `a`, then an end.
+pub fn chain(effects: &[&str]) -> String {
+    let name = |i: usize| match i {
+        0 => "a".to_string(),
+        i => format!("n{i}"),
+    };
+    let mut nodes: String = effects
+        .iter()
+        .enumerate()
+        .map(|(i, effects)| {
+            let (this, next) = (name(i), name(i + 1));
+            format!("  {this}: {{ type: effect, do: [{effects}], next: {next} }}\n")
+        })
+        .collect();
+    nodes.push_str(&format!("  {}: {{ type: end }}\n", name(effects.len())));
+    nodes
+}
+
+/// The end of one run.
+#[track_caller]
+pub fn finish(game: &Game, seed: u64, run: u64) -> Snapshot {
+    let mut run = game.start(seed, run);
+    run.finish().unwrap();
+    run.into_snapshot()
+}
+
+#[track_caller]
+pub fn number(game: &Game, state: &State, name: &str) -> f64 {
+    match game.variable(state, name) {
+        Some(Scalar::Number(n)) => n,
+        other => panic!("{name} is {other:?}"),
+    }
+}
+
+/// What is left of each stack of a status.
+#[track_caller]
+pub fn left(game: &Game, state: &State, status: &str) -> Vec<u32> {
+    game.stacks(state, status).unwrap().collect()
+}
+
+/// The names of the items in a collection.
+#[track_caller]
+pub fn held<'a>(game: &'a Game, state: &'a State, collection: &str) -> Vec<&'a str> {
+    game.items(state, collection).unwrap().collect()
 }
