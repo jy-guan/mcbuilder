@@ -427,7 +427,12 @@ fn entry(what: &What) -> String {
     match what {
         What::Chance { options, picked } => decision("chance", options, picked),
         What::Choice { options, picked } => decision("choice", options, picked),
-        What::Draw { into, items } => format!("draw into {into}: {}", list(items)),
+        What::Draw {
+            into,
+            kept: 0,
+            items,
+        } => format!("draw into {into}: {}", list(items)),
+        What::Draw { into, items, .. } => format!("draw, adding to {into}: {}", list(items)),
         What::Event { event } => format!("event {event}"),
         What::Item { item } => format!("item {item}"),
         What::Status { status } => format!("status {status}"),

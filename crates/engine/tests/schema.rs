@@ -128,10 +128,23 @@ fn wrong_names_and_values_fail() {
         ("statuses.yaml", "after: 2", "after: 2, together: true"),
         ("graphs/fight.yaml", "weight: 30", "weight: -1"),
         ("graphs/shop.yaml", "count: 2", "count: 0"),
+        ("graphs/shop.yaml", "count: 2", "count: 2\n      keep: 1"),
     ];
     for (file, from, to) in edits {
         let tower = Tower::new().edit(file, from, to);
         assert!(!passes(&good, &tower, file), "{file}: {to:?} passed");
+    }
+}
+
+#[test]
+fn a_draw_may_say_whether_to_keep() {
+    for value in ["true", "\"gold > 0\""] {
+        let keep = format!("count: 2\n      keep: {value}");
+        let tower = Tower::new().edit("graphs/shop.yaml", "count: 2", &keep);
+        assert!(
+            passes(&schemas(&tower), &tower, "graphs/shop.yaml"),
+            "{value}"
+        );
     }
 }
 

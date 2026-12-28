@@ -734,8 +734,10 @@ fn replayed(trace: &Trace) -> (BTreeMap<String, Value>, BTreeMap<String, Vec<Str
                 let held = collections.insert(collection.clone(), to.clone());
                 assert!(held.is_none_or(|held| held == *from), "{collection}");
             }
-            What::Draw { into, items } => {
-                collections.insert(into.clone(), items.clone());
+            What::Draw { into, kept, items } => {
+                let held = collections.entry(into.clone()).or_default();
+                held.truncate(*kept);
+                held.extend_from_slice(items);
             }
             _ => {}
         }

@@ -116,7 +116,7 @@ One graph per file: `id`, `entry` and `nodes`. Nodes only link within their own 
 | `check` | `cases`: list of `{ if, next }`; `else`. First match wins |
 | `chance` with `outcomes` | Named outcomes with `weight` and optional `do` and `next`; `next` on the node is the default |
 | `chance` with `module` | `module`, optional `with`, and named `outcomes` with optional `do` and `next` but no `weight`; the [module](#modules) picks the outcome. `next` on the node is the default |
-| `chance` with `draw` | `from: items`, `count`, `into`, optional `exclude` (collections) and `weight`; `next` |
+| `chance` with `draw` | `from: items`, `count`, `into`, optional `exclude` (collections), `weight` and `keep`; `next` |
 | `choice` with `options` | Named options with optional `if`, `do` and `next`; `next` on the node is the default |
 | `choice` with `pick` | `pick: { from, if }`, `do`, `next`, and `pass`, the node to go to if nothing is picked |
 | `call` | `graph`; `next`, either one node or a map from each outcome of that graph to a node |
@@ -127,6 +127,9 @@ One graph per file: `id`, `entry` and `nodes`. Nodes only link within their own 
 - `draw` empties `into`, then works out every weight once and draws without replacement.
   Items end up in the order drawn. If fewer items are available, it draws what there is; an
   item of weight 0 is not available. `count` cannot be more than the capacity of `into`.
+- With `keep`, a condition, a draw adds to what is in `into` whenever it is true, and stops
+  if `into` becomes full. This refills a hand, or stocks a shop one slot at a time. Items
+  already there can be drawn again unless `exclude` lists `into` too.
 - At a `choice` node, the player's [policy](#policies-file) decides. An option is available
   if its `if` is true or left out. Having no available option is an error.
 - `pick` offers each item of `from` whose `if` is true, and passing, which is always

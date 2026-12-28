@@ -221,8 +221,10 @@ fn draw(reader: &mut Reader, fields: &Fields) -> NodeKind {
     let mut into = None;
     let mut exclude = Vec::new();
     let mut weight = None;
+    let mut keep = None;
     if let Some(at) = fields.get("draw")
-        && let Some(draw) = reader.fields(&at, &["from", "count", "into", "exclude", "weight"])
+        && let Some(draw) =
+            reader.fields(&at, &["from", "count", "into", "exclude", "weight", "keep"])
     {
         if let Some(at) = reader.required(&draw, "from")
             && reader.text(&at).is_some_and(|from| from != "items")
@@ -244,12 +246,16 @@ fn draw(reader: &mut Reader, fields: &Fields) -> NodeKind {
                 reader.error(&at, "the weights are all zero");
             }
         }
+        if let Some(at) = draw.get("keep") {
+            keep = reader.condition(&at);
+        }
     }
     NodeKind::Draw {
         count,
         into,
         exclude,
         weight,
+        keep,
         next: required_ref(reader, fields, "next"),
     }
 }

@@ -1,0 +1,201 @@
+joker:
+  tags: [joker]
+  attrs: { kind: joker, cost: 2, rarity: common }
+  modifiers:
+    - event: jokers_scored
+      do: [{ add: mult, by: 4 }]
+
+jolly_joker:
+  tags: [joker, pair, pair_bonus]
+  attrs: { kind: joker, cost: 3, rarity: common }
+  modifiers:
+    - event: jokers_scored
+      if: "has_pair"
+      do: [{ add: mult, by: 8 }]
+
+sly_joker:
+  tags: [joker, pair, pair_bonus]
+  attrs: { kind: joker, cost: 3, rarity: common }
+  modifiers:
+    - event: jokers_scored
+      if: "has_pair"
+      do: [{ add: chips, by: 50 }]
+
+droll_joker:
+  tags: [joker, flush]
+  attrs: { kind: joker, cost: 4, rarity: common }
+  modifiers:
+    - event: jokers_scored
+      if: "has_flush"
+      do: [{ add: mult, by: 10 }]
+
+crafty_joker:
+  tags: [joker, flush]
+  attrs: { kind: joker, cost: 4, rarity: common }
+  modifiers:
+    - event: jokers_scored
+      if: "has_flush"
+      do: [{ add: chips, by: 80 }]
+
+scholar:
+  tags: [joker]
+  attrs: { kind: joker, cost: 4, rarity: common }
+  modifiers:
+    - event: cards_scored
+      do: [{ add: chips, by: "20 * aces" }, { add: mult, by: "4 * aces" }]
+
+banner:
+  tags: [joker]
+  attrs: { kind: joker, cost: 5, rarity: common }
+  modifiers:
+    - event: jokers_scored
+      do: [{ add: chips, by: "30 * discards_left" }]
+
+abstract_joker:
+  tags: [joker]
+  attrs: { kind: joker, cost: 4, rarity: common }
+  modifiers:
+    - event: jokers_scored
+      do: [{ add: mult, by: "3 * count(owned, 'joker')" }]
+
+golden_joker:
+  tags: [joker, money]
+  attrs: { kind: joker, cost: 6, rarity: common }
+  modifiers:
+    - event: cash_out
+      do: [{ add: payout, by: 4 }]
+
+to_the_moon:
+  tags: [joker, money]
+  attrs: { kind: joker, cost: 5, rarity: uncommon }
+  modifiers:
+    - event: cash_out
+      do: [{ add: payout, by: "interest" }]
+
+rocket:
+  tags: [joker, money]
+  attrs: { kind: joker, cost: 6, rarity: uncommon }
+  modifiers:
+    - event: cash_out
+      if: "blind == 'boss'"
+      do: [{ add: rocket_pay, by: 2 }]
+    - event: cash_out
+      do: [{ add: payout, by: "rocket_pay" }]
+
+bull:
+  tags: [joker]
+  attrs: { kind: joker, cost: 6, rarity: uncommon }
+  modifiers:
+    - event: jokers_scored
+      do: [{ add: chips, by: "2 * gold" }]
+
+constellation:
+  tags: [joker]
+  attrs: { kind: joker, cost: 6, rarity: uncommon }
+  modifiers:
+    - event: bought
+      if: "bought == 'planet'"
+      do: [{ add: constellation_mult, by: 0.1 }]
+    - event: jokers_scored
+      do: [{ set: mult, to: "mult * constellation_mult" }]
+
+the_duo:
+  tags: [joker, pair, duo]
+  attrs: { kind: joker, cost: 8, rarity: rare }
+  modifiers:
+    - event: jokers_scored
+      if: "has_pair"
+      do: [{ set: mult, to: "mult * 2" }]
+
+the_tribe:
+  tags: [joker, flush]
+  attrs: { kind: joker, cost: 8, rarity: rare }
+  modifiers:
+    - event: jokers_scored
+      if: "has_flush"
+      do: [{ set: mult, to: "mult * 2" }]
+
+the_order:
+  tags: [joker, straight]
+  attrs: { kind: joker, cost: 8, rarity: rare }
+  modifiers:
+    - event: jokers_scored
+      if: "has_straight"
+      do: [{ set: mult, to: "mult * 3" }]
+
+pluto:
+  tags: [planet]
+  attrs: { kind: planet, cost: 3 }
+  modifiers:
+    - event: hand_levels
+      if: "hand == 'high_card'"
+      do: [{ add: chips, by: 10 }, { add: mult, by: 1 }]
+
+mercury:
+  tags: [planet, pair]
+  attrs: { kind: planet, cost: 3 }
+  modifiers:
+    - event: hand_levels
+      if: "hand == 'pair'"
+      do: [{ add: chips, by: 15 }, { add: mult, by: 1 }]
+
+uranus:
+  tags: [planet]
+  attrs: { kind: planet, cost: 3 }
+  modifiers:
+    - event: hand_levels
+      if: "hand == 'two_pair'"
+      do: [{ add: chips, by: 20 }, { add: mult, by: 1 }]
+
+venus:
+  tags: [planet]
+  attrs: { kind: planet, cost: 3 }
+  modifiers:
+    - event: hand_levels
+      if: "hand == 'three'"
+      do: [{ add: chips, by: 20 }, { add: mult, by: 2 }]
+
+saturn:
+  tags: [planet]
+  attrs: { kind: planet, cost: 3 }
+  modifiers:
+    - event: hand_levels
+      if: "hand == 'straight'"
+      do: [{ add: chips, by: 30 }, { add: mult, by: 3 }]
+
+jupiter:
+  tags: [planet]
+  attrs: { kind: planet, cost: 3 }
+  modifiers:
+    - event: hand_levels
+      if: "hand == 'flush'"
+      do: [{ add: chips, by: 15 }, { add: mult, by: 2 }]
+
+earth:
+  tags: [planet]
+  attrs: { kind: planet, cost: 3 }
+  modifiers:
+    - event: hand_levels
+      if: "hand == 'full_house'"
+      do: [{ add: chips, by: 25 }, { add: mult, by: 2 }]
+
+mars:
+  tags: [planet]
+  attrs: { kind: planet, cost: 3 }
+  modifiers:
+    - event: hand_levels
+      if: "hand == 'four'"
+      do: [{ add: chips, by: 30 }, { add: mult, by: 3 }]
+
+neptune:
+  tags: [planet]
+  attrs: { kind: planet, cost: 3 }
+  modifiers:
+    - event: hand_levels
+      if: "hand == 'straight_flush'"
+      do: [{ add: chips, by: 40 }, { add: mult, by: 4 }]
+
+tarot:
+  note: Stands for every tarot. Not modelled and cannot be bought; it keeps the other odds right.
+  tags: [tarot]
+  attrs: { kind: tarot, cost: 3 }

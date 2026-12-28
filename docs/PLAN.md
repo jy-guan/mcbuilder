@@ -4,7 +4,7 @@ mcbuilder is a general tool for modelling games of chance and choice. You author
 a small graph of events. The tool simulates it many times, then shows the results
 as an explorable probability tree and as aggregate statistics.
 
-Status: **milestone 1 in progress. Steps 0 to 7 are done; step 8 is next.**
+Status: **milestone 1 in progress. Steps 0 to 8 are done; step 9 is next.**
 
 ## Principles
 
@@ -148,6 +148,10 @@ To revisit:
   1.7 GB of memory. The default of 5 million states is enough for the other two.
 - Milestone 4: a module cannot check its own fixed numbers when a project is loaded, so
   `radius: -1` or a polygon with two corners is an error only when the node runs.
+- Step 8 found these awkward for a real game. Each needs a second, unrelated example before
+  the format changes: a formula cannot ask for one particular item, so each combo needs a
+  tag; an item has no numbers of its own, so a joker that grows uses a variable, which works
+  only while it can be owned once; a collection cannot start with items in it.
 
 ### Choosing a target, then sampling around it
 
@@ -256,22 +260,26 @@ depend on the cards played.
 
 ### Checks
 
-| Fact | Value | Source status |
-|---|---|---|
-| Blind multipliers | 1x, 1.5x, 2x | Confirmed online |
-| Ante 1 and ante 8 base | 300 and 50,000 | Confirmed online |
-| Antes 2 to 7 base | 800, 2,000, 5,000, 11,000, 20,000, 35,000 | From memory; verify |
-| Blind rewards | $3, $4, $5 | One secondary source |
-| Interest | $1 per $5 held, at most $5 | One secondary source |
-| Reroll | $5, then +$1 each, reset per shop | Confirmed online |
-| Joker rarity | 70% / 25% / 5% | One secondary source |
-| Shop slot weights (joker/tarot/planet) | 20 / 4 / 4 | From memory; verify |
-| Level 1 pair of aces, no jokers | (10 + 22) x 2 = 64 | From memory; verify |
-| 5+ of one suit in 8 cards, no discards | 6.96% | Calculated exactly |
+| Fact | Value |
+|---|---|
+| Base scores of antes 1 to 8 | 300, 800, 2,000, 5,000, 11,000, 20,000, 35,000, 50,000 |
+| Blind multipliers | 1x, 1.5x, 2x |
+| Blind rewards | $3, $4, $5 |
+| Interest | $1 per $5 held before the cash-out, at most $5 |
+| Reroll | $5, then +$1 each, reset per shop |
+| Joker rarity | 70% / 25% / 5% |
+| Shop slot weights (joker/tarot/planet) | 20 / 4 / 4 |
+| Level 1 pair of aces, no jokers | (10 + 22) x 2 = 64 |
+| 5+ of one suit in 8 cards, no discards | 6.96%, calculated exactly (step 9) |
 
-Step 8 must verify the "from memory" rows and the single-source rows before using
-them. The secondary source has mistakes elsewhere: it gives two bosses the same
-suit effect. Each value in the example config records where it came from.
+[The example's README](../examples/balatro/README.md) gives the source of every value, and
+marks the few that are inferred or simplified. Most come from one community wiki.
+
+**Step 8** plays invented hands in place of real dealing, so its win rate, about 0, means
+nothing yet. Every figure it reports for money, shops and progress agrees with a separate
+Python simulation of the same rules, under all four policies. It runs about 0.6 million
+runs a second on 10 threads. It needed one addition to the format: `keep`, which lets a draw add to a
+collection, as when refilling a hand or stocking a shop slot by slot.
 
 **Win rate is reported, but is not a check.** It depends on the policy and on the
 parts left out, so it will not match real players' win rates.

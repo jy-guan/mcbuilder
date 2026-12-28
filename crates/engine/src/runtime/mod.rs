@@ -257,6 +257,8 @@ struct Draw {
     exclude: Vec<usize>,
     /// Without one, every item weighs 1.
     weight: Option<Formula>,
+    /// Without one, `into` is always emptied first.
+    keep: Option<Box<Formula>>,
     next: NodeId,
 }
 

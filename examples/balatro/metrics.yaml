@@ -1,0 +1,15 @@
+ante_reached: { value: "ante", at: run_end }
+blinds_beaten: { value: "blinds_beaten", at: run_end }
+final_margin: { value: "score - target", at: run_end }
+gold_left: { value: "gold", at: run_end }
+jokers_held: { value: "count(owned, 'joker')", at: run_end }
+planets_used: { value: "count(owned, 'planet')", at: run_end }
+saw_rare: { value: "rare_seen", at: run_end, note: Whether a shop ever rolled a rare slot. }
+pair_combo:
+  value: "count(owned, 'duo') > 0 and count(owned, 'pair_bonus') > 0"
+  at: run_end
+  note: Holding The Duo and either Jolly Joker or Sly Joker.
+hand_score: { value: "floor(chips * mult)", at: jokers_scored, by: "hand" }
+interest_earned: { value: "interest", at: cash_out, by: "ante" }
+payout: { value: "payout", at: cash_out, by: "ante" }
+gold_before: { value: "gold", at: cash_out, by: "ante" }

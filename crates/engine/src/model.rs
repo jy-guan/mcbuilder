@@ -346,12 +346,14 @@ pub enum NodeKind {
     Draw {
         /// How many to draw.
         count: u32,
-        /// The collection that is emptied and filled.
+        /// The collection drawn into.
         into: Option<Ref>,
         /// Collections whose items cannot be drawn.
         exclude: Vec<Ref>,
         /// Relative weight of each item.
         weight: Option<Value>,
+        /// Whether to add to `into` rather than empty it first.
+        keep: Option<Value>,
         /// The following node.
         next: Option<Ref>,
     },

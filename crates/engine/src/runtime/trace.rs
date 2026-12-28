@@ -67,8 +67,13 @@ pub enum What {
     Chance { options: Vec<Odds>, picked: String },
     /// The decision at a `choice` node.
     Choice { options: Vec<Odds>, picked: String },
-    /// Items drawn, in order.
-    Draw { into: String, items: Vec<String> },
+    /// Items drawn, in order. They follow the first `kept` items of `into`,
+    /// which is 0 if it was emptied.
+    Draw {
+        into: String,
+        kept: usize,
+        items: Vec<String>,
+    },
     /// An event was raised. What follows at a greater depth happens in it.
     Event { event: String },
     /// An item reacts. What follows at a greater depth is its doing.
@@ -286,16 +291,17 @@ impl Run<'_> {
         self.log_push(what);
     }
 
-    /// What was drawn into collection `into`.
+    /// What was drawn into collection `into`, after the `kept` items it held.
     #[cold]
     #[inline(never)]
-    pub(super) fn log_draw(&mut self, into: usize) {
+    pub(super) fn log_draw(&mut self, into: usize, kept: usize) {
         let game = self.game;
         let held = &self.snapshot.state.collections[into];
         let Some(log) = &mut self.log else { return };
         log.push(What::Draw {
             into: game.collections[into].clone(),
-            items: names(game, held),
+            kept,
+            items: names(game, &held[kept..]),
         });
         log.last.collections[into].clone_from(held);
     }

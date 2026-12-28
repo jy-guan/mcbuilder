@@ -1,0 +1,85 @@
+id: shop
+entry: open
+nodes:
+  open:
+    type: effect
+    do: [{ set: reroll_cost, to: 5 }, { set: slots_rolled, to: 0 }]
+    next: kind
+  kind:
+    type: chance
+    note: What the next slot holds.
+    outcomes:
+      joker: { weight: 20, next: rarity }
+      tarot: { weight: 4, next: tarot }
+      planet: { weight: 4, next: planet }
+  rarity:
+    type: chance
+    outcomes:
+      common: { weight: 70, do: [{ set: rarity, to: "'common'" }] }
+      uncommon: { weight: 25, do: [{ set: rarity, to: "'uncommon'" }] }
+      rare: { weight: 5, do: [{ set: rarity, to: "'rare'" }, { set: rare_seen, to: true }] }
+    next: joker
+  joker:
+    type: chance
+    note: If every joker of the rarity is owned or offered, the slot stays empty.
+    draw:
+      from: items
+      count: 1
+      into: offers
+      keep: "slots_rolled > 0"
+      exclude: [owned, offers]
+      weight: "if(tagged(item, 'joker'), if(item.rarity == rarity, 1, 0), 0)"
+    next: stocked
+  planet:
+    type: chance
+    draw:
+      from: items
+      count: 1
+      into: offers
+      keep: "slots_rolled > 0"
+      exclude: [offers]
+      weight: "if(tagged(item, 'planet'), 1, 0)"
+    next: stocked
+  tarot:
+    type: chance
+    draw:
+      from: items
+      count: 1
+      into: offers
+      keep: "slots_rolled > 0"
+      weight: "if(tagged(item, 'tarot'), 1, 0)"
+    next: stocked
+  stocked:
+    type: effect
+    do: [{ add: slots_rolled, by: 1 }]
+    next: full
+  full:
+    type: check
+    cases: [{ if: "slots_rolled < 2", next: kind }]
+    else: buy
+  buy:
+    type: choice
+    pick:
+      from: offers
+      if: >-
+        item.cost <= gold and (tagged(item, 'planet')
+        or tagged(item, 'joker') and count(owned, 'joker') < joker_slots)
+    do:
+      - { add: gold, by: "-item.cost" }
+      - { set: bought, to: "if(item.kind == 'joker', 'joker', 'planet')" }
+      - { move: item, to: owned }
+      - { emit: bought }
+    next: buy
+    pass: reroll_or_leave
+  reroll_or_leave:
+    type: choice
+    options:
+      reroll:
+        if: "gold >= reroll_cost"
+        do:
+          - { add: gold, by: "-reroll_cost" }
+          - { add: reroll_cost, by: 1 }
+          - { set: slots_rolled, to: 0 }
+        next: kind
+      leave: { next: done }
+  done: { type: end }

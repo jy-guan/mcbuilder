@@ -1,0 +1,557 @@
+//! `examples/balatro`: its numbers, against hand calculations.
+//!
+//! Most tests swap the `run` graph for a short one that hands out chosen items,
+//! sets the state and then calls the real graphs.
+
+mod common;
+
+use std::num::{NonZeroU64, NonZeroUsize};
+
+use mcbuilder_engine::runtime::{Game, PolicyId, Snapshot, Value, What};
+use mcbuilder_engine::{Registry, load};
+
+use crate::common::{build, held, number, simulate};
+
+const PLANETS: [&str; 9] = [
+    "pluto", "mercury", "uranus", "venus", "saturn", "jupiter", "earth", "mars", "neptune",
+];
+const COMMON: [&str; 9] = [
+    "joker",
+    "jolly_joker",
+    "sly_joker",
+    "droll_joker",
+    "crafty_joker",
+    "scholar",
+    "banner",
+    "abstract_joker",
+    "golden_joker",
+];
+const UNCOMMON: [&str; 4] = ["to_the_moon", "rocket", "bull", "constellation"];
+const RARE: [&str; 3] = ["the_duo", "the_tribe", "the_order"];
+
+fn read(file: &str) -> String {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/balatro");
+    std::fs::read_to_string(format!("{root}/{file}"))
+        .unwrap()
+        .replace("\r\n", "\n")
+}
+
+/// The project with each file passed through `edit`.
+fn edited(edit: impl Fn(&str, String) -> String) -> Game {
+    let loaded = load(&Registry::default(), |file| Ok(edit(file, read(file))));
+    build(&loaded.into_project().unwrap())
+}
+
+#[track_caller]
+fn replace(text: &str, from: &str, to: &str) -> String {
+    assert!(text.contains(from), "no {from:?}");
+    text.replacen(from, to, 1)
+}
+
+/// Gives each item a tag `is_<name>`, so that a draw can ask for it.
+fn named(items: &str) -> String {
+    let mut name = "";
+    let mut out = String::new();
+    for line in items.lines() {
+        if !line.starts_with(' ') && line.ends_with(':') {
+            name = line.trim_end_matches(':');
+        }
+        match line.strip_prefix("  tags: [") {
+            Some(rest) => out.push_str(&format!("  tags: [is_{name}, {rest}\n")),
+            None => out.push_str(&format!("{line}\n")),
+        }
+    }
+    out
+}
+
+/// One node of a test's `run` graph.
+enum Step<'a> {
+    /// Adds an item to a collection.
+    Give(&'a str, &'a str),
+    Do(&'a str),
+    Call(&'a str),
+    /// The `cash_out` node of the real `run` graph.
+    CashOut,
+}
+
+/// The project running these steps. The shop starts at `buy` if `stocked` is
+/// false, so that the offers are the ones the steps gave. `tester` is the pick
+/// score and the reroll score of a policy of that name.
+fn scripted(steps: &[Step], stocked: bool, tester: (&str, &str)) -> Game {
+    let real = read("graphs/run.yaml");
+    let from = real.find("  cash_out:\n").unwrap();
+    let to = real.find("  visit_shop:\n").unwrap();
+    let cash_out = &real[from + "  cash_out:\n".len()..to];
+
+    // The round without its first node, which would pick another hand.
+    let round = read("graphs/round.yaml");
+    let from = round.find("  play:\n").unwrap();
+    let to = round.find("  score_hand:\n").unwrap();
+    let round = format!("{}{}", &round[..from], &round[to..]);
+    let round = replace(
+        &round,
+        "id: round\nentry: play",
+        "id: score_only\nentry: score_hand",
+    );
+    let score_only = replace(&round, "else: play", "else: lost");
+
+    let mut run = "id: run\nentry: n0\nnodes:\n".to_string();
+    for (i, step) in steps.iter().enumerate() {
+        let next = format!("n{}", i + 1);
+        run += &match step {
+            Step::Give(name, into) => format!(
+                "  n{i}: {{ type: chance, draw: {{ from: items, count: 1, into: {into}, \
+                 keep: true, weight: \"if(tagged(item, 'is_{name}'), 1, 0)\" }}, next: {next} }}\n"
+            ),
+            Step::Do(effects) => {
+                format!("  n{i}: {{ type: effect, do: [{effects}], next: {next} }}\n")
+            }
+            Step::Call(graph) => {
+                format!("  n{i}: {{ type: call, graph: {graph}, next: {next} }}\n")
+            }
+            Step::CashOut => {
+                let body = replace(cash_out, "next: visit_shop", &format!("next: {next}"));
+                format!("  n{i}:\n{body}")
+            }
+        };
+    }
+    run += &format!("  n{}: {{ type: end }}\n", steps.len());
+
+    // Only the graphs that are called are wanted.
+    let mut graphs = vec!["graphs/run.yaml", "graphs/shop.yaml"];
+    for step in steps {
+        match step {
+            Step::Call("round") => graphs.push("graphs/round.yaml"),
+            Step::Call("score_only") => graphs.push("graphs/score_only.yaml"),
+            _ => {}
+        }
+    }
+    let calls_shop = steps.iter().any(|s| matches!(s, Step::Call("shop")));
+    let loaded = load(&Registry::default(), |file| {
+        Ok(match file {
+            "game.yaml" => replace(
+                &read(file),
+                "[graphs/run.yaml, graphs/round.yaml, graphs/shop.yaml]",
+                &format!("[{}]", graphs.join(", ")),
+            ),
+            "items.yaml" => named(&read(file)),
+            "graphs/run.yaml" => run.clone(),
+            "graphs/score_only.yaml" => score_only.clone(),
+            "graphs/shop.yaml" if calls_shop && !stocked => {
+                let text = read(file);
+                let from = text.find("  open:\n").unwrap();
+                let to = text.find("  kind:\n").unwrap();
+                let text = format!("{}{}", &text[..from], &text[to..]);
+                replace(&text, "entry: open", "entry: buy")
+            }
+            "policies.yaml" => format!(
+                "{}\ntester:\n  type: weighted\n  scores:\n    \
+                 shop.buy: {{ pick: \"{}\", pass: \"0\" }}\n    \
+                 shop.reroll_or_leave: {{ reroll: \"{}\", leave: \"0\" }}\n",
+                read(file),
+                tester.0,
+                tester.1
+            ),
+            _ => read(file),
+        })
+    });
+    build(&loaded.into_project().unwrap())
+}
+
+#[track_caller]
+fn end(game: &Game, policy: Option<PolicyId>, seed: u64, run: u64) -> Snapshot {
+    let mut run = game.start(policy, seed, run);
+    run.finish().unwrap();
+    run.into_snapshot()
+}
+
+/// Buys whatever it can and never rerolls.
+const BUYER: (&str, &str) = ("1", "-1");
+
+/// The score of one hand with these items, held in this order. `setup` comes
+/// after the hand's cards.
+fn score(owned: &[&str], hand: &str, setup: &str) -> f64 {
+    // The cards are those of the round's stand-in; the last three hands have
+    // none there.
+    let (card_chips, aces) = match hand {
+        "high_card" => (11, 1),
+        "pair" => (22, 2),
+        "two_pair" => (34, 0),
+        "three" => (24, 0),
+        "straight" => (51, 1),
+        "flush" => (39, 1),
+        _ => (0, 0),
+    };
+    let has_pair = ["pair", "two_pair", "three"].contains(&hand);
+    let mut effects = format!(
+        "{{ set: hand, to: \"'{hand}'\" }}, {{ set: card_chips, to: {card_chips} }}, \
+         {{ set: aces, to: {aces} }}, {{ set: has_pair, to: {has_pair} }}, \
+         {{ set: has_straight, to: {} }}, {{ set: has_flush, to: {} }}, \
+         {{ set: hands_left, to: 1 }}",
+        hand == "straight",
+        hand == "flush",
+    );
+    if !setup.is_empty() {
+        effects += &format!(", {setup}");
+    }
+    let mut steps: Vec<Step> = owned.iter().map(|n| Step::Give(n, "owned")).collect();
+    steps.push(Step::Do(&effects));
+    steps.push(Step::Call("score_only"));
+    let game = scripted(&steps, true, BUYER);
+    number(&game, end(&game, None, 1, 0).state(), "score")
+}
+
+#[test]
+fn every_blind_has_its_target() {
+    // Every hand beats every blind.
+    let game = edited(|file, text| match file {
+        "graphs/round.yaml" => replace(&text, "by: \"floor(chips * mult)\"", "by: 1000000000"),
+        _ => text,
+    });
+    let trace = game.trace(game.policy("random"), 1, 0, NonZeroU64::MIN);
+    assert_eq!((trace.error, trace.outcome.as_deref()), (None, Some("win")));
+    let targets: Vec<Value> = trace
+        .steps
+        .iter()
+        .flat_map(|step| &step.events)
+        .filter_map(|entry| match &entry.what {
+            What::Change { variable, to, .. } if variable == "target" => Some(to.clone()),
+            _ => None,
+        })
+        .collect();
+    // Small, big (x1.5) and boss (x2) for antes 1 to 8.
+    let expected = [
+        [300, 450, 600],
+        [800, 1200, 1600],
+        [2000, 3000, 4000],
+        [5000, 7500, 10000],
+        [11000, 16500, 22000],
+        [20000, 30000, 40000],
+        [35000, 52500, 70000],
+        [50000, 75000, 100_000],
+    ];
+    let expected: Vec<Value> = expected
+        .as_flattened()
+        .iter()
+        .map(|&n| Value::Number(f64::from(n)))
+        .collect();
+    assert_eq!(targets, expected);
+}
+
+#[test]
+fn the_stand_in_plays_each_hand_with_its_cards() {
+    // One hand, against a target nothing reaches.
+    let game = scripted(
+        &[
+            Step::Do("{ set: hands_left, to: 1 }, { set: target, to: 1000000 }"),
+            Step::Call("round"),
+        ],
+        true,
+        BUYER,
+    );
+    let start = game.start(None, 0, 0).into_snapshot();
+    let solution = game.solve(start, 1000).unwrap();
+    // (base chips + card chips) x base mult, and the invented weight.
+    for (score, weight) in [
+        (16.0, 20.0),  // (5 + 11) x 1
+        (64.0, 35.0),  // (10 + 22) x 2
+        (108.0, 20.0), // (20 + 34) x 2
+        (162.0, 8.0),  // (30 + 24) x 3
+        (324.0, 7.0),  // (30 + 51) x 4
+        (296.0, 10.0), // (35 + 39) x 4
+    ] {
+        let chance = solution.chance(|end| number(&game, &end.state, "score") == score);
+        assert!((chance - weight / 100.0).abs() < 1e-12, "{score}: {chance}");
+    }
+}
+
+#[test]
+fn each_joker_changes_the_score_of_a_fitting_hand_only() {
+    assert_eq!(score(&[], "pair", ""), 64.0); // (10 + 22) x 2
+    let cases: [(&str, &str, &str, f64); 24] = [
+        ("joker", "pair", "", 192.0),       // 32 x (2 + 4)
+        ("jolly_joker", "pair", "", 320.0), // 32 x (2 + 8)
+        ("jolly_joker", "flush", "", 296.0),
+        ("sly_joker", "pair", "", 164.0), // (32 + 50) x 2
+        ("sly_joker", "flush", "", 296.0),
+        ("droll_joker", "flush", "", 1036.0), // 74 x (4 + 10)
+        ("droll_joker", "pair", "", 64.0),
+        ("crafty_joker", "flush", "", 616.0), // (74 + 80) x 4
+        ("crafty_joker", "pair", "", 64.0),
+        ("scholar", "pair", "", 720.0), // (32 + 2 x 20) x (2 + 2 x 4)
+        ("scholar", "two_pair", "", 108.0),
+        // (32 + 4 x 30) x 2, with four discards left.
+        ("banner", "pair", "{ set: discards_left, to: 4 }", 304.0),
+        ("banner", "pair", "{ set: discards_left, to: 0 }", 64.0),
+        ("abstract_joker", "pair", "", 160.0), // 32 x (2 + 3)
+        ("golden_joker", "pair", "", 64.0),
+        ("to_the_moon", "pair", "", 64.0),
+        ("rocket", "pair", "", 64.0),
+        ("bull", "pair", "{ set: gold, to: 10 }", 104.0), // (32 + 20) x 2
+        // floor(32 x 2 x 1.2)
+        (
+            "constellation",
+            "pair",
+            "{ set: constellation_mult, to: 1.2 }",
+            76.0,
+        ),
+        ("the_duo", "pair", "", 128.0), // 32 x 4
+        ("the_duo", "flush", "", 296.0),
+        ("the_tribe", "flush", "", 592.0),    // 74 x 8
+        ("the_order", "straight", "", 972.0), // 81 x 12
+        ("the_order", "pair", "", 64.0),
+    ];
+    for (joker, hand, setup, expected) in cases {
+        assert_eq!(score(&[joker], hand, setup), expected, "{joker} on {hand}");
+    }
+    assert_eq!(score(&["the_tribe"], "pair", ""), 64.0);
+    // 32 x (2 + 4 + 2 x 3)
+    assert_eq!(score(&["joker", "abstract_joker"], "pair", ""), 384.0);
+}
+
+#[test]
+fn planets_add_a_level_each() {
+    for (planet, hand, expected) in [
+        ("pluto", "high_card", 52.0),          // (15 + 11) x 2
+        ("mercury", "pair", 141.0),            // (25 + 22) x 3
+        ("uranus", "two_pair", 222.0),         // (40 + 34) x 3
+        ("venus", "three", 370.0),             // (50 + 24) x 5
+        ("saturn", "straight", 777.0),         // (60 + 51) x 7
+        ("jupiter", "flush", 534.0),           // (50 + 39) x 6
+        ("earth", "full_house", 390.0),        // 65 x 6
+        ("mars", "four", 900.0),               // 90 x 10
+        ("neptune", "straight_flush", 1680.0), // 140 x 12
+        ("mercury", "flush", 296.0),
+    ] {
+        assert_eq!(score(&[planet], hand, ""), expected, "{planet} on {hand}");
+    }
+    // (10 + 2 x 15 + 22) x (2 + 2)
+    assert_eq!(score(&["mercury", "mercury"], "pair", ""), 248.0);
+}
+
+#[test]
+fn jokers_score_in_the_order_held() {
+    // (2 + 4) x 2 = 12 against 2 x 2 + 4 = 8, times 32 chips.
+    assert_eq!(score(&["joker", "the_duo"], "pair", ""), 384.0);
+    assert_eq!(score(&["the_duo", "joker"], "pair", ""), 256.0);
+}
+
+#[test]
+fn constellation_grows_with_each_planet_bought_after_it() {
+    let game = scripted(
+        &[
+            Step::Give("mercury", "offers"),
+            Step::Do("{ set: gold, to: 3 }"),
+            // Bought before Constellation, so it does not count.
+            Step::Call("shop"),
+            Step::Give("constellation", "offers"),
+            Step::Do("{ set: gold, to: 6 }"),
+            Step::Call("shop"),
+            Step::Give("pluto", "offers"),
+            Step::Give("mercury", "offers"),
+            Step::Do("{ set: gold, to: 6 }"),
+            Step::Call("shop"),
+        ],
+        false,
+        BUYER,
+    );
+    let end = end(&game, game.policy("tester"), 1, 0);
+    let mult = number(&game, end.state(), "constellation_mult");
+    assert!((mult - 1.2).abs() < 1e-12, "{mult}");
+    assert_eq!(
+        held(&game, end.state(), "owned"),
+        ["mercury", "constellation", "pluto", "mercury"]
+    );
+}
+
+/// Gold after one cash-out of a small blind, with no hands left.
+fn cashed(owned: &[&str], gold: u32) -> f64 {
+    let gold = format!("{{ set: gold, to: {gold} }}");
+    let mut steps: Vec<Step> = owned.iter().map(|n| Step::Give(n, "owned")).collect();
+    steps.extend([Step::Do(&gold), Step::CashOut]);
+    let game = scripted(&steps, true, BUYER);
+    number(&game, end(&game, None, 1, 0).state(), "gold")
+}
+
+#[test]
+fn interest_is_on_the_money_held_before_the_cash_out() {
+    // $3 for the small blind, and $1 for each $5 held up to $5.
+    for (gold, interest) in [(4, 0), (5, 1), (24, 4), (25, 5), (100, 5)] {
+        let plain = f64::from(gold + 3 + interest);
+        assert_eq!(cashed(&[], gold), plain, "${gold}");
+        // To the Moon pays the interest again, and Golden Joker $4 that does
+        // not itself earn interest.
+        let moon = plain + f64::from(interest);
+        assert_eq!(cashed(&["to_the_moon"], gold), moon, "${gold}");
+        assert_eq!(cashed(&["golden_joker"], gold), plain + 4.0, "${gold}");
+    }
+}
+
+#[test]
+fn rocket_pays_more_after_each_boss() {
+    let small = "{ set: gold, to: 0 }, { set: blind, to: \"'small'\" }";
+    let boss = "{ set: gold, to: 0 }, { set: blind, to: \"'boss'\" }";
+    // $3 + $1, then $5 + $3, then $5 + $5.
+    for (blinds, expected) in [
+        (&[small][..], 4.0),
+        (&[small, boss], 8.0),
+        (&[small, boss, boss], 10.0),
+    ] {
+        let mut steps = vec![Step::Give("rocket", "owned")];
+        for &blind in blinds {
+            steps.extend([Step::Do(blind), Step::CashOut]);
+        }
+        let game = scripted(&steps, true, BUYER);
+        let end = end(&game, None, 1, 0);
+        assert_eq!(number(&game, end.state(), "gold"), expected, "{blinds:?}");
+    }
+}
+
+/// `count` of `trials` is within 4 standard errors of `chance`.
+#[track_caller]
+fn within(count: u64, trials: u64, chance: f64) {
+    let share = count as f64 / trials as f64;
+    let error = (chance * (1.0 - chance) / trials as f64).sqrt();
+    assert!(
+        (share - chance).abs() <= 4.0 * error,
+        "{share} not {chance}"
+    );
+}
+
+#[test]
+fn shop_slots_have_the_documented_odds() {
+    let game = scripted(
+        &[Step::Do("{ set: gold, to: 0 }"), Step::Call("shop")],
+        true,
+        BUYER,
+    );
+    // Per slot: common, uncommon, rare, tarot, planet.
+    let runs = 120_000;
+    let counts = simulate(
+        &game,
+        game.policy("tester"),
+        1,
+        runs,
+        NonZeroUsize::new(8).unwrap(),
+        || [[0u64; 5]; 2],
+        |counts, snapshot| {
+            let offers = held(&game, snapshot.state(), "offers");
+            assert_eq!(offers.len(), 2);
+            for (slot, name) in counts.iter_mut().zip(offers) {
+                let kind = match name {
+                    _ if COMMON.contains(&name) => 0,
+                    _ if UNCOMMON.contains(&name) => 1,
+                    _ if RARE.contains(&name) => 2,
+                    "tarot" => 3,
+                    _ if PLANETS.contains(&name) => 4,
+                    _ => panic!("{name}"),
+                };
+                slot[kind] += 1;
+            }
+        },
+        |counts, part| {
+            for (count, part) in counts.iter_mut().flatten().zip(part.as_flattened()) {
+                *count += part;
+            }
+        },
+    )
+    .unwrap();
+    for slot in counts {
+        let jokers = slot[0] + slot[1] + slot[2];
+        within(jokers, runs, 20.0 / 28.0);
+        within(slot[3], runs, 4.0 / 28.0);
+        within(slot[4], runs, 4.0 / 28.0);
+        within(slot[0], jokers, 0.70);
+        within(slot[1], jokers, 0.25);
+        within(slot[2], jokers, 0.05);
+    }
+}
+
+#[test]
+fn a_shop_offers_nothing_owned_and_nothing_twice() {
+    // All but one rare and one uncommon, so that slots often run out.
+    let owned = ["the_duo", "the_tribe", "rocket", "bull", "to_the_moon"];
+    let mut steps: Vec<Step> = owned.iter().map(|n| Step::Give(n, "owned")).collect();
+    steps.extend([Step::Do("{ set: gold, to: 0 }"), Step::Call("shop")]);
+    let game = scripted(&steps, true, BUYER);
+    let mut short = 0;
+    for run in 0..3000 {
+        let end = end(&game, game.policy("tester"), 1, run);
+        let offers = held(&game, end.state(), "offers");
+        assert!(offers.iter().all(|o| !owned.contains(o)), "{offers:?}");
+        assert!(
+            offers.len() < 2 || offers[0] != offers[1] || offers[0] == "tarot",
+            "{offers:?}"
+        );
+        short += usize::from(offers.len() < 2);
+    }
+    assert!(short > 0);
+}
+
+#[test]
+fn rerolls_cost_a_dollar_more_each_time_and_reset() {
+    // Never buys, and rerolls while it can.
+    let game = scripted(
+        &[
+            Step::Do("{ set: gold, to: 18 }"),
+            Step::Call("shop"),
+            Step::Do("{ set: gold, to: 5 }"),
+            Step::Call("shop"),
+        ],
+        true,
+        ("-1", "1"),
+    );
+    let trace = game.trace(game.policy("tester"), 1, 0, NonZeroU64::MIN);
+    assert_eq!(trace.error, None);
+    let gold: Vec<Value> = trace
+        .steps
+        .iter()
+        .flat_map(|step| &step.events)
+        .filter_map(|entry| match &entry.what {
+            What::Change { variable, to, .. } if variable == "gold" => Some(to.clone()),
+            _ => None,
+        })
+        .collect();
+    // 18 - 5 - 6 - 7, then 5 - 5 in the next shop.
+    assert_eq!(gold, [18.0, 13.0, 7.0, 0.0, 5.0, 0.0].map(Value::Number));
+}
+
+#[test]
+fn planets_can_be_bought_with_every_joker_slot_full() {
+    let mut steps: Vec<Step> = COMMON[..5].iter().map(|n| Step::Give(n, "owned")).collect();
+    steps.extend([
+        Step::Give("the_duo", "offers"),
+        Step::Give("pluto", "offers"),
+        Step::Do("{ set: gold, to: 100 }"),
+        Step::Call("shop"),
+    ]);
+    let game = scripted(&steps, false, BUYER);
+    let end = end(&game, game.policy("tester"), 1, 0);
+    assert_eq!(held(&game, end.state(), "offers"), ["the_duo"]);
+    assert_eq!(held(&game, end.state(), "owned").len(), 6);
+}
+
+#[test]
+fn every_policy_plays_and_never_holds_more_than_five_jokers() {
+    let game = edited(|_, text| text);
+    let policies: Vec<&str> = game.policies().collect();
+    assert_eq!(policies, ["random", "spender", "saver", "pair_builder"]);
+    for policy in policies {
+        let most = simulate(
+            &game,
+            game.policy(policy),
+            1,
+            20_000,
+            NonZeroUsize::new(8).unwrap(),
+            || 0,
+            |most, snapshot| {
+                let owned = held(&game, snapshot.state(), "owned");
+                let jokers = owned.iter().filter(|n| !PLANETS.contains(n)).count();
+                *most = jokers.max(*most);
+            },
+            |most, part| *most = part.max(*most),
+        )
+        .unwrap();
+        assert_eq!(most, 5, "{policy}");
+    }
+}

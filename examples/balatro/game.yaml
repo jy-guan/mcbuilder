@@ -1,0 +1,13 @@
+version: 1
+name: Balatro (simplified, unofficial)
+note: >-
+  Eight antes of three blinds, with a two-slot shop. Not affiliated with or endorsed by the
+  makers of Balatro. See README.md for what is left out and where each number comes from.
+start: run
+include:
+  state: state.yaml
+  items: items.yaml
+  graphs: [graphs/run.yaml, graphs/round.yaml, graphs/shop.yaml]
+  policies: policies.yaml
+  metrics: metrics.yaml
+events: [hand_levels, cards_scored, jokers_scored, cash_out, bought]

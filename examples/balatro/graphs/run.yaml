@@ -1,0 +1,56 @@
+id: run
+entry: start_blind
+nodes:
+  start_blind:
+    type: effect
+    do:
+      - { set: score, to: 0 }
+      - { set: hands_left, to: "hands_per_round" }
+      - { set: discards_left, to: "discards_per_round" }
+      - { set: target, to: "blind_base[ante] * blind_scale[blind]" }
+    next: play_round
+  play_round:
+    type: call
+    graph: round
+    next: { beaten: beaten, lost: lose }
+  beaten:
+    type: effect
+    do: [{ add: blinds_beaten, by: 1 }]
+    next: last_blind
+  last_blind:
+    type: check
+    cases: [{ if: "blind == 'boss' and ante == 8", next: win }]
+    else: cash_out
+  cash_out:
+    type: effect
+    note: Interest is on the money held before anything is paid.
+    do:
+      - { set: interest, to: "min(floor(gold / 5), interest_cap)" }
+      - { set: payout, to: "blind_reward[blind] + hands_left + interest" }
+      - { emit: cash_out }
+      - { add: gold, by: "payout" }
+    next: visit_shop
+  visit_shop:
+    type: call
+    graph: shop
+    next: which_blind
+  which_blind:
+    type: check
+    cases:
+      - { if: "blind == 'small'", next: to_big }
+      - { if: "blind == 'big'", next: to_boss }
+    else: next_ante
+  to_big:
+    type: effect
+    do: [{ set: blind, to: "'big'" }]
+    next: start_blind
+  to_boss:
+    type: effect
+    do: [{ set: blind, to: "'boss'" }]
+    next: start_blind
+  next_ante:
+    type: effect
+    do: [{ add: ante, by: 1 }, { set: blind, to: "'small'" }]
+    next: start_blind
+  win: { type: end, outcome: win }
+  lose: { type: end, outcome: loss }

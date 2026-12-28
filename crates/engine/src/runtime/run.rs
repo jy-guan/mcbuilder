@@ -304,9 +304,10 @@ impl<'g> Run<'g> {
                 self.take(&outcomes[picked])?;
             }
             Open::Draw(draw) => {
+                let kept = self.snapshot.state.collections[draw.into].len();
                 self.draw(draw, &mut stream);
                 if self.log.is_some() {
-                    self.log_draw(draw.into);
+                    self.log_draw(draw.into, kept);
                 }
             }
             Open::Pick(choice, total) => {
@@ -324,7 +325,7 @@ impl<'g> Run<'g> {
     /// Draws from the items whose weights are in `weights`.
     #[inline(never)]
     fn draw(&mut self, draw: &Draw, stream: &mut Stream) {
-        for _ in 0..draw.count {
+        for _ in 0..self.room(draw) {
             // Added up afresh, so that rounding does not build up.
             let total: f64 = self.weights.iter().sum();
             if total == 0.0 {
@@ -335,6 +336,16 @@ impl<'g> Run<'g> {
             self.snapshot.state.collections[draw.into].push(ItemId(picked));
         }
         self.snapshot.node = draw.next;
+    }
+
+    /// How many items a draw may add: fewer than it asks for only if it keeps
+    /// what is there and that leaves too little room.
+    pub(super) fn room(&self, draw: &Draw) -> u32 {
+        let held = self.snapshot.state.collections[draw.into].len();
+        match self.game.capacities[draw.into] {
+            Some(capacity) => draw.count.min(capacity.saturating_sub(held as u32)),
+            None => draw.count,
+        }
     }
 
     /// Runs node `id`, where the run is, up to what is left to chance.
@@ -507,11 +518,19 @@ impl<'g> Run<'g> {
         Err(problem(&self.game.nodes[node.0].origin, message))
     }
 
-    /// Empties the collection a draw fills, then fills `weights` with the
-    /// weight of each item, which is 0 for one that cannot be drawn.
+    /// Empties the collection a draw fills, unless it keeps it, then fills
+    /// `weights` with the weight of each item, which is 0 for one that cannot
+    /// be drawn.
     #[inline(never)]
     fn weigh_items(&mut self, node: NodeId, draw: &Draw) -> Result<(), Error> {
-        self.snapshot.state.collections[draw.into].clear();
+        // Worked out first, as it may look at what is about to go.
+        let keep = match &draw.keep {
+            Some(formula) => self.value(formula, None)? != 0.0,
+            None => false,
+        };
+        if !keep {
+            self.snapshot.state.collections[draw.into].clear();
+        }
         self.weights.clear();
         let mut total = 0.0;
         for item in (0..self.game.items.len()).map(ItemId) {

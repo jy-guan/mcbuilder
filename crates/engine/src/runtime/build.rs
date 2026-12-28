@@ -543,6 +543,7 @@ impl<'a> Builder<'a> {
                 into,
                 exclude,
                 weight,
+                keep,
                 next,
             } => {
                 let into = match into {
@@ -559,12 +560,19 @@ impl<'a> Builder<'a> {
                         .map(Some),
                     None => Some(None),
                 };
+                let keep = match keep {
+                    Some(value) => self
+                        .scoped(value, Scope::NoItem, &Expected::Boolean, place)
+                        .map(Some),
+                    None => Some(None),
+                };
                 let next = self.link(id, next.as_ref(), place);
                 Some(Action::Draw(Draw {
                     count: *count,
                     into: into?,
                     exclude: exclude.into_iter().collect::<Option<_>>()?,
                     weight: weight?,
+                    keep: keep?.map(Box::new),
                     next: next?,
                 }))
             }

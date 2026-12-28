@@ -1,0 +1,28 @@
+random: { type: random }
+
+spender:
+  type: weighted
+  note: Buys the dearest thing it can afford, and rerolls whenever it can.
+  scores:
+    shop.buy: { pick: "item.cost", pass: "0" }
+    shop.reroll_or_leave: { reroll: "1", leave: "0" }
+
+saver:
+  type: weighted
+  note: Buys its first two jokers, then spends only what leaves $25, to keep earning interest.
+  scores:
+    shop.buy:
+      pick: "if(tagged(item, 'joker') and count(owned, 'joker') < 2, 2, if(gold - item.cost >= 25, 1, -1))"
+      pass: "0"
+    shop.reroll_or_leave: { reroll: "if(gold - reroll_cost >= 25, 1, -1)", leave: "0" }
+
+pair_builder:
+  type: weighted
+  note: >-
+    Wants pair jokers and mercury. Takes other jokers only while it holds fewer than three,
+    and no other planets. Rerolls while $10 would remain.
+  scores:
+    shop.buy:
+      pick: "if(tagged(item, 'pair'), 2, if(tagged(item, 'joker') and count(owned, 'joker') < 3, 1, -1))"
+      pass: "0"
+    shop.reroll_or_leave: { reroll: "if(gold - reroll_cost >= 10, 1, -1)", leave: "0" }

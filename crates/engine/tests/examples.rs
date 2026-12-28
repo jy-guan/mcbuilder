@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use crate::common::{build, close, example};
 
-const EXAMPLES: [&str; 4] = ["coinflip", "tower", "shop", "target"];
+const EXAMPLES: [&str; 5] = ["coinflip", "tower", "shop", "target", "balatro"];
 
 fn game(name: &str) -> Game {
     build(&example(name).into_project().unwrap())

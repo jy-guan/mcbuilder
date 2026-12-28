@@ -1,0 +1,54 @@
+variables:
+  ante: { type: number, start: 1 }
+  blind: { type: text, values: [small, big, boss], start: small }
+  gold: { type: number, start: 4 }
+  score: { type: number, start: 0 }
+  target: { type: number, start: 0 }
+  blinds_beaten: { type: number, start: 0 }
+
+  hands_per_round: { type: number, start: 4 }
+  discards_per_round: { type: number, start: 4, note: "Three, and one more for the Red Deck." }
+  hands_left: { type: number, start: 0 }
+  discards_left: { type: number, start: 0 }
+
+  joker_slots: { type: number, start: 5 }
+  interest_cap: { type: number, start: 5 }
+  interest: { type: number, start: 0 }
+  payout: { type: number, start: 0 }
+  reroll_cost: { type: number, start: 5, note: "Set afresh at each shop." }
+  slots_rolled: { type: number, start: 0 }
+  rarity: { type: text, values: [common, uncommon, rare], start: common }
+  rare_seen: { type: boolean, start: false }
+  bought: { type: text, values: [joker, planet], start: joker, note: "The kind last bought." }
+
+  rocket_pay: { type: number, start: 1 }
+  constellation_mult: { type: number, start: 1 }
+
+  hand:
+    type: text
+    values: [high_card, pair, two_pair, three, straight, flush, full_house, four, straight_flush]
+    start: high_card
+  has_pair: { type: boolean, start: false }
+  has_straight: { type: boolean, start: false }
+  has_flush: { type: boolean, start: false }
+  card_chips: { type: number, start: 0 }
+  aces: { type: number, start: 0 }
+  chips: { type: number, start: 0 }
+  mult: { type: number, start: 0 }
+
+collections:
+  offers: { capacity: 2 }
+  owned:
+    active: true
+    note: Jokers held and planets used, in the order bought. Jokers score in this order.
+
+tables:
+  blind_base: { 1: 300, 2: 800, 3: 2000, 4: 5000, 5: 11000, 6: 20000, 7: 35000, 8: 50000 }
+  blind_scale: { small: 1, big: 1.5, boss: 2 }
+  blind_reward: { small: 3, big: 4, boss: 5 }
+  hand_chips:
+    { high_card: 5, pair: 10, two_pair: 20, three: 30, straight: 30, flush: 35, full_house: 40,
+      four: 60, straight_flush: 100 }
+  hand_mult:
+    { high_card: 1, pair: 2, two_pair: 2, three: 3, straight: 4, flush: 4, full_house: 4,
+      four: 7, straight_flush: 8 }

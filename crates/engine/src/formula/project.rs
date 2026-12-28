@@ -160,7 +160,8 @@ impl Walk<'_, '_> {
                     self.effects(&outcome.effects, Scope::NoItem);
                 }
             }
-            NodeKind::Draw { weight, .. } => {
+            NodeKind::Draw { weight, keep, .. } => {
+                self.condition(keep, Scope::NoItem);
                 if let Some(weight) = weight {
                     self.value(weight, Scope::AnyItem, &Expected::Number);
                 }

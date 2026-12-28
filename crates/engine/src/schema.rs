@@ -646,12 +646,13 @@ fn graph_schema(project: &Project, names: &Names, id: &str, graph: &Graph) -> Js
         json!({
             "from": { "const": "items" },
             "count": positive("How many to draw."),
-            "into": one_of(&names.collections, "Emptied, then filled."),
+            "into": one_of(&names.collections, "Emptied, then filled, unless keeping."),
             "exclude": list(
                 one_of(&names.collections, "A collection."),
                 "Items in these collections cannot be drawn.",
             ),
             "weight": weight(),
+            "keep": condition("Whether to add to 'into' instead of emptying it first."),
         }),
         &["from", "count", "into"],
         "Draws items without replacement.",

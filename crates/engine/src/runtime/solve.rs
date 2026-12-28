@@ -196,6 +196,7 @@ impl Search<'_> {
                 Ok(())
             }
             Open::Draw(draw) => {
+                let room = run.room(draw);
                 let (mut snapshot, mut weights) = (run.snapshot, run.weights);
                 snapshot.node = draw.next;
                 // Nothing drawn at the last step is ever looked at.
@@ -203,7 +204,7 @@ impl Search<'_> {
                     self.unfinished += chance;
                     return Ok(());
                 }
-                self.draws(draw, &mut snapshot, &mut weights, draw.count, chance)
+                self.draws(draw, &mut snapshot, &mut weights, room, chance)
             }
         }
     }
