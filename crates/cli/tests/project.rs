@@ -253,3 +253,19 @@ fn settings_with_anything_else_in_them_are_left_alone() {
     assert!(text(&output.stdout).contains("graphs/rest.yaml"));
     assert_eq!(project.read(SETTINGS), mine);
 }
+
+#[test]
+fn validate_reports_formula_errors() {
+    let project = Project::new("formula");
+    project.edit("graphs/climb.yaml", "\"floor == 5\"", "\"flor == 5\"");
+    let output = project.mcb("validate");
+
+    assert_eq!(output.status.code(), Some(1));
+    let errors = text(&output.stderr);
+    assert!(
+        errors
+            .starts_with("graphs/climb.yaml: nodes.at_top.cases[0].if: no variable called 'flor'"),
+        "{errors}"
+    );
+    assert!(errors.ends_with("1 error\n"), "{errors}");
+}

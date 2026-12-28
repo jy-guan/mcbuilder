@@ -2,7 +2,8 @@
 //!
 //! Maps keep file order. A [`Project`] obtained from
 //! [`Loaded::into_project`](crate::Loaded::into_project) has passed validation:
-//! every name in it resolves and no `Invalid` variant appears.
+//! every name in it resolves, every formula is well typed and no `Invalid`
+//! variant appears.
 
 use std::sync::Arc;
 

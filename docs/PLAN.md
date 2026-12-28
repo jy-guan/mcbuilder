@@ -4,7 +4,7 @@ mcbuilder is a general tool for modelling games of chance and choice. You author
 a small graph of events. The tool simulates it many times, then shows the results
 as an explorable probability tree and as aggregate statistics.
 
-Status: **milestone 1 in progress. Steps 0 and 1 are done; step 2 is next.**
+Status: **milestone 1 in progress. Steps 0 to 2 are done; step 3 is next.**
 
 ## Principles
 

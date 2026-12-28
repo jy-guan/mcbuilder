@@ -1,0 +1,211 @@
+//! Checking every formula of a project. This is the one place that lists where
+//! formulas can be written.
+
+use std::collections::HashSet;
+
+use super::{Compiler, Expected, ItemId, Registry, Scope, compile, parse};
+use crate::check::choice_nodes;
+use crate::error::Error;
+use crate::load::Broken;
+use crate::model::{
+    Effect, Modifier, ModuleCall, Node, NodeKind, Origin, Policy, Project, Ref, Value,
+};
+
+pub(crate) fn check_project(
+    errors: &mut Vec<Error>,
+    project: &Project,
+    registry: &Registry,
+    broken: &HashSet<Broken>,
+) {
+    let mut walk = Walk {
+        errors,
+        project,
+        compiler: Compiler::with_broken(project, registry, broken.clone()),
+    };
+    walk.run();
+}
+
+struct Walk<'a, 'e> {
+    errors: &'e mut Vec<Error>,
+    project: &'a Project,
+    compiler: Compiler<'a>,
+}
+
+impl Walk<'_, '_> {
+    fn report(&mut self, origin: &Origin, message: String) {
+        self.errors.push(Error {
+            file: origin.file.to_string(),
+            path: origin.path.clone(),
+            line: Some(origin.line).filter(|&line| line > 0),
+            message,
+        });
+    }
+
+    /// Checks a value if it is a formula. Plain values are checked where they
+    /// are read.
+    fn value(&mut self, value: &Value, scope: Scope, expected: &Expected) {
+        let Value::Formula(formula) = value else {
+            return;
+        };
+        let (_, errors) = compile::compile(&mut self.compiler, &formula.source, scope, expected);
+        for message in errors {
+            self.report(&formula.origin, message);
+        }
+    }
+
+    /// Checks only that a formula can be parsed, where nothing says what it
+    /// may refer to.
+    fn syntax(&mut self, value: &Value) {
+        if let Value::Formula(formula) = value
+            && let Err(message) = parse::parse(&formula.source)
+        {
+            self.report(&formula.origin, message);
+        }
+    }
+
+    fn run(&mut self) {
+        let project = self.project;
+        for (index, item) in project.items.values().enumerate() {
+            self.modifiers(&item.modifiers, Scope::Owner(ItemId(index)));
+        }
+        for status in project.statuses.values() {
+            self.modifiers(&status.modifiers, Scope::NoItem);
+            if let Some(expires) = &status.expires {
+                self.value(&expires.after, Scope::NoItem, &Expected::Number);
+            }
+            if let Some(stacking) = &status.stacking {
+                self.module(stacking, Scope::NoItem);
+            }
+        }
+        for graph in project.graphs.values() {
+            for node in graph.nodes.values() {
+                self.node(node);
+            }
+        }
+        self.policies();
+        for metric in project.metrics.values() {
+            if let Some(value) = &metric.value {
+                self.value(value, Scope::NoItem, &Expected::NumberOrBoolean);
+            }
+            if let Some(by) = &metric.by {
+                self.value(by, Scope::NoItem, &Expected::Any);
+            }
+        }
+    }
+
+    fn modifiers(&mut self, modifiers: &[Modifier], scope: Scope) {
+        for modifier in modifiers {
+            self.condition(&modifier.condition, scope);
+            self.effects(&modifier.effects, scope);
+        }
+    }
+
+    fn condition(&mut self, condition: &Option<Value>, scope: Scope) {
+        if let Some(condition) = condition {
+            self.value(condition, scope, &Expected::Boolean);
+        }
+    }
+
+    fn effects(&mut self, effects: &[Effect], scope: Scope) {
+        for effect in effects {
+            match effect {
+                Effect::Set { variable, to, .. } => {
+                    let expected = self.stored_in(variable);
+                    self.value(to, scope, &expected);
+                }
+                Effect::Add { by, .. } => self.value(by, scope, &Expected::Number),
+                Effect::Module(call) => self.module(call, scope),
+                Effect::Emit(_) | Effect::Gain(_) | Effect::Move { .. } => {}
+            }
+        }
+    }
+
+    fn stored_in(&self, variable: &Ref) -> Expected {
+        self.project
+            .variables
+            .get(&variable.name)
+            .map_or(Expected::Any, |variable| Expected::of(&variable.ty))
+    }
+
+    fn module(&mut self, call: &ModuleCall, scope: Scope) {
+        for value in call.with.values() {
+            self.value(value, scope, &Expected::Any);
+        }
+    }
+
+    fn node(&mut self, node: &Node) {
+        match &node.kind {
+            NodeKind::Effect { effects, .. } | NodeKind::End { effects, .. } => {
+                self.effects(effects, Scope::NoItem);
+            }
+            NodeKind::Check { cases, .. } => {
+                for case in cases {
+                    self.condition(&case.condition, Scope::NoItem);
+                }
+            }
+            NodeKind::Chance {
+                module, outcomes, ..
+            } => {
+                if let Some(module) = module {
+                    self.module(module, Scope::NoItem);
+                }
+                for outcome in outcomes.values() {
+                    if let Some(weight) = &outcome.weight {
+                        self.value(weight, Scope::NoItem, &Expected::Number);
+                    }
+                    self.effects(&outcome.effects, Scope::NoItem);
+                }
+            }
+            NodeKind::Draw { weight, .. } => {
+                if let Some(weight) = weight {
+                    self.value(weight, Scope::AnyItem, &Expected::Number);
+                }
+            }
+            NodeKind::Choice { options, .. } => {
+                for option in options.values() {
+                    self.condition(&option.condition, Scope::NoItem);
+                    self.effects(&option.effects, Scope::NoItem);
+                }
+            }
+            NodeKind::Pick {
+                condition, effects, ..
+            } => {
+                self.condition(condition, Scope::AnyItem);
+                self.effects(effects, Scope::AnyItem);
+            }
+            NodeKind::Call { .. } | NodeKind::Invalid => {}
+        }
+    }
+
+    fn policies(&mut self) {
+        let project = self.project;
+        let choices = choice_nodes(project);
+        for policy in project.policies.values() {
+            let Policy::Weighted { scores, .. } = policy else {
+                continue;
+            };
+            for (key, scores) in scores {
+                let options = choices.get(key.as_str());
+                // Only a `pick` node has a `pick` score that can see the item.
+                // If the node is unknown, assume what the option suggests.
+                let node = key
+                    .split_once('.')
+                    .and_then(|(graph, node)| project.graphs.get(graph)?.nodes.get(node));
+                let picks = node.is_none_or(|node| matches!(node.kind, NodeKind::Pick { .. }));
+                for (option, value) in &scores.options {
+                    let known = options.is_some_and(|o| o.contains(&option.as_str()));
+                    if !known && option == "note" {
+                        continue;
+                    }
+                    if !known && options.is_some() {
+                        self.syntax(value);
+                        continue;
+                    }
+                    let item = picks && option == "pick";
+                    let scope = if item { Scope::AnyItem } else { Scope::NoItem };
+                    self.value(value, scope, &Expected::Number);
+                }
+            }
+        }
+    }
+}

@@ -144,6 +144,19 @@ Numbers, `true`, `false`, `'text'`, variables, `item.attr`, `table[key]`, `+ - *
 | `if(condition, a, b)` | `a` when true, otherwise `b` |
 | `min(a, b)`, `max(a, b)`, `floor(a)` | As usual |
 
+- **Order of operations**, tightest first: `-x`, `* /`, `+ -`, comparisons, `not`, `and`,
+  `or`. Comparisons do not chain: write `1 < x and x < 5`.
+- **Types are checked at load.** `==` and `!=` compare two values of the same type; the
+  other comparisons and arithmetic need numbers.
+- **Misspelt texts are errors at load:** a tag no item has, or a comparison that could
+  never be true, such as `item.rarity == 'comon'`.
+- `if`, `and` and `or` work out only the parts they need, so they can guard the rest:
+  `"swings > 0 and score / swings > 2"`.
+- `item` is available in an item's modifiers, a draw's `weight`, a `pick` node's `if` and
+  `do`, and a policy's `pick` score.
+- `item.attr` is an error if that item lacks the attribute. `sum` counts it as 0.
+- Dividing by zero, and results too large to represent, are errors.
+
 ## Modules
 
 A module is named Rust logic, for rules that formulas cannot express. Some are built in;

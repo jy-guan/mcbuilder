@@ -135,11 +135,13 @@ fn wrong_names_and_values_fail() {
 
 #[test]
 fn formula_expiry_passes() {
-    let tower = Tower::new().edit(
-        "statuses.yaml",
-        "after: 2",
-        "after: \"2 + count(owned, 'lasting')\"",
-    );
+    let tower = Tower::new()
+        .edit("items.yaml", "tags: [speed]", "tags: [speed, lasting]")
+        .edit(
+            "statuses.yaml",
+            "after: 2",
+            "after: \"2 + count(owned, 'lasting')\"",
+        );
     assert!(tower.errors().is_empty());
     assert!(passes(&schemas(&tower), &tower, "statuses.yaml"));
 }

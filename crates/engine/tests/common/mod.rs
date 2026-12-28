@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use mcbuilder_engine::{Loaded, load};
+use mcbuilder_engine::{Loaded, Registry, load};
 
 pub const FILES: [&str; 9] = [
     "game.yaml",
@@ -74,7 +74,13 @@ impl Tower {
     }
 
     pub fn load(&self) -> Loaded {
-        load(|file| self.0.get(file).cloned().ok_or("no such file".to_string()))
+        self.load_with(&Registry::default())
+    }
+
+    pub fn load_with(&self, registry: &Registry) -> Loaded {
+        load(registry, |file| {
+            self.0.get(file).cloned().ok_or("no such file".to_string())
+        })
     }
 
     pub fn errors(&self) -> Vec<String> {

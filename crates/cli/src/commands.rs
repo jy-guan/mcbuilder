@@ -5,7 +5,7 @@ use std::io;
 use std::path::Path;
 
 use mcbuilder_engine::model::Project;
-use mcbuilder_engine::{Error, Loaded, SchemaFile, load};
+use mcbuilder_engine::{Error, Loaded, Registry, SchemaFile, load};
 
 use crate::settings::{self, Mode};
 
@@ -13,7 +13,7 @@ use crate::settings::{self, Mode};
 const SCHEMAS: &str = ".mcb/schema";
 
 fn load_project(folder: &Path) -> Loaded {
-    load(|file| {
+    load(&Registry::default(), |file| {
         let path = folder.join(file);
         // Reading a pipe or device could block for ever.
         let metadata = fs::metadata(&path).map_err(|e| e.to_string())?;

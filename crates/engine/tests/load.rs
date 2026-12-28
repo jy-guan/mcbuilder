@@ -397,11 +397,13 @@ fn choice_nodes_must_be_covered() {
 
 #[test]
 fn statuses_may_expire_by_formula() {
-    let tower = Tower::new().edit(
-        "statuses.yaml",
-        "after: 2",
-        "after: \"2 + count(owned, 'lasting')\"",
-    );
+    let tower = Tower::new()
+        .edit("items.yaml", "tags: [speed]", "tags: [speed, lasting]")
+        .edit(
+            "statuses.yaml",
+            "after: 2",
+            "after: \"2 + count(owned, 'lasting')\"",
+        );
     let loaded = project(&tower);
     let status = &loaded.statuses["focused"];
     let expires = status.expires.as_ref().unwrap();
@@ -657,11 +659,23 @@ fn included_paths_stay_in_the_project() {
 #[test]
 fn empty_and_odd_files_do_not_panic() {
     // Kinds of file that may be empty.
-    for file in ["items.yaml", "policies.yaml", "metrics.yaml"] {
-        let tower = Tower::new().set(file, "");
-        // Without items nothing is left to check attributes of.
-        project(&tower);
+    for file in ["policies.yaml", "metrics.yaml"] {
+        project(&Tower::new().set(file, ""));
     }
+    // Without items, the formulas that read their attributes and tags are wrong.
+    Tower::new().set("items.yaml", "").fails(&[
+        ("graphs/shop.yaml: nodes.stock.draw.weight: ", "'rarity'"),
+        ("graphs/shop.yaml: nodes.buy.pick.if: ", "'cost'"),
+        ("graphs/shop.yaml: nodes.buy.do[0].by: ", "'cost'"),
+        (
+            "policies.yaml: big_spender.scores.shop.buy.pick: ",
+            "'cost'",
+        ),
+        (
+            "policies.yaml: combo_seeker.scores.shop.buy.pick: ",
+            "'crit'",
+        ),
+    ]);
     Tower::new()
         .set("statuses.yaml", "# nothing yet\n")
         .fails(&[(
