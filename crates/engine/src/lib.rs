@@ -4,6 +4,7 @@
 //! their contents in: [`load`] asks for each file by its path relative to the
 //! project folder.
 
+mod chance;
 mod check;
 mod error;
 pub mod formula;
@@ -12,6 +13,7 @@ pub mod model;
 pub mod module;
 pub mod runtime;
 mod schema;
+mod spatial;
 mod stacking;
 mod yaml;
 

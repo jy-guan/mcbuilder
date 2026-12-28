@@ -9,6 +9,7 @@ mod settings;
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
+use mcbuilder_engine::Registry;
 
 /// Model games of chance and choice.
 #[derive(Parser)]
@@ -32,14 +33,20 @@ enum Command {
     },
 }
 
-/// Runs the command line using the arguments of the current process.
+/// [`run_with`] the built-in modules only.
+pub fn run() {
+    run_with(Registry::default());
+}
+
+/// Runs the command line using the arguments of the current process. `registry`
+/// holds the functions and modules that projects may use.
 ///
 /// Exits the process on `--help`, `--version` or invalid arguments, and with
 /// status 1 if the command fails.
-pub fn run() {
+pub fn run_with(registry: Registry) {
     let succeeded = match Cli::parse().command {
-        Command::Validate { project } => commands::validate(&project),
-        Command::Schema { project } => commands::schema(&project),
+        Command::Validate { project } => commands::validate(&registry, &project),
+        Command::Schema { project } => commands::schema(&registry, &project),
     };
     if !succeeded {
         std::process::exit(1);

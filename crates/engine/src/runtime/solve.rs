@@ -178,6 +178,20 @@ impl Search<'_> {
                 }
                 Ok(())
             }
+            Open::Pick(choice, total) => {
+                let (from, weights) = (run.snapshot, run.weights);
+                for (picked, weight) in weights.iter().enumerate() {
+                    let share = chance * (weight / total);
+                    if share == 0.0 {
+                        continue;
+                    }
+                    let mut branch = exact(game, from.clone());
+                    let taken = branch.take_pick(choice, picked);
+                    taken.map_err(|error| stopped(&branch, error))?;
+                    self.reach(branch.snapshot, share)?;
+                }
+                Ok(())
+            }
             Open::Draw(draw) => {
                 let (mut snapshot, mut weights) = (run.snapshot, run.weights);
                 snapshot.node = draw.next;
@@ -239,8 +253,10 @@ fn stopped(run: &Run, error: Error) -> Unsolved {
 
 impl Game {
     /// Follows every outcome from a snapshot that this game made, such as
-    /// `start(0, 0).into_snapshot()`, and gives the exact chance of each way
-    /// to end. The seed, the run number and the visit counts play no part.
+    /// `start(None, 0, 0).into_snapshot()`, and gives the exact chance of each
+    /// way to end. The snapshot's policy makes the choices; a random one has
+    /// every available option followed. The seed, the run number and the visit
+    /// counts play no part.
     /// Steps already taken count towards the step limit.
     ///
     /// Here a state is a position and state after some number of steps. The

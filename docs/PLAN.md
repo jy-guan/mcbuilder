@@ -4,7 +4,7 @@ mcbuilder is a general tool for modelling games of chance and choice. You author
 a small graph of events. The tool simulates it many times, then shows the results
 as an explorable probability tree and as aggregate statistics.
 
-Status: **milestone 1 in progress. Steps 0 to 5 are done; step 6 is next.**
+Status: **milestone 1 in progress. Steps 0 to 6 are done; step 7 is next.**
 
 ## Principles
 
@@ -26,7 +26,7 @@ crates/engine     config model, expressions, simulation, exact solver; no file o
 crates/cli        `mcb` binary: validate, run, exact, trace
 crates/server     local HTTP API; reads and writes project files   (milestone 2)
 web/              Vite + React + TypeScript + Mantine + React Flow (milestone 2)
-examples/         tower, coinflip, shop, target, balatro (balatro includes a Rust module crate)
+examples/         tower, coinflip, shop, target, dice, balatro (the last two include a Rust module crate)
 projects/         gitignored; optional home for private projects
 ```
 
@@ -124,10 +124,17 @@ runs at 0.21 million runs per second on 1 thread and 1.26 million on 10. Padding
 thread's buffers, so that threads do not share cache lines, still gains about 5% there.
 Release builds use link-time optimisation, which made `coinflip` about 15% faster.
 
+At step 6, `tower` runs at about 1 million runs per second on 1 thread and 5 million on 10.
+The solver gives its exact win rates: 11.283% for `big_spender`, 3.324% for `combo_seeker`
+and 2.093% for `random`, which needs 18 million states and 8 seconds. A separate Python
+calculation gives the same numbers.
+
 To revisit:
 
-- Step 6: while the solver follows every outcome, it cannot follow a module that asks for a
-  random number. Modules that pick an outcome should be able to list their chances.
+- Milestone 4: a module cannot check its own fixed numbers when a project is loaded, so
+  `radius: -1` or a polygon with two corners is an error only when the node runs.
+- Milestone 3: `spatial` samples a point, so projects that use it cannot be solved exactly.
+  If the tree needs exact odds, it could work out the chance of each region numerically.
 - Step 7: results are kept per 1,024 runs until the end. Merge them as they finish if
   metrics make them large.
 
@@ -138,7 +145,8 @@ Aiming at a board and playing towards a flush are both examples. Two built-in mo
 
 - `table`: a weighted outcome table for each target.
 - `spatial`: an aim point plus random spread, resolved to a region. Regions are
-  circles, polygons and ring sectors. Policies choose from a grid of aim points.
+  circles, polygons and ring sectors. Aim points are the options of a choice, or items
+  with coordinates as attributes.
   Spread is a shape, not one number: an outline (which may be irregular), a size,
   an involuntary drift, and how hits are distributed inside. That distribution is
   either continuous (denser towards the centre) or banded (nested rings, each with
@@ -153,7 +161,7 @@ Config covers common rules; modules cover the rest, such as evaluating a poker h
 
 - A module is a Rust type implementing the engine's `Module` trait. It receives
   state, its config parameters and the engine's random source, and returns a value,
-  a list of effects, an outcome label, or the stacks a status has left.
+  a list of effects, a weight for each outcome, or the stacks a status has left.
 - **Common effects stay native.** `set`, `add`, `emit`, `gain` and `move` are not
   modules: they are used everywhere, and native ones are faster and get full drop-downs
   and checks.
@@ -167,8 +175,8 @@ Config covers common rules; modules cover the rest, such as evaluating a poker h
 - Changing a module needs a rebuild and a Rust toolchain; changing config does not.
   Numbers to be tuned should therefore stay in config, passed as parameters.
 - Modules are trusted code and are not sandboxed. Only build projects you trust.
-- A module may list its possible outcomes. Without that list, the exact solver
-  reports that the model can only be simulated.
+- A module that picks an outcome gives each one a weight, and the engine rolls. If it asks
+  for random numbers itself, the exact solver reports that the model can only be simulated.
 
 Loading modules at run time was rejected for now: Rust has no stable binary
 interface for native plugins, and WebAssembly adds setup for no current need.
@@ -201,7 +209,7 @@ One commit per step, made only when its check passes.
 | 4 | Exact solver: enumerates outcomes and merges equal states | `coinflip` matches a hand calculation; simulation agrees with the solver within sampling error |
 | 5 | Collections, items, statuses, modifiers, events, `draw`; the `Module` trait, used by effects and stacking | Ordering, stacking, expiry and depth-limit tests pass; `separate` and `together` are modules with no special access; an unknown module name fails at load; a two-item combo gives a hand-calculated score |
 | 6 | `choice` nodes, `pick` and `move`, policies, `table` and `spatial` modules for chance nodes | `shop` and `target` run; `spatial` matches the closed-form hit rate for a centred circle, both continuous and banded; a test crate outside the engine registers its own module and runs it from config |
-| 7 | Parallel runner, campaigns, metrics, CLI output (text and JSON), progress bar | Win rate has a confidence interval; quantiles, end reasons, loss margin and runs until first win are reported; `mcb trace` explains one run; `tower` win rates match the independent script (about 11.3% for `big_spender`, and 2.1% for `random`, which is the one that stacks statuses); a generated large game runs as a stress test and its speed is recorded here |
+| 7 | Parallel runner, campaigns, metrics, CLI output (text and JSON), progress bar | Win rate has a confidence interval; quantiles, end reasons, loss margin and runs until first win are reported; `mcb trace` explains one run; `tower` win rates match the exact ones above; a generated large game runs as a stress test and its speed is recorded here |
 | 8 | Balatro example: economy and shop | Checks in the next section pass |
 | 9 | Balatro example: poker module and full runs | Checks in the next section pass; speed is measured and recorded here |
 

@@ -5,11 +5,13 @@
 #![allow(dead_code)]
 
 use std::collections::BTreeMap;
+use std::num::NonZeroUsize;
 
+use mcbuilder_engine::formula::Parameter;
 use mcbuilder_engine::formula::State;
 use mcbuilder_engine::model::{Project, Scalar};
-use mcbuilder_engine::module::{EffectCall, Input, Module, Use};
-use mcbuilder_engine::runtime::{Game, Snapshot};
+use mcbuilder_engine::module::{ChanceCall, EffectCall, Input, Module, Use};
+use mcbuilder_engine::runtime::{End, Game, PolicyId, Snapshot, Solution};
 use mcbuilder_engine::{Loaded, Registry, load};
 
 /// The module effect that [`Tower::with_modules`] uses.
@@ -30,10 +32,33 @@ impl Module for Bonus {
     }
 }
 
+/// The chance module that [`Tower::with_modules`] uses.
+struct SwingTable;
+
+impl Module for SwingTable {
+    fn inputs(&self) -> Vec<Input> {
+        vec![
+            Input::required("size", Parameter::Number),
+            Input::required("odds", Parameter::Number),
+        ]
+    }
+
+    fn uses(&self) -> Vec<Use> {
+        vec![Use::Chance]
+    }
+
+    fn chance(&self, call: &mut ChanceCall) -> Result<(), String> {
+        call.weigh("hit", call.number("size").unwrap_or_default());
+        call.weigh("crit", call.number("odds").unwrap_or_default());
+        Ok(())
+    }
+}
+
 /// The registry that goes with [`Tower::with_modules`].
 pub fn registry() -> Registry {
     let mut registry = Registry::default();
     registry.register_module("bonus", Bonus);
+    registry.register_module("swing_table", SwingTable);
     registry
 }
 
@@ -229,6 +254,7 @@ pub struct Small<'a> {
     pub state: &'a str,
     pub items: &'a str,
     pub statuses: &'a str,
+    pub policies: &'a str,
     /// The nodes of the one graph, whose entry is `a`.
     pub nodes: &'a str,
 }
@@ -241,6 +267,7 @@ impl Default for Small<'_> {
             state: "variables:\n  x: { type: number, start: 0 }\n",
             items: "",
             statuses: "",
+            policies: "",
             nodes: "  a: { type: end }\n",
         }
     }
@@ -251,7 +278,7 @@ impl Small<'_> {
         let game = format!(
             "version: 1\nstart: main\nevents: [{}]\nlimits: {{ {} }}\n\
              include: {{ state: state.yaml, items: items.yaml, statuses: statuses.yaml, \
-             graphs: main.yaml }}\n",
+             graphs: main.yaml, policies: policies.yaml }}\n",
             self.events, self.limits
         );
         load(registry, |file| {
@@ -260,6 +287,7 @@ impl Small<'_> {
                 "state.yaml" => self.state.to_string(),
                 "items.yaml" => self.items.to_string(),
                 "statuses.yaml" => self.statuses.to_string(),
+                "policies.yaml" => self.policies.to_string(),
                 _ => main_graph(self.nodes),
             })
         })
@@ -296,7 +324,7 @@ pub fn chain(effects: &[&str]) -> String {
 /// The end of one run.
 #[track_caller]
 pub fn finish(game: &Game, seed: u64, run: u64) -> Snapshot {
-    let mut run = game.start(seed, run);
+    let mut run = game.start(None, seed, run);
     run.finish().unwrap();
     run.into_snapshot()
 }
@@ -319,4 +347,53 @@ pub fn left(game: &Game, state: &State, status: &str) -> Vec<u32> {
 #[track_caller]
 pub fn held<'a>(game: &'a Game, state: &'a State, collection: &str) -> Vec<&'a str> {
     game.items(state, collection).unwrap().collect()
+}
+
+/// Asserts that simulating gives each end of the solution about as often as
+/// its chance says.
+#[track_caller]
+pub fn agrees(game: &Game, policy: Option<PolicyId>, solution: &Solution) {
+    let runs = 100_000;
+    let counts = game
+        .simulate(
+            policy,
+            2,
+            runs,
+            NonZeroUsize::new(4).unwrap(),
+            || vec![0u64; solution.ends.len()],
+            |counts, snapshot| {
+                let same =
+                    |end: &End| Some(end.node) == snapshot.end() && end.state == *snapshot.state();
+                counts[solution.ends.iter().position(same).unwrap()] += 1;
+            },
+            |counts, part| {
+                for (count, part) in counts.iter_mut().zip(part) {
+                    *count += part;
+                }
+            },
+        )
+        .unwrap();
+    for (end, count) in solution.ends.iter().zip(counts) {
+        near(count, runs, end.chance);
+    }
+}
+
+/// Asserts that `count` of `runs` fits a chance, to within 5 standard errors.
+#[track_caller]
+pub fn near(count: u64, runs: u64, chance: f64) {
+    let share = count as f64 / runs as f64;
+    let error = (chance * (1.0 - chance) / runs as f64).sqrt();
+    assert!(
+        (share - chance).abs() <= 5.0 * error,
+        "{share} is not within {} of {chance}",
+        5.0 * error
+    );
+}
+
+#[track_caller]
+pub fn close(found: f64, expected: f64) {
+    assert!(
+        (found - expected).abs() < 1e-12,
+        "{found} is not {expected}"
+    );
 }

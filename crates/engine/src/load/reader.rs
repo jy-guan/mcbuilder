@@ -5,7 +5,7 @@ use std::sync::Arc;
 use indexmap::IndexMap;
 
 use crate::error::{Error, suggestion};
-use crate::model::{Formula, ModuleCall, Origin, Ref, Scalar, Value};
+use crate::model::{Formula, ModuleCall, Origin, Ref, Scalar, Setting, SettingKind, Value};
 use crate::yaml::{Node, Yaml, line_of};
 
 /// A node together with the file and field path that lead to it.
@@ -341,6 +341,27 @@ impl Reader {
         Some(weight)
     }
 
+    /// An entry of `with`, or a part of one. Only the module knows what it
+    /// means. The YAML parser bounds how deeply it can nest.
+    pub fn setting(&mut self, at: &At) -> Option<Setting> {
+        let kind = match &at.node.value {
+            Yaml::List(_) => {
+                let entries = self.list(at);
+                SettingKind::List(entries.iter().filter_map(|at| self.setting(at)).collect())
+            }
+            Yaml::Map(_) => {
+                let entries = self.entries(at).into_iter();
+                let read = entries.filter_map(|(key, at)| Some((key, self.setting(&at)?)));
+                SettingKind::Map(read.collect())
+            }
+            _ => SettingKind::Value(self.value(at)?),
+        };
+        Some(Setting {
+            origin: at.origin(),
+            kind,
+        })
+    }
+
     /// The `module` and optional `with` of a module call.
     pub fn module_call(&mut self, module: &At, with: Option<At>) -> Option<ModuleCall> {
         let name = self.name(module);
@@ -350,8 +371,8 @@ impl Reader {
         let mut parameters = IndexMap::new();
         if let Some(at) = with {
             for (key, at) in self.names(&at) {
-                if let Some(value) = self.value(&at) {
-                    parameters.insert(key, (value, at.origin()));
+                if let Some(setting) = self.setting(&at) {
+                    parameters.insert(key, setting);
                 }
             }
         }

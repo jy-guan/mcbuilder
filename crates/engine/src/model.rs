@@ -247,14 +247,33 @@ pub enum Effect {
     Module(ModuleCall),
 }
 
-/// A use of a module. For a `chance` node, whether the module exists and which
-/// keys it takes is not checked yet.
+/// A use of a module.
 #[derive(Debug)]
 pub struct ModuleCall {
     /// The module's name.
     pub module: Ref,
-    /// Its parameters, with where each was written.
-    pub with: IndexMap<String, (Value, Origin)>,
+    /// The entries of its `with`, in file order.
+    pub with: IndexMap<String, Setting>,
+}
+
+/// An entry of `with`, read without knowing what the module takes.
+#[derive(Debug)]
+pub struct Setting {
+    /// Where it was written.
+    pub origin: Origin,
+    /// What was written there.
+    pub kind: SettingKind,
+}
+
+/// The forms an entry of `with` can take.
+#[derive(Debug)]
+pub enum SettingKind {
+    /// A single value: a number, a boolean, a formula or a name.
+    Value(Value),
+    /// A list.
+    List(Vec<Setting>),
+    /// A mapping, in file order.
+    Map(IndexMap<String, Setting>),
 }
 
 /// A status.

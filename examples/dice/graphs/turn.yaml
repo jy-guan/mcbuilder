@@ -1,0 +1,22 @@
+id: turn
+entry: decide
+nodes:
+  decide:
+    type: choice
+    options:
+      stop: { next: count }
+      roll: { if: "dice > 0", next: roll }
+  roll:
+    type: chance
+    module: best_die
+    with: { dice: "dice", target: 5 }
+    outcomes:
+      made: { do: [{ add: points, by: 1 }, { add: dice, by: -1 }], next: decide }
+      missed: { next: bust }
+  count:
+    type: check
+    cases: [{ if: "points >= 2", next: win }]
+    else: short
+  win: { type: end, outcome: win }
+  short: { type: end, outcome: short }
+  bust: { type: end, outcome: bust }

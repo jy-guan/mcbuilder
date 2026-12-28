@@ -1,11 +1,12 @@
 //! Events, the stacks of statuses, and calls of modules.
 
-use super::run::{Run, env, problem};
-use super::{Effect, Game, Kind, Reaction};
+use super::random::Dice;
+use super::run::{Run, Snapshot, env, problem};
+use super::{Effect, Game, Kind, ModuleChance, Reaction};
 use crate::error::Error;
 use crate::formula::{CompiledCall, ItemId, Stack};
 use crate::model::{Origin, Scalar};
-use crate::module::{Call, Cause, EffectCall, Queued, StackView};
+use crate::module::{Call, Cause, ChanceCall, EffectCall, Queued, Session, StackView};
 
 impl<'g> Run<'g> {
     /// An effect other than `set` and `add`.
@@ -22,6 +23,7 @@ impl<'g> Run<'g> {
             Effect::Emit { event, origin } => self.emit(*event, depth, origin),
             Effect::Gain { status } => self.gain(*status, depth),
             Effect::Module(call) => self.run_module(call, item, depth),
+            Effect::Move { from, to, origin } => self.move_picked(*from, *to, origin),
         }
     }
 
@@ -141,6 +143,7 @@ impl<'g> Run<'g> {
             state: &self.snapshot.state,
             item: None,
             with: &rule.with,
+            leaves: &rule.leaves,
             values: &values,
         };
         let done = rule.module.stack(&call, cause, &mut self.views);
@@ -153,14 +156,27 @@ impl<'g> Run<'g> {
         Ok(())
     }
 
-    /// The value of each entry of a module's `with`.
+    /// The value of each formula of a module's `with`.
     fn arguments(&self, call: &CompiledCall, item: Option<ItemId>) -> Result<Vec<f64>, Error> {
+        let mut values = Vec::with_capacity(call.leaves.len());
+        self.evaluate(call, item, &mut values)?;
+        Ok(values)
+    }
+
+    /// [`Run::arguments`] into a buffer, replacing what it held.
+    fn evaluate(
+        &self,
+        call: &CompiledCall,
+        item: Option<ItemId>,
+        values: &mut Vec<f64>,
+    ) -> Result<(), Error> {
         let env = env(&self.snapshot.state, item);
-        let values = call.with.iter().map(|entry| {
-            let value = entry.value.eval(&env);
-            value.map_err(|fault| fault.at(&entry.origin))
-        });
-        values.collect()
+        values.clear();
+        for leaf in &call.leaves {
+            let value = leaf.value.eval(&env);
+            values.push(value.map_err(|fault| fault.at(&leaf.origin))?);
+        }
+        Ok(())
     }
 
     /// Runs a module of a `do` list, then applies what it queued.
@@ -170,41 +186,23 @@ impl<'g> Run<'g> {
         item: Option<ItemId>,
         depth: u32,
     ) -> Result<(), Error> {
-        let game = self.game;
         let values = self.arguments(rule, item)?;
-        let snapshot = &self.snapshot;
-        let node = snapshot.node.0;
-        // The solver keeps no visit counts, and rolls nothing.
-        let visit = snapshot.visits.get(node).map_or(0, |count| count - 1);
+        let node = self.snapshot.node.0;
         let mut call = EffectCall {
-            call: Call {
-                game,
-                state: &snapshot.state,
+            session: session(
+                self.game,
+                &self.snapshot,
+                &mut self.dice,
+                node,
+                rule,
+                &values,
                 item,
-                with: &rule.with,
-                values: &values,
-            },
-            visit: (
-                snapshot.seed,
-                snapshot.run,
-                game.nodes[node].identity,
-                visit,
             ),
-            dice: &mut self.dice,
             queued: Vec::new(),
-            problem: None,
         };
         let done = rule.module.effects(&mut call);
-        let (queued, wrong) = (call.queued, call.problem);
-        // Checked first: with made-up numbers, an error of the module means nothing.
-        if matches!(self.dice, super::Dice::Refused(_)) {
-            let name = &rule.name;
-            let message =
-                format!("module '{name}' uses randomness, so the project can only be simulated");
-            return Err(problem(&rule.origin, message));
-        }
-        done.and(wrong.map_or(Ok(()), Err))
-            .map_err(|message| failed(rule, message))?;
+        let (queued, wrong) = (call.queued, call.session.problem);
+        self.finished(rule, done, wrong)?;
         for effect in queued {
             match effect {
                 Queued::Set { variable, value } => {
@@ -220,6 +218,95 @@ impl<'g> Run<'g> {
             }
         }
         Ok(())
+    }
+
+    /// Lets a module weigh the outcomes of the node being run, filling
+    /// `weights`, and returns their total.
+    #[inline(never)]
+    pub(super) fn weigh_by_module(&mut self, chance: &ModuleChance) -> Result<f64, Error> {
+        let rule = &chance.rule;
+        // A kept buffer: allocating one each time slowed ten threads by half.
+        // It is lost if something fails, which ends the run.
+        let mut values = std::mem::take(&mut self.values);
+        self.evaluate(rule, None, &mut values)?;
+        self.weights.clear();
+        self.weights.resize(chance.outcomes.len(), 0.0);
+        let node = self.snapshot.node.0;
+        let mut call = ChanceCall {
+            session: session(
+                self.game,
+                &self.snapshot,
+                &mut self.dice,
+                node,
+                rule,
+                &values,
+                None,
+            ),
+            outcomes: &chance.names,
+            weights: &mut self.weights,
+        };
+        let done = rule.module.chance(&mut call);
+        let wrong = call.session.problem;
+        self.values = values;
+        self.finished(rule, done, wrong)?;
+        let total: f64 = self.weights.iter().sum();
+        if total == 0.0 {
+            Err(failed(rule, "the weights are all zero"))
+        } else if !total.is_finite() {
+            Err(failed(rule, "the weights are too large to add up"))
+        } else {
+            Ok(total)
+        }
+    }
+
+    /// Whether a module that may roll did all it set out to do.
+    fn finished(
+        &self,
+        rule: &CompiledCall,
+        done: Result<(), String>,
+        wrong: Option<String>,
+    ) -> Result<(), Error> {
+        // Checked first: with made-up numbers, an error of the module means nothing.
+        if matches!(self.dice, Dice::Refused(_)) {
+            let name = &rule.name;
+            let message =
+                format!("module '{name}' uses randomness, so the project can only be simulated");
+            return Err(problem(&rule.origin, message));
+        }
+        done.and(wrong.map_or(Ok(()), Err))
+            .map_err(|message| failed(rule, message))
+    }
+}
+
+/// What a call that may roll is given, at node `node`.
+fn session<'a>(
+    game: &'a Game,
+    snapshot: &'a Snapshot,
+    dice: &'a mut Dice,
+    node: usize,
+    rule: &'a CompiledCall,
+    values: &'a [f64],
+    item: Option<ItemId>,
+) -> Session<'a> {
+    // The solver keeps no visit counts, and rolls nothing.
+    let visit = snapshot.visits.get(node).map_or(0, |count| count - 1);
+    Session {
+        call: Call {
+            game,
+            state: &snapshot.state,
+            item,
+            with: &rule.with,
+            leaves: &rule.leaves,
+            values,
+        },
+        visit: (
+            snapshot.seed,
+            snapshot.run,
+            game.nodes[node].identity,
+            visit,
+        ),
+        dice,
+        problem: None,
     }
 }
 

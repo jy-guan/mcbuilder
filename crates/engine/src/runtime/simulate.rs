@@ -6,8 +6,8 @@ use std::panic;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 
-use super::Game;
 use super::run::Snapshot;
+use super::{Game, PolicyId};
 use crate::error::Error;
 
 /// Runs folded together by one thread. It must not depend on the number of
@@ -43,14 +43,17 @@ struct Work<T> {
 }
 
 impl Game {
-    /// Simulates runs 0 to `runs - 1` and collects their results.
+    /// Simulates runs 0 to `runs - 1` of a policy, as in [`Game::start`], and
+    /// collects their results.
     ///
     /// Runs are taken in chunks of fixed size. Each chunk starts from `init`,
     /// `each` adds every finished run to it in order, and `merge` then adds the
     /// chunks, in order, to another `init`. So the result, floating-point sums
     /// included, is the same on any number of threads.
+    #[allow(clippy::too_many_arguments)]
     pub fn simulate<T: Send>(
         &self,
+        policy: Option<PolicyId>,
         seed: u64,
         runs: u64,
         threads: NonZeroUsize,
@@ -68,7 +71,7 @@ impl Game {
                 chunks: Vec::new(),
                 failures: Vec::new(),
             };
-            let mut run = self.start(seed, 0);
+            let mut run = self.start(policy, seed, 0);
             run.keep_apart();
             loop {
                 let chunk = next.fetch_add(1, Ordering::Relaxed);

@@ -1,0 +1,9 @@
+random: { type: random }
+priciest:
+  type: weighted
+  scores:
+    day.buy: { pick: "item.cost", pass: 0 }
+cheapest:
+  type: weighted
+  scores:
+    day.buy: { pick: "10 - item.cost", pass: 0 }

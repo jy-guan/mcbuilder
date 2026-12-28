@@ -1,0 +1,12 @@
+version: 1
+name: Push your luck
+note: >-
+  Each roll of the dice that shows a 5 or 6 scores a point and costs a die; a roll without one
+  loses everything. Stop with 2 points to win. Exact chances of winning: bold 95/243, greedy
+  95/729, random 95/1458. Needs the module in src/lib.rs, so run it with this folder's
+  program rather than mcb.
+start: turn
+include:
+  state: state.yaml
+  graphs: graphs/turn.yaml
+  policies: policies.yaml

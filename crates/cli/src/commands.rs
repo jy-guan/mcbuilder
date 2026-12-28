@@ -12,8 +12,8 @@ use crate::settings::{self, Mode};
 /// Schema folder, relative to the project.
 const SCHEMAS: &str = ".mcb/schema";
 
-fn load_project(folder: &Path) -> Loaded {
-    load(&Registry::default(), |file| {
+fn load_project(registry: &Registry, folder: &Path) -> Loaded {
+    load(registry, |file| {
         let path = folder.join(file);
         // Reading a pipe or device could block for ever.
         let metadata = fs::metadata(&path).map_err(|e| e.to_string())?;
@@ -29,8 +29,8 @@ fn load_project(folder: &Path) -> Loaded {
 /// Schemas that already exist are refreshed even if the project is invalid, so
 /// that one mistake does not leave the editor rejecting newly added names.
 /// Nothing is created, which keeps this command safe to run in CI.
-pub(crate) fn validate(folder: &Path) -> bool {
-    let loaded = load_project(folder);
+pub(crate) fn validate(registry: &Registry, folder: &Path) -> bool {
+    let loaded = load_project(registry, folder);
     let schemas = loaded.schemas();
     let valid = match loaded.into_project() {
         Ok(project) => {
@@ -51,8 +51,8 @@ pub(crate) fn validate(folder: &Path) -> bool {
     valid && written
 }
 
-pub(crate) fn schema(folder: &Path) -> bool {
-    let loaded = load_project(folder);
+pub(crate) fn schema(registry: &Registry, folder: &Path) -> bool {
+    let loaded = load_project(registry, folder);
     let Some(schemas) = loaded.schemas() else {
         report(loaded.errors());
         eprintln!("Schemas were not written: fix the files that cannot be read first.");

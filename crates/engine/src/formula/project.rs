@@ -75,7 +75,7 @@ impl Walk<'_, '_> {
                 self.value(&expires.after, Scope::NoItem, &Expected::Number);
             }
             if let Some(stacking) = &status.stacking {
-                self.module(stacking, Use::Stacking, Scope::NoItem);
+                self.module(stacking, Use::Stacking, Scope::NoItem, &[]);
             }
         }
         for graph in project.graphs.values() {
@@ -115,7 +115,7 @@ impl Walk<'_, '_> {
                     self.value(to, scope, &expected);
                 }
                 Effect::Add { by, .. } => self.value(by, scope, &Expected::Number),
-                Effect::Module(call) => self.module(call, Use::Effects, scope),
+                Effect::Module(call) => self.module(call, Use::Effects, scope, &[]),
                 Effect::Emit(_) | Effect::Gain(_) | Effect::Move { .. } => {}
             }
         }
@@ -128,9 +128,8 @@ impl Walk<'_, '_> {
             .map_or(Expected::Any, |variable| Expected::of(&variable.ty))
     }
 
-    /// Checks a module used in a `do` list or for stacking.
-    fn module(&mut self, call: &ModuleCall, used: Use, scope: Scope) {
-        if let Err(problems) = self.compiler.compile_call(call, used, scope) {
+    fn module(&mut self, call: &ModuleCall, used: Use, scope: Scope, outcomes: &[&str]) {
+        if let Err(problems) = self.compiler.compile_call(call, used, scope, outcomes) {
             for (origin, message) in problems {
                 self.report(&origin, message);
             }
@@ -150,9 +149,9 @@ impl Walk<'_, '_> {
             NodeKind::Chance {
                 module, outcomes, ..
             } => {
-                // Modules that pick an outcome are not checked yet.
-                for (value, _) in module.iter().flat_map(|call| call.with.values()) {
-                    self.value(value, Scope::NoItem, &Expected::Any);
+                if let Some(call) = module {
+                    let names: Vec<&str> = outcomes.keys().map(String::as_str).collect();
+                    self.module(call, Use::Chance, Scope::NoItem, &names);
                 }
                 for outcome in outcomes.values() {
                     if let Some(weight) = &outcome.weight {

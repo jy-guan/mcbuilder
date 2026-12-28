@@ -1,0 +1,5 @@
+variables:
+  arrows: { type: number, start: 4 }
+  score: { type: number, start: 0 }
+  size: { type: number, start: 1.6 }
+  aim_y: { type: number, start: 0 }

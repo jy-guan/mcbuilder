@@ -1,0 +1,11 @@
+random: { type: random }
+bold:
+  type: weighted
+  note: Stops as soon as it would win.
+  scores:
+    turn.decide: { stop: "if(points >= 2, 1, 0)", roll: 0.5 }
+greedy:
+  type: weighted
+  note: Rolls while any die is left.
+  scores:
+    turn.decide: { stop: 0, roll: 1 }

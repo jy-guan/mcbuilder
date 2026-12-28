@@ -4,6 +4,7 @@ mod common;
 
 use common::Tower;
 use mcbuilder_engine::SchemaFile;
+use mcbuilder_engine::formula::Parameter;
 use mcbuilder_engine::module::{Input, Module, Use};
 use serde_json::Value;
 
@@ -167,7 +168,7 @@ struct HighestOnly;
 
 impl Module for HighestOnly {
     fn inputs(&self) -> Vec<Input> {
-        Vec::new()
+        vec![Input::optional("when", Parameter::Boolean)]
     }
 
     fn uses(&self) -> Vec<Use> {

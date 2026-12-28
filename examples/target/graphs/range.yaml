@@ -1,0 +1,46 @@
+id: range
+entry: ready
+nodes:
+  ready:
+    type: choice
+    options:
+      centre: { do: [{ set: aim_y, to: 0 }], next: shoot }
+      flag: { do: [{ set: aim_y, to: 1.5 }], next: shoot }
+      steady:
+        if: "size > 1 and arrows > 1"
+        do: [{ set: size, to: 1 }, { add: arrows, by: -1 }]
+        next: ready
+  shoot:
+    type: chance
+    module: spatial
+    with:
+      aim: { x: 0, y: "aim_y - 0.2" }
+      spread:
+        size: "size"
+        outline: [0.8, 1.2, 0.8, 1.2]
+        hits: { focus: 1 }
+      regions:
+        gold: [{ circle: { x: 0, y: 0, radius: 0.4 } }]
+        flag: [{ ring: { x: 0, y: 0, inner: 1, outer: 2, from: 70, to: 110 } }]
+        red: [{ circle: { x: 0, y: 0, radius: 1 } }]
+        white: [{ circle: { x: 0, y: 0, radius: 2 } }]
+      outside: miss
+    outcomes:
+      gold: { do: [{ add: score, by: 5 }] }
+      flag: { do: [{ add: score, by: 8 }] }
+      red: { do: [{ add: score, by: 3 }] }
+      white: { do: [{ add: score, by: 1 }] }
+      miss: {}
+    next: spent
+  spent:
+    type: effect
+    do: [{ add: arrows, by: -1 }]
+    next: count
+  count:
+    type: check
+    cases:
+      - { if: "score >= 10", next: win }
+      - { if: "arrows == 0", next: loss }
+    else: ready
+  win: { type: end, outcome: win }
+  loss: { type: end, outcome: loss }

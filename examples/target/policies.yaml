@@ -1,0 +1,11 @@
+random: { type: random }
+steady:
+  type: weighted
+  note: Steadies first, then aims at the centre.
+  scores:
+    range.ready: { centre: 1, flag: 0, steady: 2 }
+daring:
+  type: weighted
+  note: Goes for the flag above the target until the centre would win.
+  scores:
+    range.ready: { centre: "if(score >= 5, 2, 0)", flag: 1, steady: -1 }

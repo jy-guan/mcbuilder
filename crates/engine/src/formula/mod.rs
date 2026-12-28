@@ -26,8 +26,8 @@ use self::compile::{Attribute, Code, Lookup, Names};
 use crate::error::suggestion;
 use crate::load::Broken;
 use crate::load::reader::{FUNCTIONS, RESERVED, valid_name};
-use crate::model::{ModuleCall, Origin, Project, Scalar, Value, VarType};
-use crate::module::{Entry, Module, Use};
+use crate::model::{ModuleCall, Origin, Project, Scalar, Setting, SettingKind, Value, VarType};
+use crate::module::{Entry, Input, Leaf, Module, Shape, Tree, Use};
 
 /// What `item` means where a formula is written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -303,92 +303,244 @@ impl<'a> Compiler<'a> {
     }
 
     /// Checks and compiles the use of a module in place `used`, where `item`
-    /// means `scope`. The error lists what is wrong and where; it is empty if
-    /// that depends on a file which could not be read.
+    /// means `scope` and a chance node has `outcomes`. The error lists what is
+    /// wrong and where; it is empty if that depends on a file which could not
+    /// be read.
     pub(crate) fn compile_call(
         &mut self,
         call: &ModuleCall,
         used: Use,
         scope: Scope,
+        outcomes: &[&str],
     ) -> Result<CompiledCall, Vec<(Origin, String)>> {
         let name = call.module.name.as_str();
         let origin = &call.module.origin;
         let registry = self.registry;
-        let usable = || registry.module_names(used);
         let found = registry.modules.get(name);
+        let mut build = Building {
+            scope,
+            outcomes,
+            leaves: Vec::new(),
+            problems: Vec::new(),
+            complete: true,
+        };
         let Some(found) = found.filter(|found| found.uses.contains(&used)) else {
             let message = if registry.modules.contains_key(name) {
                 let place = match used {
                     Use::Effects => "in a 'do' list",
+                    Use::Chance => "at a chance node",
                     Use::Stacking => "for stacking",
                 };
                 format!("module '{name}' cannot be used {place}")
             } else {
-                let hint = suggestion(name, usable());
+                let hint = suggestion(name, registry.usable(used).map(|(name, _)| name));
                 format!("no module called '{name}'{hint}")
             };
             // A name that no module can have is reported where it is read.
             let possible =
                 valid_name(name) && !RESERVED.contains(&name) && !FUNCTIONS.contains(&name);
-            let mut problems = Vec::from_iter(possible.then(|| (origin.clone(), message)));
-            for (value, at) in call.with.values() {
-                self.check_entry(value, at, scope, &mut problems);
+            build
+                .problems
+                .extend(possible.then(|| (origin.clone(), message)));
+            for setting in call.with.values() {
+                self.check_unknown(setting, &mut build);
             }
-            return Err(problems);
+            return Err(build.problems);
         };
 
-        let mut problems = Vec::new();
         let mut with = Vec::new();
-        let mut complete = true;
-        for (key, (value, at)) in &call.with {
+        for (key, setting) in &call.with {
             let Some(input) = found.inputs.iter().find(|input| input.name == *key) else {
                 let names = found.inputs.iter().map(|input| input.name.as_str());
                 let hint = suggestion(key, names);
                 let message = format!("module '{name}' takes no '{key}'{hint}");
-                problems.push((at.clone(), message));
-                self.check_entry(value, at, scope, &mut problems);
+                build.problems.push((setting.origin.clone(), message));
+                self.check_unknown(setting, &mut build);
                 continue;
             };
-            match self.compile_input(value, scope, input.ty) {
-                (Some(value), errors) if errors.is_empty() => with.push(Entry {
+            if let Some(tree) = self.compile_setting(setting, &input.shape, &mut build) {
+                with.push(Entry {
                     name: key.clone(),
-                    value,
-                    origin: at.clone(),
-                }),
-                (_, errors) => {
-                    complete = false;
-                    problems.extend(errors.into_iter().map(|message| (at.clone(), message)));
-                }
+                    tree,
+                });
             }
         }
         for input in &found.inputs {
             if input.required && !call.with.contains_key(&input.name) {
                 let message = format!("module '{name}' needs '{}' in 'with'", input.name);
-                problems.push((origin.clone(), message));
+                build.problems.push((origin.clone(), message));
             }
         }
-        if !problems.is_empty() || !complete {
-            return Err(problems);
+        if !build.problems.is_empty() || !build.complete {
+            return Err(build.problems);
         }
         Ok(CompiledCall {
             name: name.to_string(),
             module: found.module.clone(),
             origin: origin.clone(),
             with,
+            leaves: build.leaves,
         })
     }
 
-    /// Checks the formula of an entry of `with` that the module does not take.
-    fn check_entry(
+    /// Checks and compiles what must have `shape`. `None` if something in it
+    /// is wrong.
+    fn compile_setting(
         &mut self,
-        value: &Value,
-        at: &Origin,
-        scope: Scope,
-        problems: &mut Vec<(Origin, String)>,
-    ) {
-        if let Value::Formula(formula) = value {
-            let (_, errors) = compile::compile(self, &formula.source, scope, &Expected::Any);
-            problems.extend(errors.into_iter().map(|message| (at.clone(), message)));
+        setting: &Setting,
+        shape: &Shape,
+        build: &mut Building,
+    ) -> Option<Tree> {
+        let at = &setting.origin;
+        match (shape, &setting.kind) {
+            (Shape::Value(parameter), SettingKind::Value(value)) => {
+                match self.compile_input(value, build.scope, *parameter) {
+                    (Some(value), errors) if errors.is_empty() => {
+                        build.leaves.push(Leaf {
+                            value,
+                            origin: at.clone(),
+                        });
+                        Some(Tree::Value(build.leaves.len() - 1))
+                    }
+                    (_, errors) => {
+                        build.complete = false;
+                        let errors = errors.into_iter().map(|message| (at.clone(), message));
+                        build.problems.extend(errors);
+                        None
+                    }
+                }
+            }
+            (Shape::Outcome, SettingKind::Value(Value::Formula(name))) => {
+                build.outcome(&name.source, at)?;
+                Some(Tree::Outcome(name.source.clone()))
+            }
+            (Shape::List(inner), SettingKind::List(items)) => {
+                let trees: Vec<_> = items
+                    .iter()
+                    .map(|item| self.compile_setting(item, inner, build))
+                    .collect();
+                trees.into_iter().collect::<Option<_>>().map(Tree::List)
+            }
+            (Shape::Map(inner) | Shape::Outcomes(inner), SettingKind::Map(map)) => {
+                let entries: Vec<_> = map
+                    .iter()
+                    .map(|(key, value)| {
+                        let known = match shape {
+                            Shape::Outcomes(_) => build.outcome(key, &value.origin),
+                            _ => Some(()),
+                        };
+                        let tree = self.compile_setting(value, inner, build);
+                        known.and(tree).map(|tree| Entry {
+                            name: key.clone(),
+                            tree,
+                        })
+                    })
+                    .collect();
+                entries.into_iter().collect::<Option<_>>().map(Tree::Map)
+            }
+            (Shape::Fields(fields), SettingKind::Map(map)) => {
+                let entries = self.compile_fields(map, fields, build);
+                let mut missing = false;
+                for field in fields {
+                    if field.required && !map.contains_key(&field.name) {
+                        let message = format!("missing field '{}'", field.name);
+                        build.problems.push((at.clone(), message));
+                        missing = true;
+                    }
+                }
+                entries.filter(|_| !missing).map(Tree::Map)
+            }
+            (Shape::OneOf(choices), SettingKind::Map(map)) => {
+                let known = map
+                    .keys()
+                    .filter(|key| choices.iter().any(|c| c.name == **key));
+                let known = known.count();
+                let entries = self.compile_fields(map, choices, build);
+                // With none known and another given, that one is reported.
+                if known > 1 || map.is_empty() {
+                    let names: Vec<String> =
+                        choices.iter().map(|c| format!("'{}'", c.name)).collect();
+                    let message = format!("needs exactly one of {}", names.join(" or "));
+                    build.problems.push((at.clone(), message));
+                    return None;
+                }
+                entries.filter(|_| known == 1).map(Tree::Map)
+            }
+            (shape, _) => {
+                let wanted = match shape {
+                    Shape::Value(Parameter::Number) => "a number or a formula",
+                    Shape::Value(Parameter::Boolean) => "true, false or a formula",
+                    Shape::Value(Parameter::Text) => "text",
+                    Shape::Outcome => "the name of an outcome",
+                    Shape::List(_) => "a list",
+                    _ => "a mapping",
+                };
+                let found = match &setting.kind {
+                    SettingKind::List(_) => "a list",
+                    SettingKind::Map(_) => "a mapping",
+                    SettingKind::Value(Value::Number(_)) => "a number",
+                    SettingKind::Value(Value::Boolean(_)) => "a boolean",
+                    SettingKind::Value(Value::Formula(_)) => "text",
+                };
+                let message = format!("expected {wanted}, found {found}");
+                build.problems.push((at.clone(), message));
+                None
+            }
+        }
+    }
+
+    /// The fields of a mapping whose keys are those of `fields`.
+    fn compile_fields(
+        &mut self,
+        map: &IndexMap<String, Setting>,
+        fields: &[Input],
+        build: &mut Building,
+    ) -> Option<Vec<Entry>> {
+        let entries: Vec<_> = map
+            .iter()
+            .map(|(key, value)| {
+                let Some(field) = fields.iter().find(|field| field.name == *key) else {
+                    let hint = suggestion(key, fields.iter().map(|f| f.name.as_str()));
+                    let message = format!("unknown field '{key}'{hint}");
+                    build.problems.push((value.origin.clone(), message));
+                    self.check_unknown(value, build);
+                    return None;
+                };
+                let tree = self.compile_setting(value, &field.shape, build)?;
+                Some(Entry {
+                    name: key.clone(),
+                    tree,
+                })
+            })
+            .collect();
+        entries.into_iter().collect()
+    }
+
+    /// Checks the formulas of what the module does not take. A name of an
+    /// outcome may well be meant as one.
+    fn check_unknown(&mut self, setting: &Setting, build: &mut Building) {
+        match &setting.kind {
+            SettingKind::Value(Value::Formula(formula)) => {
+                if build.outcomes.contains(&formula.source.as_str()) {
+                    return;
+                }
+                let (_, errors) =
+                    compile::compile(self, &formula.source, build.scope, &Expected::Any);
+                let at = &setting.origin;
+                let errors = errors.into_iter().map(|message| (at.clone(), message));
+                build.problems.extend(errors);
+            }
+            SettingKind::Value(_) => {}
+            SettingKind::List(items) => {
+                for item in items {
+                    self.check_unknown(item, build);
+                }
+            }
+            SettingKind::Map(map) => {
+                for value in map.values() {
+                    self.check_unknown(value, build);
+                }
+            }
         }
     }
 
@@ -424,6 +576,31 @@ impl<'a> Compiler<'a> {
     }
 }
 
+/// What [`Compiler::compile_call`] has gathered so far.
+struct Building<'a> {
+    scope: Scope,
+    /// Those of the chance node; none elsewhere.
+    outcomes: &'a [&'a str],
+    leaves: Vec<Leaf>,
+    problems: Vec<(Origin, String)>,
+    /// Whether every formula compiled. One may fail without a problem to
+    /// report, if a file could not be read.
+    complete: bool,
+}
+
+impl Building<'_> {
+    /// Reports a name that is not an outcome of the node.
+    fn outcome(&mut self, name: &str, at: &Origin) -> Option<()> {
+        if self.outcomes.contains(&name) {
+            return Some(());
+        }
+        let hint = suggestion(name, self.outcomes.iter().copied());
+        let message = format!("this node has no outcome '{name}'{hint}");
+        self.problems.push((at.clone(), message));
+        None
+    }
+}
+
 /// A use of a module that is ready to run.
 pub(crate) struct CompiledCall {
     pub name: String,
@@ -431,4 +608,6 @@ pub(crate) struct CompiledCall {
     /// Where the module was named.
     pub origin: Origin,
     pub with: Vec<Entry>,
+    /// The formulas of `with`.
+    pub leaves: Vec<Leaf>,
 }

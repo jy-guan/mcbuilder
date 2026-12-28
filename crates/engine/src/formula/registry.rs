@@ -5,9 +5,11 @@ use std::sync::Arc;
 
 use indexmap::{IndexMap, IndexSet};
 
+use crate::chance::Table;
 use crate::load::reader::{FUNCTIONS, RESERVED, valid_name};
 use crate::model::Scalar;
-use crate::module::{Input, Module, Use};
+use crate::module::{Input, Module, Shape, Use};
+use crate::spatial::Spatial;
 use crate::stacking::{Separate, Together};
 
 /// The type of a function's parameter.
@@ -62,7 +64,8 @@ pub(super) struct Registered {
 
 /// The Rust code a project may use: functions that its formulas call, besides
 /// the built-in ones, and [modules](crate::module). The default one holds the
-/// built-in stacking modules, `separate` and `together`.
+/// built-in modules: `separate` and `together` for stacking, and `table` and
+/// `spatial` for chance nodes.
 ///
 /// A function must be pure: the same arguments always give the same result,
 /// and it uses no randomness, so that runs can be reproduced. Rules that need
@@ -81,6 +84,8 @@ impl Default for Registry {
         };
         registry.register_module("separate", Separate);
         registry.register_module("together", Together);
+        registry.register_module("table", Table);
+        registry.register_module("spatial", Spatial);
         registry
     }
 }
@@ -129,19 +134,15 @@ impl Registry {
     /// # Panics
     ///
     /// `name` is not a valid name, belongs to formulas or is already
-    /// registered, or the module's inputs have a bad or repeated name.
+    /// registered, or the module's inputs, or the fields within them, have a
+    /// bad or repeated name. Also if they take names of outcomes and it has a
+    /// use other than [`Use::Chance`].
     pub fn register_module(&mut self, name: &str, module: impl Module + 'static) {
         self.check_new(name, "module");
         let inputs = module.inputs();
-        for (index, input) in inputs.iter().enumerate() {
-            let input = input.name.as_str();
-            assert!(valid_name(input), "'{input}' is not a valid input name");
-            assert!(
-                !inputs[..index].iter().any(|other| other.name == input),
-                "'{name}' has the input '{input}' twice"
-            );
-        }
         let uses = module.uses();
+        let chance_only = uses.iter().all(|&used| used == Use::Chance);
+        check_inputs(name, &inputs, chance_only);
         let registered = Registered {
             module: Arc::new(module),
             inputs,
@@ -162,13 +163,43 @@ impl Registry {
         );
     }
 
-    /// The modules that can be used in place `used`, in the order registered.
-    pub(crate) fn module_names(&self, used: Use) -> impl Iterator<Item = &str> {
+    /// The modules that can be used in place `used`, with their inputs, in the
+    /// order registered.
+    pub(crate) fn usable(&self, used: Use) -> impl Iterator<Item = (&str, &[Input])> {
         let usable = self
             .modules
             .iter()
             .filter(move |(_, m)| m.uses.contains(&used));
-        usable.map(|(name, _)| name.as_str())
+        usable.map(|(name, m)| (name.as_str(), m.inputs.as_slice()))
+    }
+}
+
+/// Checks the names of inputs or fields, and of those within them.
+fn check_inputs(module: &str, inputs: &[Input], chance_only: bool) {
+    for (index, input) in inputs.iter().enumerate() {
+        let name = input.name.as_str();
+        assert!(valid_name(name), "'{name}' is not a valid input name");
+        assert!(
+            !inputs[..index].iter().any(|other| other.name == name),
+            "'{module}' has the input '{name}' twice"
+        );
+        check_shape(module, &input.shape, chance_only);
+    }
+}
+
+fn check_shape(module: &str, shape: &Shape, chance_only: bool) {
+    if matches!(shape, Shape::Outcome | Shape::Outcomes(_)) {
+        assert!(
+            chance_only,
+            "'{module}' takes names of outcomes, so it can only be used at chance nodes"
+        );
+    }
+    match shape {
+        Shape::Value(_) | Shape::Outcome => {}
+        Shape::List(inner) | Shape::Map(inner) | Shape::Outcomes(inner) => {
+            check_shape(module, inner, chance_only);
+        }
+        Shape::Fields(fields) | Shape::OneOf(fields) => check_inputs(module, fields, chance_only),
     }
 }
 

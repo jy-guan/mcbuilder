@@ -1,0 +1,23 @@
+id: day
+entry: deliver
+nodes:
+  deliver:
+    type: chance
+    draw: { from: items, count: 2, into: offers, weight: "item.stock" }
+    next: buy
+  buy:
+    type: choice
+    pick: { from: offers, if: "item.cost <= coins" }
+    do: [{ add: coins, by: "-item.cost" }, { move: item, to: shelf }]
+    next: buy
+    pass: open
+  open:
+    type: effect
+    do: [{ emit: open }]
+    next: count
+  count:
+    type: check
+    cases: [{ if: "takings >= 5", next: win }]
+    else: loss
+  win: { type: end, outcome: win }
+  loss: { type: end, outcome: loss }

@@ -1,0 +1,15 @@
+rug:
+  attrs: { cost: 2, stock: 2 }
+  modifiers:
+    - { event: open, do: [{ add: takings, by: 2 }] }
+
+lamp:
+  attrs: { cost: 3, stock: 1 }
+  modifiers:
+    - { event: open, do: [{ add: takings, by: 3 }] }
+
+vase:
+  note: Dear, but enough by itself.
+  attrs: { cost: 4, stock: 1 }
+  modifiers:
+    - { event: open, do: [{ add: takings, by: 5 }] }

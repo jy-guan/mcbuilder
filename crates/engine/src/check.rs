@@ -122,6 +122,7 @@ impl Check<'_> {
     }
 
     fn effects(&mut self, effects: &[Effect], may_move: bool) {
+        let mut moved = false;
         for effect in effects {
             match effect {
                 Effect::Set {
@@ -146,7 +147,10 @@ impl Check<'_> {
                 Effect::Move { to } => {
                     if !may_move {
                         self.error(&to.origin, "'move' is only allowed in a pick node's 'do'");
+                    } else if moved {
+                        self.error(&to.origin, "an item can only be moved once");
                     }
+                    moved = true;
                     self.collection(to);
                 }
             }

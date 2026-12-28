@@ -3,7 +3,7 @@
 use std::mem::size_of;
 
 use super::random::{Dice, Stream};
-use super::{Action, Draw, Effect, Formula, Game, NodeId, Outcome, Return};
+use super::{Action, Draw, Effect, Formula, Game, NodeId, Outcome, Pick, PolicyId, Return};
 use crate::error::Error;
 use crate::formula::{Env, ItemId, State};
 use crate::model::Origin;
@@ -15,6 +15,7 @@ use crate::module::StackView;
 /// contents mean nothing, and using it may panic.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Snapshot {
+    pub(super) policy: Option<PolicyId>,
     pub(super) seed: u64,
     pub(super) run: u64,
     pub(super) state: State,
@@ -29,6 +30,17 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    /// The policy that makes the run's choices.
+    pub fn policy(&self) -> Option<PolicyId> {
+        self.policy
+    }
+
+    /// The same position and state, with another policy choosing from here on.
+    pub fn with_policy(mut self, policy: Option<PolicyId>) -> Self {
+        self.policy = policy;
+        self
+    }
+
     /// The seed of the run.
     pub fn seed(&self) -> u64 {
         self.seed
@@ -83,22 +95,32 @@ pub struct Run<'g> {
     pub(super) counted: Vec<usize>,
     /// Room for the stacks shown to a stacking module.
     pub(super) views: Vec<StackView>,
+    /// Where the item being picked is in its collection.
+    pub(super) picked: usize,
+    /// Room for the entries of a chance module.
+    pub(super) values: Vec<f64>,
 }
 
 /// What a node leaves to chance, for the caller of [`Run::act`] to settle.
 pub(super) enum Open<'g> {
     Nothing,
-    /// Outcomes whose weights are in `weights`, and their total. One is to be
-    /// passed to [`Run::take`].
+    /// Outcomes or options whose weights are in `weights`, and their total.
+    /// One is to be passed to [`Run::take`].
     Outcomes(&'g [Outcome], f64),
     /// A draw whose item weights are in `weights`.
     Draw(&'g Draw),
+    /// A pick whose weights are in `weights`, one for each place in its
+    /// collection and then one for passing, and their total. A position is to
+    /// be passed to [`Run::take_pick`].
+    Pick(&'g Pick, f64),
 }
 
 impl Game {
-    /// Starts run number `run`.
-    pub fn start(&self, seed: u64, run: u64) -> Run<'_> {
+    /// Starts run number `run`. `policy` makes its choices; without one, a
+    /// run that reaches a choice fails. It must be one of this game's.
+    pub fn start(&self, policy: Option<PolicyId>, seed: u64, run: u64) -> Run<'_> {
         self.resume(Snapshot {
+            policy,
             seed,
             run,
             state: self.start.clone(),
@@ -119,6 +141,8 @@ impl Game {
             dice: Dice::Unused,
             counted: Vec::new(),
             views: Vec::new(),
+            picked: 0,
+            values: Vec::new(),
         }
     }
 }
@@ -151,6 +175,7 @@ impl<'g> Run<'g> {
         spare(&mut self.weights);
         spare(&mut self.counted);
         spare(&mut self.views);
+        spare(&mut self.values);
     }
 
     /// Starts again as another run, keeping the memory already set aside.
@@ -197,7 +222,11 @@ impl<'g> Run<'g> {
             return Ok(true);
         }
         let snapshot = &self.snapshot;
-        let mut stream = Stream::new(snapshot.seed, snapshot.run, node.identity, visit);
+        // A chance module that has rolled leaves its stream to be carried on.
+        let mut stream = match std::mem::replace(&mut self.dice, Dice::Unused) {
+            Dice::Seeded(stream) => stream,
+            _ => Stream::new(snapshot.seed, snapshot.run, node.identity, visit),
+        };
         match open {
             Open::Nothing => {}
             Open::Outcomes(outcomes, total) => {
@@ -207,6 +236,11 @@ impl<'g> Run<'g> {
                 self.take(&outcomes[picked])?;
             }
             Open::Draw(draw) => self.draw(draw, &mut stream),
+            Open::Pick(choice, total) => {
+                let picked = pick(&self.weights, total, stream.next_f64());
+                self.dice = Dice::Seeded(stream);
+                self.take_pick(choice, picked)?;
+            }
         }
         Ok(true)
     }
@@ -249,10 +283,19 @@ impl<'g> Run<'g> {
                 }
                 self.snapshot.node = next;
             }
-            Action::Chance { outcomes } => {
-                let total = self.weigh(id, outcomes)?;
+            Action::Chance { weights, outcomes } => {
+                let total = self.weigh(id, weights)?;
                 return Ok(Open::Outcomes(outcomes, total));
             }
+            Action::Module(chance) => {
+                let total = self.weigh_by_module(chance)?;
+                return Ok(Open::Outcomes(&chance.outcomes, total));
+            }
+            Action::Choice {
+                conditions,
+                options,
+            } => return self.choose(id, conditions, options),
+            Action::Pick(choice) => return self.choose_item(id, choice),
             Action::Draw(draw) => {
                 self.weigh_items(id, draw)?;
                 return Ok(Open::Draw(draw));
@@ -338,11 +381,10 @@ impl<'g> Run<'g> {
 
     /// Fills `weights` for a `chance` node and returns their total.
     #[inline(always)]
-    fn weigh(&mut self, node: NodeId, outcomes: &[Outcome]) -> Result<f64, Error> {
+    fn weigh(&mut self, node: NodeId, formulas: &[Formula]) -> Result<f64, Error> {
         self.weights.clear();
         let mut total = 0.0;
-        for outcome in outcomes {
-            let formula = &outcome.weight;
+        for formula in formulas {
             let weight = self.value(formula, None)?;
             if weight < 0.0 {
                 let message = format!("a weight cannot be negative: {weight}");

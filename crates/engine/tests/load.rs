@@ -4,7 +4,7 @@ mod common;
 
 use common::Tower;
 use mcbuilder_engine::model::{
-    CallNext, Effect, NodeKind, Policy, Project, Scalar, TableKey, Value,
+    CallNext, Effect, NodeKind, Policy, Project, Scalar, SettingKind, TableKey, Value,
 };
 
 fn project(tower: &Tower) -> Project {
@@ -441,7 +441,7 @@ fn modules_are_accepted_in_three_places() {
 
     let stacking = loaded.statuses["focused"].stacking.as_ref().unwrap();
     assert_eq!(stacking.module.name, "together");
-    let Value::Formula(when) = &stacking.with["when"].0 else {
+    let SettingKind::Value(Value::Formula(when)) = &stacking.with["when"].kind else {
         panic!("a string is a formula");
     };
     assert_eq!(when.origin.path, "focused.stacking.with.when");
@@ -453,7 +453,8 @@ fn modules_are_accepted_in_three_places() {
         panic!("not a chance node");
     };
     assert_eq!(module.as_ref().unwrap().module.name, "swing_table");
-    assert_eq!(module.as_ref().unwrap().with["size"].0, Value::Number(2.0));
+    let size = &module.as_ref().unwrap().with["size"].kind;
+    assert!(matches!(size, SettingKind::Value(Value::Number(n)) if *n == 2.0));
     assert!(outcomes.values().all(|outcome| outcome.weight.is_none()));
 
     let NodeKind::Effect { effects, .. } = &loaded.graphs["climb"].nodes["reward"].kind else {
@@ -525,8 +526,9 @@ fn wrong_modules() {
             ),
             (
                 "graphs/fight.yaml: nodes.swing.with.Size: ",
-                "expected a value",
+                "takes no 'Size' (did you mean 'size'?)",
             ),
+            ("graphs/fight.yaml: nodes.swing.module: ", "needs 'size'"),
         ]);
 }
 

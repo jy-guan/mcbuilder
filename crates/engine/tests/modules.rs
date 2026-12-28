@@ -8,10 +8,10 @@ use std::panic::{self, AssertUnwindSafe};
 use mcbuilder_engine::formula::{Parameter, Returns};
 use mcbuilder_engine::model::Scalar;
 use mcbuilder_engine::module::{Call, Cause, EffectCall, Input, Module, StackView, Use};
-use mcbuilder_engine::runtime::{End, Game, Snapshot, Solution, Unsolved};
+use mcbuilder_engine::runtime::{Game, Snapshot, Solution, Unsolved};
 use mcbuilder_engine::{Error, Registry};
 
-use crate::common::{Small, chain, finish, held, left, number};
+use crate::common::{Small, agrees, chain, close, finish, held, left, number};
 
 type Body = Box<dyn Fn(&mut EffectCall) -> Result<(), String> + Send + Sync>;
 
@@ -87,7 +87,7 @@ fn a_module_reads_the_call_and_the_state_and_queues_effects() {
         assert_eq!(call.number("amount"), Some(14.0));
         assert_eq!(call.text("label"), Some("angry"));
         assert_eq!(call.boolean("loud"), None);
-        assert_eq!(call.get("other"), None);
+        assert!(call.get("other").is_none());
         assert_eq!(call.number("label"), None);
         assert_eq!(call.variable("x"), Some(Scalar::Number(7.0)));
         let mood = Scalar::Text("calm".into());
@@ -168,6 +168,7 @@ fn roller() -> Registry {
 
 fn all_runs(game: &Game, threads: usize) -> Vec<Snapshot> {
     game.simulate(
+        None,
         4,
         5000,
         NonZeroUsize::new(threads).unwrap(),
@@ -186,7 +187,7 @@ fn random_modules_can_be_reproduced() {
     assert_eq!(all_runs(&game, 8), one);
     assert_ne!(one[0].state(), one[1].state());
     // Calls in one node visit carry on from each other.
-    let mut run = game.start(4, 0);
+    let mut run = game.start(None, 4, 0);
     run.step().unwrap();
     let log = number(&game, run.snapshot().state(), "log");
     let pairs = [(log / 1e6).floor(), (log % 1e6).floor()];
@@ -280,7 +281,7 @@ fn what_a_module_does_wrong_is_reported() {
         let effects = format!("{{ module: m, with: {{ what: \"'{what}'\" }} }}");
         let nodes = chain(&[&effects]);
         let game = small("", &nodes).build_with(&registry);
-        let error = game.start(0, 0).finish().unwrap_err();
+        let error = game.start(None, 0, 0).finish().unwrap_err();
         assert_eq!(error.message, format!("module 'm': {message}"));
         assert_eq!(error.path, "nodes.a.do[0].module");
         assert!(error.line.is_some());
@@ -296,7 +297,7 @@ fn a_queued_event_nests_like_any_other() {
     let items = "a: { modifiers: [{ event: tick, do: [{ module: m }] }] }\n";
     let nodes = drawn(&["{ module: m }"]);
     let game = small(items, &nodes).build_with(&registry);
-    let error: Error = game.start(0, 0).finish().unwrap_err();
+    let error: Error = game.start(None, 0, 0).finish().unwrap_err();
     assert_eq!(error.message, "events are nested more than 10 deep");
     assert_eq!(error.path, "a.modifiers[0].do[0].module");
 }
@@ -333,7 +334,7 @@ fn a_stacking_module_that_fails_is_reported() {
         ..Small::default()
     }
     .build_with(&registry);
-    let error = game.start(0, 0).finish().unwrap_err();
+    let error = game.start(None, 0, 0).finish().unwrap_err();
     assert_eq!(
         error.to_string(),
         "statuses.yaml: s.stacking.module: module 'broken': size 1 (line 3)"
@@ -498,16 +499,8 @@ fn a_registry_refuses_mistakes_of_the_program() {
 // Draws.
 
 fn solve(game: &Game) -> Solution {
-    game.solve(game.start(0, 0).into_snapshot(), 100_000)
+    game.solve(game.start(None, 0, 0).into_snapshot(), 100_000)
         .unwrap()
-}
-
-#[track_caller]
-fn close(found: f64, expected: f64) {
-    assert!(
-        (found - expected).abs() < 1e-12,
-        "{found} is not {expected}"
-    );
 }
 
 /// The chance that `collection` ends with these items in this order.
@@ -543,7 +536,7 @@ fn a_draw_has_the_hand_calculated_chances() {
     ] {
         close(chance_of(&game, &solution, "held", &items), chance);
     }
-    agrees(&game, &solution);
+    agrees(&game, None, &solution);
 }
 
 #[test]
@@ -578,7 +571,7 @@ fn bad_draws_are_reported() {
     let fail = |weight: &str| {
         let nodes = draw(&format!("count: 1, weight: \"{weight}\""));
         let game = small(ABC, &nodes).build();
-        game.start(0, 0).finish().unwrap_err()
+        game.start(None, 0, 0).finish().unwrap_err()
     };
     let error = fail("2 - item.w");
     assert_eq!(error.message, "a weight cannot be negative: -1 for 'c'");
@@ -626,7 +619,7 @@ dud: {}
     // One pair of the three holds both.
     close(scoring(9.0), 1.0 / 3.0);
     close(scoring(3.0), 2.0 / 3.0);
-    agrees(&game, &solution);
+    agrees(&game, None, &solution);
 }
 
 #[test]
@@ -635,7 +628,7 @@ fn many_orders_of_a_draw_are_bounded() {
     let nodes = draw("count: 14");
     let game = small(&items, &nodes).build();
     // 14! orders, which could not all be built.
-    let result = game.solve(game.start(0, 0).into_snapshot(), 1000);
+    let result = game.solve(game.start(None, 0, 0).into_snapshot(), 1000);
     assert_eq!(result, Err(Unsolved::TooLarge { most: 1000 }));
 
     // Nothing drawn at the last step is followed.
@@ -689,7 +682,7 @@ fn a_module_that_rolls_cannot_be_solved() {
     });
     let solve = |nodes: &str| {
         let game = small("", nodes).build_with(&registry);
-        game.solve(game.start(0, 0).into_snapshot(), 100)
+        game.solve(game.start(None, 0, 0).into_snapshot(), 100)
     };
     for nodes in [
         chain(&["{ module: m }"]),
@@ -708,7 +701,7 @@ fn a_module_that_rolls_cannot_be_solved() {
     // Also if the module then fails, since the number was made up.
     let failing = with(Vec::new(), |call| Err(call.random().to_string()));
     let game = small("", &chain(&["{ module: m }"])).build_with(&failing);
-    let error = game.solve(game.start(0, 0).into_snapshot(), 100);
+    let error = game.solve(game.start(None, 0, 0).into_snapshot(), 100);
     assert!(matches!(error, Err(Unsolved::Random(e)) if e.message.contains("uses randomness")));
     // Only where it can be reached.
     let unreachable = "  a: { type: check, cases: [{ if: \"false\", next: b }], else: c }
@@ -716,41 +709,6 @@ fn a_module_that_rolls_cannot_be_solved() {
   c: { type: end }
 ";
     assert!(solve(unreachable).is_ok());
-}
-
-/// Asserts that simulating gives each end of the solution about as often as
-/// its chance says.
-#[track_caller]
-fn agrees(game: &Game, solution: &Solution) {
-    let runs = 100_000;
-    let counts = game
-        .simulate(
-            2,
-            runs,
-            NonZeroUsize::new(4).unwrap(),
-            || vec![0u64; solution.ends.len()],
-            |counts, snapshot| {
-                let same =
-                    |end: &End| Some(end.node) == snapshot.end() && end.state == *snapshot.state();
-                counts[solution.ends.iter().position(same).unwrap()] += 1;
-            },
-            |counts, part| {
-                for (count, part) in counts.iter_mut().zip(part) {
-                    *count += part;
-                }
-            },
-        )
-        .unwrap();
-    for (end, count) in solution.ends.iter().zip(counts) {
-        let share = count as f64 / runs as f64;
-        let error = (end.chance * (1.0 - end.chance) / runs as f64).sqrt();
-        assert!(
-            (share - end.chance).abs() < 5.0 * error,
-            "{share} is not within {} of {}",
-            5.0 * error,
-            end.chance
-        );
-    }
 }
 
 #[test]
@@ -790,5 +748,5 @@ t: { expires: { after: 1, event: tock }, modifiers: [] }
     let solution = solve(&game);
     close(solution.chance(|_| true), 1.0);
     assert!(solution.ends.len() > 6, "{}", solution.ends.len());
-    agrees(&game, &solution);
+    agrees(&game, None, &solution);
 }

@@ -3,8 +3,8 @@
 use indexmap::{IndexMap, IndexSet};
 
 use super::{
-    Action, Change, Draw, Effect, EndOutcome, Event, Formula, Game, Item, Kind, Node, NodeId,
-    Outcome, Reaction, Return, Status, random,
+    Action, Change, Draw, Effect, EndOutcome, Event, Formula, Game, Item, Kind, ModuleChance, Node,
+    NodeId, Outcome, Pick, Policy, Reaction, Return, Scores, Status, random,
 };
 use crate::check::outcomes;
 use crate::error::Error;
@@ -16,8 +16,8 @@ impl Game {
     /// Builds a valid project. `registry` holds the Rust functions and modules
     /// it may use, as in [`load`](crate::load).
     ///
-    /// Reports everything that stops the project from running, including
-    /// features that cannot be simulated yet.
+    /// Reports everything that stops the project from running. Metrics are not
+    /// run yet.
     pub fn new(project: &Project, registry: &Registry) -> Result<Game, Vec<Error>> {
         let mut builder = Builder {
             project,
@@ -63,10 +63,6 @@ impl<'a> Builder<'a> {
             line: Some(origin.line).filter(|&line| line > 0),
             message: message.into(),
         });
-    }
-
-    fn unsupported(&mut self, origin: &Origin, what: &str) {
-        self.report(origin, format!("'{what}' cannot be simulated yet"));
     }
 
     /// Numbers the nodes of all graphs, in order.
@@ -118,6 +114,7 @@ impl<'a> Builder<'a> {
             .collect();
         let items = self.items(&mut events);
         let statuses = self.statuses(&mut events);
+        let policies = self.policies();
         let mut nodes = Vec::new();
         for (id, graph) in &project.graphs {
             for (name, node) in &graph.nodes {
@@ -148,6 +145,7 @@ impl<'a> Builder<'a> {
                 event_depth: project.limits.event_depth,
                 items,
                 collections: project.collections.keys().cloned().collect(),
+                capacities: project.collections.values().map(|c| c.capacity).collect(),
                 active: (0..)
                     .zip(project.collections.values())
                     .filter(|(_, collection)| collection.active)
@@ -155,6 +153,7 @@ impl<'a> Builder<'a> {
                     .collect(),
                 events,
                 statuses,
+                policies,
             }),
             _ => Err(self.errors),
         }
@@ -248,7 +247,7 @@ impl<'a> Builder<'a> {
                 with: IndexMap::new(),
             };
             let call = status.stacking.as_ref().unwrap_or(&separate);
-            let stacking = self.module(call, Use::Stacking, Scope::NoItem);
+            let stacking = self.module(call, Use::Stacking, Scope::NoItem, &[]);
             match (expiry, after, stacking) {
                 (Some(expires), Some(after), Some(stacking)) => {
                     let status = Status {
@@ -294,6 +293,82 @@ impl<'a> Builder<'a> {
         reactions
     }
 
+    /// Every policy, with its scores filed under their nodes.
+    fn policies(&mut self) -> IndexMap<String, Policy> {
+        let project = self.project;
+        let file = project.files.policies.first().map_or("game.yaml", |f| f);
+        let mut policies = IndexMap::new();
+        for (name, policy) in &project.policies {
+            let policy = match policy {
+                model::Policy::Random => Policy::Random,
+                model::Policy::Weighted {
+                    origin: place,
+                    scores,
+                } => Policy::Weighted(self.scores(place, scores)),
+                model::Policy::Invalid => {
+                    let place = origin(file, name.clone());
+                    self.report(&place, "this policy could not be read");
+                    Policy::Random
+                }
+            };
+            policies.insert(name.clone(), policy);
+        }
+        policies
+    }
+
+    /// The scores of one weighted policy, in the order of [`NodeId`].
+    fn scores(
+        &mut self,
+        place: &Origin,
+        scores: &IndexMap<String, model::Scores>,
+    ) -> Vec<Option<Scores>> {
+        let project = self.project;
+        let mut by_node = Vec::new();
+        for (id, graph) in &project.graphs {
+            for (name, node) in &graph.nodes {
+                let options: Vec<(&str, Scope)> = match &node.kind {
+                    NodeKind::Choice { options, .. } => options
+                        .keys()
+                        .map(|option| (option.as_str(), Scope::NoItem))
+                        .collect(),
+                    NodeKind::Pick { .. } => {
+                        vec![("pick", Scope::AnyItem), ("pass", Scope::NoItem)]
+                    }
+                    _ => {
+                        by_node.push(None);
+                        continue;
+                    }
+                };
+                let key = format!("{id}.{name}");
+                let Some(scores) = scores.get(&key) else {
+                    self.report(place, format!("no scores for choice node '{key}'"));
+                    by_node.push(None);
+                    continue;
+                };
+                let formulas: Vec<_> = options
+                    .into_iter()
+                    .map(|(option, scope)| {
+                        let Some(value) = scores.options.get(option) else {
+                            let message = format!("no score for option '{option}'");
+                            self.report(&scores.origin, message);
+                            return None;
+                        };
+                        self.scoped(value, scope, &Expected::Number, &scores.origin)
+                    })
+                    .collect();
+                let formulas: Option<Vec<Formula>> = formulas.into_iter().collect();
+                by_node.push(formulas.and_then(|formulas| {
+                    if !matches!(node.kind, NodeKind::Pick { .. }) {
+                        return Some(Scores::Options(formulas));
+                    }
+                    let [pick, pass] = <[Formula; 2]>::try_from(formulas).ok()?;
+                    Some(Scores::Pick { pick, pass })
+                }));
+            }
+        }
+        by_node
+    }
+
     fn event(&mut self, name: &Ref, events: &IndexMap<String, Event>) -> Option<usize> {
         let event = events.get_index_of(name.name.as_str());
         if event.is_none() {
@@ -307,8 +382,9 @@ impl<'a> Builder<'a> {
         call: &model::ModuleCall,
         used: Use,
         scope: Scope,
+        outcomes: &[&str],
     ) -> Option<CompiledCall> {
-        match self.compiler.compile_call(call, used, scope) {
+        match self.compiler.compile_call(call, used, scope, outcomes) {
             Ok(call) => Some(call),
             Err(problems) => {
                 for (origin, message) in problems {
@@ -426,17 +502,37 @@ impl<'a> Builder<'a> {
                     next: next?,
                 }))
             }
-            NodeKind::Choice { options, .. } => {
-                self.unsupported(place, "choice");
-                for option in options.values() {
-                    self.unsupported_effects(&option.effects);
-                }
-                None
-            }
-            NodeKind::Pick { effects, .. } => {
-                self.unsupported(place, "pick");
-                self.unsupported_effects(effects);
-                None
+            NodeKind::Choice { options, next } => self.choice(id, place, options, next.as_ref()),
+            NodeKind::Pick {
+                from,
+                condition,
+                effects,
+                next,
+                pass,
+            } => {
+                let from = match from {
+                    Some(from) => self.collection(from),
+                    None => {
+                        self.report(place, "missing 'from'");
+                        None
+                    }
+                };
+                let condition = match condition {
+                    Some(value) => self
+                        .scoped(value, Scope::AnyItem, &Expected::Boolean, place)
+                        .map(Some),
+                    None => Some(None),
+                };
+                let effects = self.pick_effects(effects, from);
+                let next = self.link(id, next.as_ref(), place);
+                let pass = self.link(id, pass.as_ref(), place);
+                Some(Action::Pick(Box::new(Pick {
+                    from: from?,
+                    condition: condition?,
+                    effects: effects?,
+                    next: next?,
+                    pass: pass?,
+                })))
             }
             NodeKind::Invalid => {
                 self.report(place, "this node could not be read");
@@ -453,13 +549,6 @@ impl<'a> Builder<'a> {
         outcomes: &IndexMap<String, model::Outcome>,
         next: Option<&Ref>,
     ) -> Option<Action> {
-        if let Some(call) = module {
-            self.unsupported(&call.module.origin, "module");
-            for outcome in outcomes.values() {
-                self.unsupported_effects(&outcome.effects);
-            }
-            return None;
-        }
         if outcomes.is_empty() {
             self.report(place, "needs at least one outcome");
             return None;
@@ -469,26 +558,123 @@ impl<'a> Builder<'a> {
             Some(next) => Some(self.link(id, Some(next), place)?),
             None => None,
         };
+        let mut weights = Vec::new();
         let built: Vec<_> = outcomes
             .values()
             .map(|outcome| {
-                let weight =
-                    self.formula(outcome.weight.as_ref(), &Expected::Number, place, "weight");
-                let effects = self.effects(&outcome.effects, Scope::NoItem);
-                let next = match (&outcome.next, default) {
-                    (None, Some(default)) => Some(default),
-                    (own, _) => self.link(id, own.as_ref(), place),
+                let weight = module.is_none().then(|| {
+                    self.formula(outcome.weight.as_ref(), &Expected::Number, place, "weight")
+                });
+                let branch =
+                    self.branch(id, place, &outcome.effects, outcome.next.as_ref(), default);
+                if let Some(weight) = weight {
+                    weights.push(weight?);
+                }
+                branch
+            })
+            .collect();
+        let call = module.map(|call| {
+            let names: Vec<&str> = outcomes.keys().map(String::as_str).collect();
+            self.module(call, Use::Chance, Scope::NoItem, &names)
+        });
+        let built: Vec<Outcome> = built.into_iter().collect::<Option<_>>()?;
+        Some(match call {
+            Some(rule) => Action::Module(Box::new(ModuleChance {
+                rule: rule?,
+                names: outcomes.keys().cloned().collect(),
+                outcomes: built,
+            })),
+            None => Action::Chance {
+                weights,
+                outcomes: built,
+            },
+        })
+    }
+
+    /// The effects and target of an outcome or option.
+    fn branch(
+        &mut self,
+        id: &str,
+        place: &Origin,
+        effects: &[model::Effect],
+        next: Option<&Ref>,
+        default: Option<NodeId>,
+    ) -> Option<Outcome> {
+        let effects = self.effects(effects, Scope::NoItem);
+        let next = match (next, default) {
+            (None, Some(default)) => Some(default),
+            (own, _) => self.link(id, own, place),
+        };
+        Some(Outcome {
+            effects: effects?,
+            next: next?,
+        })
+    }
+
+    fn choice(
+        &mut self,
+        id: &str,
+        place: &Origin,
+        options: &IndexMap<String, model::Choice>,
+        next: Option<&Ref>,
+    ) -> Option<Action> {
+        if options.is_empty() {
+            self.report(place, "needs at least one option");
+            return None;
+        }
+        let default = match next {
+            Some(next) => Some(self.link(id, Some(next), place)?),
+            None => None,
+        };
+        let built: Vec<_> = options
+            .values()
+            .map(|option| {
+                let condition = match &option.condition {
+                    Some(value) => self
+                        .scoped(value, Scope::NoItem, &Expected::Boolean, place)
+                        .map(Some),
+                    None => Some(None),
                 };
-                Some(Outcome {
-                    weight: weight?,
-                    effects: effects?,
-                    next: next?,
+                let branch = self.branch(id, place, &option.effects, option.next.as_ref(), default);
+                Some((condition?, branch?))
+            })
+            .collect();
+        let built: Vec<(Option<Formula>, Outcome)> = built.into_iter().collect::<Option<_>>()?;
+        let (conditions, options) = built.into_iter().unzip();
+        Some(Action::Choice {
+            conditions,
+            options,
+        })
+    }
+
+    /// The `do` of a pick node, the one place an item can be moved, and only
+    /// once.
+    fn pick_effects(
+        &mut self,
+        effects: &[model::Effect],
+        from: Option<usize>,
+    ) -> Option<Vec<Effect>> {
+        let mut moved = false;
+        let built: Vec<_> = effects
+            .iter()
+            .map(|effect| {
+                let model::Effect::Move { to } = effect else {
+                    return self.effect(effect, Scope::AnyItem);
+                };
+                if moved {
+                    self.report(&to.origin, "an item can only be moved once");
+                    return None;
+                }
+                moved = true;
+                let to_index = self.collection(to);
+                Some(Effect::Move {
+                    from: from?,
+                    to: to_index?,
+                    origin: to.origin.clone(),
                 })
             })
             .collect();
-        Some(Action::Chance {
-            outcomes: built.into_iter().collect::<Option<_>>()?,
-        })
+        built.into_iter().collect()
     }
 
     fn call(
@@ -629,11 +815,11 @@ impl<'a> Builder<'a> {
                 return Some(Effect::Gain { status: found? });
             }
             model::Effect::Module(call) => {
-                let call = self.module(call, Use::Effects, scope)?;
+                let call = self.module(call, Use::Effects, scope, &[])?;
                 return Some(Effect::Module(Box::new(call)));
             }
             model::Effect::Move { to } => {
-                self.unsupported(&to.origin, "move");
+                self.report(&to.origin, "'move' is only allowed in a pick node's 'do'");
                 return None;
             }
         };
@@ -657,14 +843,5 @@ impl<'a> Builder<'a> {
             add,
             value,
         }))
-    }
-
-    /// Reports the effects that cannot be simulated, in a node that cannot be.
-    fn unsupported_effects(&mut self, effects: &[model::Effect]) {
-        for effect in effects {
-            if let model::Effect::Move { to } = effect {
-                self.unsupported(&to.origin, "move");
-            }
-        }
     }
 }

@@ -1,0 +1,11 @@
+version: 1
+name: Target
+note: >-
+  Score 10 with four arrows. Steadying once narrows the spread, at the cost of an arrow.
+  Shots are sampled, so there is no exact answer: simulated over a million runs, daring wins
+  about 72% of the time, random 63% and steady 55%.
+start: range
+include:
+  state: state.yaml
+  graphs: graphs/range.yaml
+  policies: policies.yaml

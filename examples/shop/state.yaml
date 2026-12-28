@@ -1,0 +1,6 @@
+variables:
+  coins: { type: number, start: 5 }
+  takings: { type: number, start: 0 }
+collections:
+  offers: {}
+  shelf: { active: true }

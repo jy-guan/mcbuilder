@@ -95,7 +95,7 @@ focused:
 | `{ add: gold, by: 2 }` | Add to a number variable |
 | `{ emit: strike }` | Raise an event |
 | `{ gain: focused }` | Add one stack of a status |
-| `{ move: item, to: owned }` | Move the picked item. Only allowed in a `pick` node's `do` |
+| `{ move: item, to: owned }` | Move the picked item to the end of a collection. Only allowed in a `pick` node's `do`, and only once |
 | `{ module: my_rule, with: { size: 2 } }` | Run a [module](#modules), then apply the effects it returns |
 
 The effects in a list run in order, and each sees the changes made before it.
@@ -126,16 +126,24 @@ One graph per file: `id`, `entry` and `nodes`. Nodes only link within their own 
 - `draw` empties `into`, then works out every weight once and draws without replacement.
   Items end up in the order drawn. If fewer items are available, it draws what there is; an
   item of weight 0 is not available. `count` cannot be more than the capacity of `into`.
+- At a `choice` node, the player's [policy](#policies-file) decides. An option is available
+  if its `if` is true or left out. Having no available option is an error.
+- `pick` offers each item of `from` whose `if` is true, and passing, which is always
+  possible. In its `do`, `item` still means the picked item after it has moved.
 - An `end` in the start graph ends the run. In a called graph it returns to the caller.
 - `next` can map outcomes only if every `end` in the called graph has an `outcome`.
 - Every node must be reachable from `entry`.
 
 ## Policies file
 
-- `type: random` picks evenly among the available options, including `pass`.
+A policy is one kind of player. Each run follows one policy.
+
+- `type: random` picks evenly among the available options. At a `pick` node, each item is
+  one option and passing is another.
 - `type: weighted` picks the highest score; the first wins a tie. `scores` maps
   `graph.node` to a formula for each option, or `pick` and `pass`. Every choice node
-  must be covered.
+  must be covered. `pick` is worked out for each item; `pass` comes last, so an item wins a
+  tie with it. Options that are not available are not scored.
 
 ## Metrics file
 
@@ -176,15 +184,85 @@ a project can add its own. Both kinds are used in the same way:
 | Where | How | The module returns |
 |---|---|---|
 | Any `do` list | `{ module: name, with: { ... } }` | Effects to apply, in order |
-| `chance` node | `module: name`, `with: { ... }` | The name of an outcome |
+| `chance` node | `module: name`, `with: { ... }` | The weight of each outcome |
 | Status | `stacking: { module: name, with: { ... } }` | Which stacks end, and what is left of each countdown |
 | Any formula | `"name(a, b)"` | A value |
 
-- `with` is optional. Each entry is a value or a formula, worked out each time the module
-  runs. The module says which entries it takes, of which type, and which it needs.
+- `with` is optional. The module says which entries it takes, and which it needs. An entry
+  is a value or a formula, the name of one of the node's outcomes, or a list or map of
+  these. All its formulas are worked out each time the module runs. `with` takes no `note`.
 - A `do` module reads the state as it was when it started. Its effects are applied after it
   finishes; they can be `set`, `add`, `emit` and `gain`.
+- A `chance` module that gives weights without using randomness can be solved exactly. One
+  that needs random numbers, such as to deal cards, can roll them and then give a weight to
+  one outcome only.
 - Only `do` and `chance` modules may use randomness, and only from the engine.
+
+### `table`: odds for each target
+
+For `chance` nodes. Each target has its own weights; an outcome it leaves out never happens.
+
+```yaml
+play:
+  type: chance
+  module: table
+  with:
+    target: "plan"
+    odds:
+      flush: { made: 7, missed: 93 }
+      pair: { made: "50 + luck", missed: 40 }
+  outcomes: { made: { next: win }, missed: { next: lose } }
+```
+
+`target` is a text formula. A target without odds is an error.
+
+### `spatial`: an aim point with random spread
+
+For `chance` nodes. It picks a point near where the player aims, and the region holding
+that point gives the outcome. It uses random numbers, so unless `size` is 0 it can only be
+simulated, not solved exactly.
+
+```yaml
+shoot:
+  type: chance
+  module: spatial
+  with:
+    aim: { x: "aim_x + wind", y: "aim_y" }
+    spread:
+      size: "2 - 0.2 * skill"
+      outline: [1, 0.8, 1.2, 0.8]
+      hits: { focus: 2 }
+    regions:
+      gold: [{ circle: { x: 0, y: 0, radius: 1 } }]
+      red: [{ circle: { x: 0, y: 0, radius: 3 } }]
+    outside: miss
+  outcomes: { gold: { next: win }, red: { next: again }, miss: { next: lose } }
+```
+
+- `aim` is the centre of the spread. Add any drift to it, as with `wind` above.
+- `size` is how far from the aim a shot can land. At 0 it always lands on the aim point.
+- `outline` is optional and makes the spread irregular. It lists how far the spread reaches,
+  as multiples of `size`, in directions spaced evenly and anticlockwise from that of `x`.
+  Between two directions the reach changes evenly with the angle. Without it, the spread
+  is a circle.
+- `hits` says where in the spread shots land, and has exactly one of:
+  - `focus`: denser towards the centre. At 0 shots land evenly over the spread, and
+    higher numbers bring them closer in. At a fraction `r` of the way to the edge, the
+    density is proportional to `(1 - r * r) ^ focus`.
+  - `bands`: nested rings from the inside out, such as
+    `[{ to: 0.4, weight: 60 }, { to: 1, weight: 40 }]`. `to` is the fraction of the way to
+    the edge where the ring ends. Shots land evenly within a ring.
+- `regions` lists the shapes of each outcome. The first region that holds the point wins,
+  so put small regions before the larger ones around them. `outside` is the outcome if
+  none does. Edges belong to a shape.
+
+| Shape | Fields |
+|---|---|
+| `circle` | `x`, `y`, `radius` |
+| `polygon` | A list of three or more corners, each `{ x, y }` |
+| `ring` | `x`, `y`, `inner`, `outer`, and optionally `from` and `to`: the angles, in degrees, of a sector that runs anticlockwise from one to the other. An angle is measured anticlockwise from the direction of `x`, with `y` pointing up |
+
+A sector can pass through 0: `from: 350, to: 10` is 20 degrees wide.
 
 ## Editor drop-downs
 

@@ -8,12 +8,11 @@
 //! exact chance of each way to end, for projects with few enough states.
 //!
 //! Events run the reactions of items and statuses as soon as they are raised,
-//! and Rust [modules](crate::module) add effects and decide how stacks end.
-//!
-//! So far graphs may use `effect`, `check`, `chance` with weighted outcomes or
-//! a draw, `call` and `end` nodes, and every effect but `move`.
+//! and Rust [modules](crate::module) add effects, weigh the outcomes of chance
+//! nodes and decide how stacks end. At a `choice` node the run's policy decides.
 
 mod build;
+mod choices;
 mod events;
 mod random;
 mod run;
@@ -34,6 +33,10 @@ use crate::model::{Origin, Scalar};
 /// A node of a [`Game`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct NodeId(usize);
+
+/// A policy of a [`Game`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct PolicyId(usize);
 
 /// A project ready to run: names are resolved and formulas compiled. It can be
 /// shared between threads.
@@ -56,10 +59,31 @@ pub struct Game {
     items: Vec<Item>,
     /// Each collection's name, in the order of [`State::collections`].
     collections: IndexSet<String>,
+    /// The most each collection holds, if limited.
+    capacities: Vec<Option<u32>>,
     /// The collections whose items react to events.
     active: Vec<usize>,
     events: IndexMap<String, Event>,
     statuses: IndexMap<String, Status>,
+    policies: IndexMap<String, Policy>,
+}
+
+/// How a policy chooses.
+enum Policy {
+    Random,
+    /// The scores at each node, in the order of [`NodeId`]; `None` where there
+    /// is no choice.
+    Weighted(Vec<Option<Scores>>),
+}
+
+/// The scores of one choice node.
+enum Scores {
+    /// In the order of the options.
+    Options(Vec<Formula>),
+    Pick {
+        pick: Formula,
+        pass: Formula,
+    },
 }
 
 /// An item as a [module](crate::module) sees it.
@@ -146,8 +170,17 @@ enum Action {
         otherwise: NodeId,
     },
     Chance {
+        weights: Vec<Formula>,
         outcomes: Vec<Outcome>,
     },
+    /// A `chance` node whose module weighs the outcomes.
+    Module(Box<ModuleChance>),
+    Choice {
+        /// Whether each option is available; `None` means always.
+        conditions: Vec<Option<Formula>>,
+        options: Vec<Outcome>,
+    },
+    Pick(Box<Pick>),
     Draw(Draw),
     Call {
         entry: NodeId,
@@ -167,9 +200,20 @@ struct Formula {
 
 enum Effect {
     Change(Change),
-    Emit { event: usize, origin: Origin },
-    Gain { status: usize },
+    Emit {
+        event: usize,
+        origin: Origin,
+    },
+    Gain {
+        status: usize,
+    },
     Module(Box<CompiledCall>),
+    /// Moves the picked item. Only among the effects of a `pick` node.
+    Move {
+        from: usize,
+        to: usize,
+        origin: Origin,
+    },
 }
 
 /// `set` or `add`.
@@ -189,10 +233,26 @@ struct Draw {
     next: NodeId,
 }
 
+/// What follows an outcome or option.
 struct Outcome {
-    weight: Formula,
     effects: Vec<Effect>,
     next: NodeId,
+}
+
+struct ModuleChance {
+    rule: CompiledCall,
+    /// The outcomes' names, in their order.
+    names: IndexSet<String>,
+    outcomes: Vec<Outcome>,
+}
+
+/// A choice of an item from a collection, or of passing.
+struct Pick {
+    from: usize,
+    condition: Option<Formula>,
+    effects: Vec<Effect>,
+    next: NodeId,
+    pass: NodeId,
 }
 
 /// Where a `call` node goes on return.
@@ -257,6 +317,16 @@ impl Game {
         let held = state.stacks.iter();
         let held = held.filter(move |stack| stack.status == status && !stack.ended);
         Some(held.map(|stack| stack.left))
+    }
+
+    /// The policy called `name`, if there is one.
+    pub fn policy(&self, name: &str) -> Option<PolicyId> {
+        self.policies.get_index_of(name).map(PolicyId)
+    }
+
+    /// The names of the policies, in file order.
+    pub fn policies(&self) -> impl Iterator<Item = &str> {
+        self.policies.keys().map(String::as_str)
     }
 
     pub(crate) fn item(&self, item: ItemId) -> &Item {

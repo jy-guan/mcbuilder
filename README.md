@@ -2,12 +2,11 @@
 
 A general tool for modelling games of chance and choice.
 
-**Status: early development.** The engine can simulate graphs of `effect`,
-`check`, weighted or drawing `chance`, `call` and `end` nodes, with items, statuses,
-events and Rust modules, and can solve small ones exactly. Choices, moving items and
-modules that pick outcomes are still to come, and there is no `mcb` command for
-simulating or solving yet. The `mcb` binary can check a project and write editor
-schemas for it.
+**Status: early development.** The engine can simulate every kind of node, with
+choices made by policies, items, statuses, events and Rust modules, and can solve small
+projects exactly. Metrics are not recorded yet, and there is no `mcb` command for
+simulating or solving (no `mcb run`). The `mcb` binary can check a project and write
+editor schemas for it.
 
 ## The idea
 
@@ -18,9 +17,18 @@ See [the plan](docs/PLAN.md) for the design and milestones.
 
 ## Projects
 
-A project is a folder with a `game.yaml`; [the format](docs/FORMAT.md) describes it,
-[examples/coinflip](examples/coinflip) is a small one, and
-[examples/tower](examples/tower) uses everything.
+A project is a folder with a `game.yaml`; [the format](docs/FORMAT.md) describes it.
+
+| Example | Shows |
+|---|---|
+| [coinflip](examples/coinflip) | The smallest project: weighted chances and a called graph |
+| [tower](examples/tower) | Items, statuses, events, draws, choices and metrics |
+| [shop](examples/shop) | Buying drawn items, small enough to solve and to check by hand |
+| [target](examples/target) | Aiming with a random spread, using the built-in `spatial` module |
+| [dice](examples/dice) | Adding your own module in Rust, in a small crate of its own |
+
+`dice` needs its own module, so it is run with its own program:
+`cargo run -p mcbuilder-example-dice -- validate examples/dice`.
 
 ```sh
 cargo run -p mcbuilder-cli -- validate examples/tower

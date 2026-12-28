@@ -1,0 +1,3 @@
+variables:
+  dice: { type: number, start: 3 }
+  points: { type: number, start: 0 }

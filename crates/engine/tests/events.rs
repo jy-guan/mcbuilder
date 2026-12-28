@@ -43,7 +43,7 @@ fn stacks(game: &Game, status: &str) -> Vec<u32> {
 }
 
 fn fail(game: &Game) -> Error {
-    game.start(0, 0).finish().unwrap_err()
+    game.start(None, 0, 0).finish().unwrap_err()
 }
 
 /// Nodes that run these `do` lists after the items are drawn.

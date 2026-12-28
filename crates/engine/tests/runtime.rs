@@ -8,7 +8,7 @@ use mcbuilder_engine::model::Scalar;
 use mcbuilder_engine::runtime::{Game, Snapshot};
 use mcbuilder_engine::{Error, Registry, load};
 
-use crate::common::{Tower, X, build, coinflip, game, main_graph, nested, project};
+use crate::common::{X, build, coinflip, game, main_graph, nested, project};
 
 fn number(game: &Game, snapshot: &Snapshot, name: &str) -> f64 {
     match game.variable(snapshot.state(), name) {
@@ -18,13 +18,13 @@ fn number(game: &Game, snapshot: &Snapshot, name: &str) -> f64 {
 }
 
 fn finish(game: &Game, seed: u64, run: u64) -> Snapshot {
-    let mut run = game.start(seed, run);
+    let mut run = game.start(None, seed, run);
     run.finish().unwrap();
     run.into_snapshot()
 }
 
 fn fail(game: &Game) -> Error {
-    game.start(0, 0).finish().unwrap_err()
+    game.start(None, 0, 0).finish().unwrap_err()
 }
 
 fn threads(count: usize) -> NonZeroUsize {
@@ -34,6 +34,7 @@ fn threads(count: usize) -> NonZeroUsize {
 /// Every final snapshot, and a sum that depends on the order of addition.
 fn all_runs(game: &Game, runs: u64, count: usize) -> (Vec<Snapshot>, f64) {
     game.simulate(
+        None,
         7,
         runs,
         threads(count),
@@ -68,6 +69,7 @@ fn coinflip_matches_the_hand_calculation() {
     // Wins, then matches of 3, 4 and 5 flips.
     let counts = game
         .simulate(
+            None,
             1,
             runs,
             threads(4),
@@ -121,7 +123,15 @@ fn any_number_of_threads_gives_the_same_result() {
 #[test]
 fn no_runs_give_the_initial_value() {
     let game = build(&coinflip());
-    let total = game.simulate(0, 0, threads(4), || 5, |_, _| panic!(), |_, _| panic!());
+    let total = game.simulate(
+        None,
+        0,
+        0,
+        threads(4),
+        || 5,
+        |_, _| panic!(),
+        |_, _| panic!(),
+    );
     assert_eq!(total, Ok(5));
 }
 
@@ -130,6 +140,7 @@ fn no_runs_give_the_initial_value() {
 fn a_panic_is_passed_on() {
     let game = build(&coinflip());
     let _ = game.simulate(
+        None,
         0,
         10,
         threads(2),
@@ -146,7 +157,7 @@ fn a_resumed_snapshot_matches_the_original() {
     for game in [&coin, &nested] {
         for number in 0..20 {
             let whole = finish(game, 3, number);
-            let mut run = game.start(3, number);
+            let mut run = game.start(None, 3, number);
             loop {
                 let saved = run.snapshot().clone();
                 let mut resumed = game.resume(saved);
@@ -164,7 +175,7 @@ fn a_resumed_snapshot_matches_the_original() {
 #[test]
 fn another_run_number_gives_other_rolls_from_the_same_position() {
     let game = build(&coinflip());
-    let mut run = game.start(1, 0);
+    let mut run = game.start(None, 1, 0);
     // To the second toss.
     for _ in 0..6 {
         run.step().unwrap();
@@ -189,7 +200,7 @@ fn another_run_number_gives_other_rolls_from_the_same_position() {
 #[test]
 fn a_finished_run_does_not_step() {
     let game = build(&coinflip());
-    let mut run = game.start(0, 0);
+    let mut run = game.start(None, 0, 0);
     assert_eq!(run.snapshot().end(), None);
     let end = run.finish().unwrap();
     let finished = run.snapshot().clone();
@@ -323,7 +334,7 @@ fn variables_come_back_in_their_own_type() {
 ",
     );
     let text = |text: &str| Some(Scalar::Text(text.to_string()));
-    let start = game.start(0, 0);
+    let start = game.start(None, 0, 0);
     assert_eq!(
         game.variable(start.snapshot().state(), "mood"),
         text("calm")
@@ -473,10 +484,18 @@ fn the_lowest_failing_run_is_reported() {
   c: { type: end, do: [{ set: x, to: \"1 / x\" }] }
 ",
     );
-    let first = (0..).find(|&run| game.start(11, run).finish().is_err());
+    let first = (0..).find(|&run| game.start(None, 11, run).finish().is_err());
     let failure = |count| {
-        game.simulate(11, 100_000, threads(count), || (), |_, _| {}, |_, _| {})
-            .unwrap_err()
+        game.simulate(
+            None,
+            11,
+            100_000,
+            threads(count),
+            || (),
+            |_, _| {},
+            |_, _| {},
+        )
+        .unwrap_err()
     };
     let one = failure(1);
     assert_eq!(Some(one.run), first);
@@ -485,33 +504,6 @@ fn the_lowest_failing_run_is_reported() {
     for _ in 0..20 {
         assert_eq!(failure(8), one);
     }
-}
-
-#[test]
-fn what_cannot_be_simulated_is_reported() {
-    let errors = |tower: Tower| -> Vec<String> {
-        let project = tower.load().into_project().unwrap();
-        Game::new(&project, &common::registry())
-            .unwrap_err()
-            .iter()
-            .map(ToString::to_string)
-            .collect()
-    };
-    let count = |errors: &[String], what: &str| {
-        let message = format!("'{what}' cannot be simulated yet");
-        errors.iter().filter(|e| e.contains(&message)).count()
-    };
-
-    let found = errors(Tower::new());
-    for what in ["choice", "pick", "move"] {
-        assert_eq!(count(&found, what), 1, "{what} in {found:#?}");
-    }
-    assert_eq!(found.len(), 3, "{found:#?}");
-
-    // The module picking a chance outcome; module effects and stacking work.
-    let found = errors(Tower::with_modules());
-    assert_eq!(count(&found, "module"), 1, "{found:#?}");
-    assert_eq!(found.len(), 4, "{found:#?}");
 }
 
 #[test]

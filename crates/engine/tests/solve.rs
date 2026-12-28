@@ -12,7 +12,7 @@ use crate::common::{X, build, coinflip, game, main_graph, nested, project};
 const MOST: usize = 100_000;
 
 fn start(game: &Game) -> Snapshot {
-    game.start(0, 0).into_snapshot()
+    game.start(None, 0, 0).into_snapshot()
 }
 
 fn solve(game: &Game) -> Solution {
@@ -311,7 +311,7 @@ fn many_outcomes_are_bounded() {
 #[test]
 fn solving_can_start_mid_run() {
     let coin = build(&coinflip());
-    let mut run = coin.start(1, 0);
+    let mut run = coin.start(None, 1, 0);
     // To the end of the first toss: call, chance, end and effect.
     for _ in 0..4 {
         run.step().unwrap();
@@ -326,7 +326,7 @@ fn solving_can_start_mid_run() {
     let failing = |steps| {
         (0..)
             .find_map(|number| {
-                let mut run = retry.start(0, number);
+                let mut run = retry.start(None, 0, number);
                 (0..steps).for_each(|_| assert!(run.step().unwrap()));
                 let snapshot = run.into_snapshot();
                 let at = snapshot.position()?;
@@ -342,7 +342,7 @@ fn solving_can_start_mid_run() {
 #[test]
 fn a_finished_run_is_its_own_solution() {
     let coin = build(&coinflip());
-    let mut run = coin.start(0, 0);
+    let mut run = coin.start(None, 0, 0);
     let node = run.finish().unwrap();
     let state = run.snapshot().state().clone();
     let solution = coin.solve(run.into_snapshot(), 1).unwrap();
@@ -401,6 +401,7 @@ fn simulation_agrees_with_the_solver() {
         let runs = 200_000;
         let counts = game
             .simulate(
+                None,
                 2,
                 runs,
                 NonZeroUsize::new(4).unwrap(),

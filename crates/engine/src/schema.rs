@@ -4,11 +4,11 @@
 use serde_json::{Map, Value as Json, json};
 
 use crate::check::{choice_nodes, outcomes};
-use crate::formula::Registry;
+use crate::formula::{Parameter, Registry};
 use crate::load::reader::{FUNCTIONS, RESERVED, valid_name};
 use crate::load::state::usable;
 use crate::model::{Graph, Project, VarType};
-use crate::module::Use;
+use crate::module::{Input, Shape, Use};
 
 /// One generated schema.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,19 +23,34 @@ pub struct SchemaFile {
 
 const NAME: &str = "^[a-z][a-z0-9_]*$";
 
-/// The names of the modules that can be used in each place.
+/// The modules that can be used in each place, with their inputs.
 #[derive(Debug)]
 pub(crate) struct Modules {
-    effects: Vec<String>,
-    stacking: Vec<String>,
+    effects: Vec<Usable>,
+    chance: Vec<Usable>,
+    stacking: Vec<Usable>,
+}
+
+#[derive(Debug)]
+struct Usable {
+    name: String,
+    inputs: Vec<Input>,
 }
 
 impl Modules {
     pub fn new(registry: &Registry) -> Self {
-        let names = |used| registry.module_names(used).map(str::to_string).collect();
+        let usable = |used| {
+            let modules = registry.usable(used);
+            let modules = modules.map(|(name, inputs)| Usable {
+                name: name.to_string(),
+                inputs: inputs.to_vec(),
+            });
+            modules.collect()
+        };
         Self {
-            effects: names(Use::Effects),
-            stacking: names(Use::Stacking),
+            effects: usable(Use::Effects),
+            chance: usable(Use::Chance),
+            stacking: usable(Use::Stacking),
         }
     }
 }
@@ -81,8 +96,7 @@ struct Names<'a> {
     variables: Vec<&'a str>,
     numbers: Vec<&'a str>,
     graphs: Vec<&'a str>,
-    do_modules: Vec<&'a str>,
-    stacking_modules: Vec<&'a str>,
+    modules: &'a Modules,
 }
 
 impl<'a> Names<'a> {
@@ -99,8 +113,7 @@ impl<'a> Names<'a> {
             variables: usable(project.variables.keys()),
             numbers: usable(numbers),
             graphs: usable(project.graphs.keys()),
-            do_modules: modules.effects.iter().map(String::as_str).collect(),
-            stacking_modules: modules.stacking.iter().map(String::as_str).collect(),
+            modules,
         }
     }
 }
@@ -318,11 +331,99 @@ fn module_name(description: &str) -> Json {
     schema
 }
 
-fn parameters() -> Json {
-    named(
-        value("A value, or a formula worked out each time the module runs."),
-        "Parameters of the module.",
-    )
+/// The name of one of these modules. With none there is nothing to offer, and
+/// `mcb validate` reports the use.
+fn module_names(modules: &[Usable], description: &str) -> Json {
+    let names: Vec<&str> = modules.iter().map(|m| m.name.as_str()).collect();
+    if names.is_empty() {
+        module_name(description)
+    } else {
+        one_of(&names, description)
+    }
+}
+
+/// A mapping using a module: `module`, its own `with`, and these other fields.
+///
+/// With no module, any name and any entries are let through.
+fn module_use(module: Option<&Usable>, mut properties: Json, description: &str) -> Json {
+    let mut required = vec!["module"];
+    match module {
+        Some(module) => {
+            properties["module"] = json!({ "const": module.name, "description": description });
+            let needed = module.inputs.iter().any(|input| input.required);
+            let mut with = fields_schema(&module.inputs);
+            if needed {
+                required.push("with");
+            } else {
+                with["type"] = json!(["object", "null"]);
+            }
+            properties["with"] = with;
+        }
+        None => {
+            properties["module"] = module_name(description);
+            properties["with"] = named(
+                json!({ "description": "A value, or what the module takes." }),
+                "Parameters of the module.",
+            );
+        }
+    }
+    object(properties, &required, description)
+}
+
+/// One use for each module, or one for any name if there is none.
+fn each_module(modules: &[Usable]) -> Vec<Option<&Usable>> {
+    if modules.is_empty() {
+        vec![None]
+    } else {
+        modules.iter().map(Some).collect()
+    }
+}
+
+/// A mapping with exactly the fields of a module's inputs.
+fn fields_schema(inputs: &[Input]) -> Json {
+    let properties: Map<String, Json> = inputs
+        .iter()
+        .map(|input| (input.name.clone(), shape_schema(&input.shape)))
+        .collect();
+    let required: Vec<&str> = inputs
+        .iter()
+        .filter(|input| input.required)
+        .map(|input| input.name.as_str())
+        .collect();
+    let mut schema = json!({
+        "type": "object",
+        "properties": properties,
+        "additionalProperties": false,
+    });
+    if !required.is_empty() {
+        schema["required"] = json!(required);
+    }
+    schema
+}
+
+/// What a `with` entry of this shape may hold. Names of outcomes are not
+/// limited here, since loading checks them.
+fn shape_schema(shape: &Shape) -> Json {
+    let mapping = |inner| json!({ "type": "object", "additionalProperties": shape_schema(inner) });
+    match shape {
+        Shape::Value(Parameter::Number) => number("A number, or a formula."),
+        Shape::Value(Parameter::Boolean) => condition("True, false, or a formula."),
+        Shape::Value(Parameter::Text) => json!({ "type": "string", "description": "A formula." }),
+        Shape::Outcome => json!({ "type": "string", "description": "An outcome of the node." }),
+        Shape::List(inner) => json!({ "type": "array", "items": shape_schema(inner) }),
+        Shape::Map(inner) | Shape::Outcomes(inner) => mapping(inner),
+        Shape::Fields(fields) => fields_schema(fields),
+        Shape::OneOf(choices) => {
+            let mut schema = fields_schema(choices);
+            // Which are required does not matter here: exactly one is given.
+            if let Some(map) = schema.as_object_mut() {
+                map.remove("required");
+            }
+            schema["minProperties"] = json!(1);
+            schema["maxProperties"] = json!(1);
+            schema
+        }
+    }
 }
 
 /// The effects allowed in a `do` list.
@@ -363,18 +464,9 @@ fn effects(names: &Names, may_move: bool) -> Json {
             "Add one stack of a status.",
         ),
     ];
-    kinds.push(effect(
-        "module",
-        one_of(
-            &names.do_modules,
-            "The module to run; it returns effects to apply.",
-        ),
-        None,
-        "Run a module.",
-    ));
-    // `with` is optional, unlike the second field of the other effects.
-    if let Some(module) = kinds.last_mut() {
-        module["properties"]["with"] = parameters();
+    let modules = &names.modules.effects;
+    for module in each_module(modules) {
+        kinds.push(module_use(module, json!({}), "Run a module."));
     }
     if may_move {
         kinds.push(effect(
@@ -387,7 +479,13 @@ fn effects(names: &Names, may_move: bool) -> Json {
             "Move the picked item.",
         ));
     }
-    list(json!({ "anyOf": kinds }), "Effects, run in order.")
+    let mut effect = json!({ "anyOf": kinds });
+    if !modules.is_empty() {
+        // Beside the branches, so that every module is offered.
+        let names = module_names(modules, "The module to run; it returns effects to apply.");
+        effect["properties"] = json!({ "module": names });
+    }
+    list(effect, "Effects, run in order.")
 }
 
 fn modifiers(names: &Names) -> Json {
@@ -435,17 +533,21 @@ fn statuses(names: &Names) -> Json {
         &["after", "event"],
         "When stacks end.",
     );
-    let stacking = object(
-        json!({
-            "module": one_of(
-                &names.stacking_modules,
-                "A built-in stacking rule or a module of the project.",
-            ),
-            "with": parameters(),
-        }),
-        &["module"],
-        "How stacks end; the default is 'separate'.",
-    );
+    let modules = &names.modules.stacking;
+    let description = "How stacks end; the default is 'separate'.";
+    let uses: Vec<Json> = each_module(modules)
+        .into_iter()
+        .map(|module| module_use(module, json!({}), description))
+        .collect();
+    let stacking = json!({
+        "type": "object",
+        "description": description,
+        "required": ["module"],
+        "properties": {
+            "module": module_names(modules, "A built-in stacking rule or a module of the project."),
+        },
+        "anyOf": uses,
+    });
     let status = object(
         json!({ "modifiers": modifiers(names), "expires": expires, "stacking": stacking }),
         &["modifiers", "expires"],
@@ -605,17 +707,6 @@ fn graph_schema(project: &Project, names: &Names, id: &str, graph: &Graph) -> Js
         ),
         kind(
             "chance",
-            json!({
-                "module": module_name("The module that picks an outcome."),
-                "with": parameters(),
-                "outcomes": branches(chosen, "Named outcomes, without weights."),
-                "next": node("Default for outcomes without 'next'."),
-            }),
-            &["module", "outcomes"],
-            "An outcome picked by a module.",
-        ),
-        kind(
-            "chance",
             json!({ "draw": draw, "next": next() }),
             &["draw", "next"],
             "Draws items at random.",
@@ -650,6 +741,19 @@ fn graph_schema(project: &Project, names: &Names, id: &str, graph: &Graph) -> Js
             "Ends the graph.",
         ),
     ];
+    let chance_modules = &names.modules.chance;
+    for module in each_module(chance_modules) {
+        let properties = json!({
+            "type": { "const": "chance", "description": "An outcome weighed by a module." },
+            "outcomes": branches(chosen.clone(), "Named outcomes, without weights."),
+            "next": node("Default for outcomes without 'next'."),
+        });
+        let mut schema = module_use(module, properties, "An outcome weighed by a module.");
+        if let Some(required) = schema["required"].as_array_mut() {
+            required.extend([json!("type"), json!("outcomes")]);
+        }
+        kinds.push(schema);
+    }
     // One shape per graph, so that its outcomes can be offered.
     for target in &names.graphs {
         let (outcomes, unnamed) = outcomes(&project.graphs[*target]);
@@ -687,11 +791,15 @@ fn graph_schema(project: &Project, names: &Names, id: &str, graph: &Graph) -> Js
     } else {
         name("The name of this graph.")
     };
-    let node_kinds = by_type(
+    let mut node_kinds = by_type(
         kinds,
         &["effect", "check", "chance", "choice", "call", "end"],
         "What the node does.",
     );
+    if !chance_modules.is_empty() {
+        let names = module_names(chance_modules, "The module that weighs the outcomes.");
+        node_kinds["properties"]["module"] = names;
+    }
     let mut definitions = named(node_kinds, "The nodes of the graph.");
     definitions["type"] = json!("object");
     object(
