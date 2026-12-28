@@ -33,7 +33,8 @@ fn threads(count: usize) -> NonZeroUsize {
 
 /// Every final snapshot, and a sum that depends on the order of addition.
 fn all_runs(game: &Game, runs: u64, count: usize) -> (Vec<Snapshot>, f64) {
-    game.simulate(
+    common::simulate(
+        game,
         None,
         7,
         runs,
@@ -67,26 +68,26 @@ fn coinflip_matches_the_hand_calculation() {
     let game = build(&coinflip());
     let runs = 200_000;
     // Wins, then matches of 3, 4 and 5 flips.
-    let counts = game
-        .simulate(
-            None,
-            1,
-            runs,
-            threads(4),
-            || [0u64; 4],
-            |counts, snapshot| {
-                let won = game.outcome(snapshot.end().unwrap()) == Some("win");
-                counts[0] += u64::from(won);
-                let flips = number(&game, snapshot, "heads") + number(&game, snapshot, "tails");
-                counts[flips as usize - 2] += 1;
-            },
-            |counts, part| {
-                for (count, part) in counts.iter_mut().zip(part) {
-                    *count += part;
-                }
-            },
-        )
-        .unwrap();
+    let counts = common::simulate(
+        &game,
+        None,
+        1,
+        runs,
+        threads(4),
+        || [0u64; 4],
+        |counts, snapshot| {
+            let won = game.outcome(snapshot.end().unwrap()) == Some("win");
+            counts[0] += u64::from(won);
+            let flips = number(&game, snapshot, "heads") + number(&game, snapshot, "tails");
+            counts[flips as usize - 2] += 1;
+        },
+        |counts, part| {
+            for (count, part) in counts.iter_mut().zip(part) {
+                *count += part;
+            }
+        },
+    )
+    .unwrap();
     // With p = 0.6 and q = 0.4, winning is p^3 (1 + 3q + 6q^2) = 0.68256.
     near(counts[0], runs, 0.68256);
     // 3 flips: p^3 + q^3                   = 0.216 + 0.064   = 0.28
@@ -123,7 +124,8 @@ fn any_number_of_threads_gives_the_same_result() {
 #[test]
 fn no_runs_give_the_initial_value() {
     let game = build(&coinflip());
-    let total = game.simulate(
+    let total = common::simulate(
+        &game,
         None,
         0,
         0,
@@ -139,7 +141,8 @@ fn no_runs_give_the_initial_value() {
 #[should_panic(expected = "from each")]
 fn a_panic_is_passed_on() {
     let game = build(&coinflip());
-    let _ = game.simulate(
+    let _ = common::simulate(
+        &game,
         None,
         0,
         10,
@@ -486,7 +489,8 @@ fn the_lowest_failing_run_is_reported() {
     );
     let first = (0..).find(|&run| game.start(None, 11, run).finish().is_err());
     let failure = |count| {
-        game.simulate(
+        common::simulate(
+            &game,
             None,
             11,
             100_000,

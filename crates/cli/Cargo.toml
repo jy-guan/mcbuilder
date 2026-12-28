@@ -12,7 +12,9 @@ path = "src/main.rs"
 
 [dependencies]
 clap = { version = "4.6", features = ["derive"] }
+indicatif = "0.18"
 mcbuilder-engine = { path = "../engine" }
+serde = "1"
 serde_json = "1"
 
 [lints]

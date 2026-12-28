@@ -7,12 +7,13 @@ use std::path::Path;
 use mcbuilder_engine::model::Project;
 use mcbuilder_engine::{Error, Loaded, Registry, SchemaFile, load};
 
+use crate::output::{complain, say};
 use crate::settings::{self, Mode};
 
 /// Schema folder, relative to the project.
 const SCHEMAS: &str = ".mcb/schema";
 
-fn load_project(registry: &Registry, folder: &Path) -> Loaded {
+pub(crate) fn load_project(registry: &Registry, folder: &Path) -> Loaded {
     load(registry, |file| {
         let path = folder.join(file);
         // Reading a pipe or device could block for ever.
@@ -34,11 +35,11 @@ pub(crate) fn validate(registry: &Registry, folder: &Path) -> bool {
     let schemas = loaded.schemas();
     let valid = match loaded.into_project() {
         Ok(project) => {
-            println!("{}", summary(&project, folder));
+            say!("{}", summary(&project, folder));
             true
         }
         Err(errors) => {
-            report(&errors);
+            report_errors(&errors);
             false
         }
     };
@@ -54,30 +55,30 @@ pub(crate) fn validate(registry: &Registry, folder: &Path) -> bool {
 pub(crate) fn schema(registry: &Registry, folder: &Path) -> bool {
     let loaded = load_project(registry, folder);
     let Some(schemas) = loaded.schemas() else {
-        report(loaded.errors());
-        eprintln!("Schemas were not written: fix the files that cannot be read first.");
+        report_errors(loaded.errors());
+        complain!("Schemas were not written: fix the files that cannot be read first.");
         return false;
     };
     let count = loaded.errors().len();
     if count > 0 {
         let errors = plural(count, "error", "errors");
-        eprintln!("Note: the project has {errors}; run `mcb validate` to see them.");
+        complain!("Note: the project has {errors}; run `mcb validate` to see them.");
     }
     finish(write(folder, &schemas, Mode::Create))
 }
 
 fn finish(result: io::Result<()>) -> bool {
     if let Err(error) = &result {
-        eprintln!("error: cannot write the schemas: {error}");
+        complain!("error: cannot write the schemas: {error}");
     }
     result.is_ok()
 }
 
-fn report(errors: &[Error]) {
+pub(crate) fn report_errors(errors: &[Error]) {
     for error in errors {
-        eprintln!("{error}");
+        complain!("{error}");
     }
-    eprintln!("{}", plural(errors.len(), "error", "errors"));
+    complain!("{}", plural(errors.len(), "error", "errors"));
 }
 
 fn plural(count: usize, one: &str, many: &str) -> String {
@@ -114,7 +115,7 @@ fn write(folder: &Path, schemas: &[SchemaFile], mode: Mode) -> io::Result<()> {
         fs::write(path, &schema.content)?;
     }
     if mode == Mode::Create {
-        println!("Schemas written to {}", target.display());
+        say!("Schemas written to {}", target.display());
     }
     settings::associate(folder, SCHEMAS, schemas, mode)
 }

@@ -123,6 +123,9 @@ impl Hash for Position {
     }
 }
 
+/// States run between calls of a progress function.
+const PROGRESS: usize = 100_000;
+
 /// The work of solving.
 struct Search<'g> {
     game: &'g Game,
@@ -239,6 +242,7 @@ impl Search<'_> {
 fn exact(game: &Game, snapshot: Snapshot) -> Run<'_> {
     let mut run = game.resume(snapshot);
     run.dice = Dice::Exact;
+    run.recording = false;
     run
 }
 
@@ -267,6 +271,17 @@ impl Game {
     /// Any error in a state that can be reached is returned, however unlikely
     /// the state is. Running into the step limit is not an error.
     pub fn solve(&self, from: Snapshot, most: usize) -> Result<Solution, Unsolved> {
+        self.solve_with(from, most, |_| {})
+    }
+
+    /// [`Game::solve`], calling `progress` with the number of states run so
+    /// far: after every 100,000, and at the end.
+    pub fn solve_with(
+        &self,
+        from: Snapshot,
+        most: usize,
+        mut progress: impl FnMut(usize),
+    ) -> Result<Solution, Unsolved> {
         let mut search = Search {
             game: self,
             most,
@@ -283,6 +298,7 @@ impl Game {
             ..from
         };
         search.reach(start, 1.0)?;
+        let mut followed = 0;
         // Every state of a layer has taken the same number of steps.
         for _ in steps..self.limit {
             if search.layer.is_empty() {
@@ -292,8 +308,13 @@ impl Game {
             search.states += layer.len();
             for (position, chance) in layer {
                 search.follow(position.0, chance)?;
+                followed += 1;
+                if followed % PROGRESS == 0 {
+                    progress(followed);
+                }
             }
         }
+        progress(followed);
         let ends = search
             .ends
             .into_iter()

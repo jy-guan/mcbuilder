@@ -5,13 +5,13 @@
 #![allow(dead_code)]
 
 use std::collections::BTreeMap;
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU64, NonZeroUsize};
 
 use mcbuilder_engine::formula::Parameter;
 use mcbuilder_engine::formula::State;
 use mcbuilder_engine::model::{Project, Scalar};
 use mcbuilder_engine::module::{ChanceCall, EffectCall, Input, Module, Use};
-use mcbuilder_engine::runtime::{End, Game, PolicyId, Snapshot, Solution};
+use mcbuilder_engine::runtime::{End, Failure, Game, Plan, PolicyId, Snapshot, Solution};
 use mcbuilder_engine::{Loaded, Registry, load};
 
 /// The module effect that [`Tower::with_modules`] uses.
@@ -354,25 +354,25 @@ pub fn held<'a>(game: &'a Game, state: &'a State, collection: &str) -> Vec<&'a s
 #[track_caller]
 pub fn agrees(game: &Game, policy: Option<PolicyId>, solution: &Solution) {
     let runs = 100_000;
-    let counts = game
-        .simulate(
-            policy,
-            2,
-            runs,
-            NonZeroUsize::new(4).unwrap(),
-            || vec![0u64; solution.ends.len()],
-            |counts, snapshot| {
-                let same =
-                    |end: &End| Some(end.node) == snapshot.end() && end.state == *snapshot.state();
-                counts[solution.ends.iter().position(same).unwrap()] += 1;
-            },
-            |counts, part| {
-                for (count, part) in counts.iter_mut().zip(part) {
-                    *count += part;
-                }
-            },
-        )
-        .unwrap();
+    let counts = simulate(
+        game,
+        policy,
+        2,
+        runs,
+        NonZeroUsize::new(4).unwrap(),
+        || vec![0u64; solution.ends.len()],
+        |counts, snapshot| {
+            let same =
+                |end: &End| Some(end.node) == snapshot.end() && end.state == *snapshot.state();
+            counts[solution.ends.iter().position(same).unwrap()] += 1;
+        },
+        |counts, part| {
+            for (count, part) in counts.iter_mut().zip(part) {
+                *count += part;
+            }
+        },
+    )
+    .unwrap();
     for (end, count) in solution.ends.iter().zip(counts) {
         near(count, runs, end.chance);
     }
@@ -396,4 +396,36 @@ pub fn close(found: f64, expected: f64) {
         (found - expected).abs() < 1e-12,
         "{found} is not {expected}"
     );
+}
+
+/// A plan for new players only, one run each.
+pub fn plan(policy: Option<PolicyId>, seed: u64, runs: u64, threads: usize) -> Plan {
+    Plan {
+        policy,
+        seed,
+        players: runs,
+        campaign: NonZeroU64::MIN,
+        threads: NonZeroUsize::new(threads).unwrap(),
+    }
+}
+
+/// [`Game::simulate`] without campaigns, for tests that look at the ends only.
+#[allow(clippy::too_many_arguments)]
+pub fn simulate<T: Send>(
+    game: &Game,
+    policy: Option<PolicyId>,
+    seed: u64,
+    runs: u64,
+    threads: NonZeroUsize,
+    init: impl Fn() -> T + Sync,
+    each: impl Fn(&mut T, &Snapshot) + Sync,
+    merge: impl Fn(&mut T, T) + Sync,
+) -> Result<T, Failure> {
+    game.simulate(
+        &plan(policy, seed, runs, threads.get()),
+        init,
+        |total, run| each(total, run.snapshot()),
+        merge,
+        |_| {},
+    )
 }

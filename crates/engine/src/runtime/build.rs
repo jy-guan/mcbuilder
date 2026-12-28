@@ -3,21 +3,20 @@
 use indexmap::{IndexMap, IndexSet};
 
 use super::{
-    Action, Change, Draw, Effect, EndOutcome, Event, Formula, Game, Item, Kind, ModuleChance, Node,
-    NodeId, Outcome, Pick, Policy, Reaction, Return, Scores, Status, random,
+    Action, Change, Draw, Effect, EndOutcome, Event, Formula, Game, Item, Kind, Metric,
+    ModuleChance, Node, NodeId, Outcome, Pick, Policy, Reaction, Return, Scores, Status, random,
 };
 use crate::check::outcomes;
 use crate::error::Error;
 use crate::formula::{CompiledCall, Compiler, Expected, ItemId, Registry, Scope};
-use crate::model::{self, CallNext, NodeKind, Origin, Project, Ref, Value, VarType};
+use crate::model::{self, CallNext, Lasts, NodeKind, Origin, Project, Ref, Value, VarType};
 use crate::module::Use;
 
 impl Game {
     /// Builds a valid project. `registry` holds the Rust functions and modules
     /// it may use, as in [`load`](crate::load).
     ///
-    /// Reports everything that stops the project from running. Metrics are not
-    /// run yet.
+    /// Reports everything that stops the project from running.
     pub fn new(project: &Project, registry: &Registry) -> Result<Game, Vec<Error>> {
         let mut builder = Builder {
             project,
@@ -115,6 +114,7 @@ impl<'a> Builder<'a> {
         let items = self.items(&mut events);
         let statuses = self.statuses(&mut events);
         let policies = self.policies();
+        let (metrics, end_metrics) = self.metrics(&mut events);
         let mut nodes = Vec::new();
         for (id, graph) in &project.graphs {
             for (name, node) in &graph.nodes {
@@ -125,6 +125,11 @@ impl<'a> Builder<'a> {
                     origin: node.origin.clone(),
                     identity: random::identity(id, name),
                     action,
+                    options: match &node.kind {
+                        NodeKind::Chance { outcomes, .. } => outcomes.keys().cloned().collect(),
+                        NodeKind::Choice { options, .. } => options.keys().cloned().collect(),
+                        _ => Vec::new(),
+                    },
                 }));
             }
         }
@@ -154,6 +159,19 @@ impl<'a> Builder<'a> {
                 events,
                 statuses,
                 policies,
+                name: project.name.clone(),
+                metrics,
+                end_metrics,
+                lasting_variables: project
+                    .variables
+                    .values()
+                    .map(|variable| variable.lasts == Lasts::Campaign)
+                    .collect(),
+                lasting_collections: project
+                    .collections
+                    .values()
+                    .map(|collection| collection.lasts == Lasts::Campaign)
+                    .collect(),
             }),
             _ => Err(self.errors),
         }
@@ -314,6 +332,54 @@ impl<'a> Builder<'a> {
             policies.insert(name.clone(), policy);
         }
         policies
+    }
+
+    /// Every metric, filed under its event, and those recorded at `run_end`.
+    fn metrics(&mut self, events: &mut IndexMap<String, Event>) -> (Vec<Metric>, Vec<usize>) {
+        let project = self.project;
+        let file = project.files.metrics.first().map_or("game.yaml", |f| f);
+        let mut metrics = Vec::new();
+        let mut at_end = Vec::new();
+        for (name, metric) in &project.metrics {
+            let place = origin(file, name.clone());
+            let index = metrics.len();
+            let value = self.formula(
+                metric.value.as_ref(),
+                &Expected::NumberOrBoolean,
+                &origin(file, format!("{name}.value")),
+                "value",
+            );
+            let by = match &metric.by {
+                Some(by) => {
+                    let place = origin(file, format!("{name}.by"));
+                    self.scoped(by, Scope::NoItem, &Expected::Any, &place)
+                        .map(Some)
+                }
+                None => Some(None),
+            };
+            let Some(at) = &metric.at else {
+                self.report(&place, "missing 'at'");
+                continue;
+            };
+            let filed = if at.name == "run_end" {
+                &mut at_end
+            } else {
+                let Some(event) = self.event(at, events) else {
+                    continue;
+                };
+                &mut events[event].metrics
+            };
+            if let (Some(value), Some(by)) = (value, by) {
+                filed.push(index);
+                metrics.push(Metric {
+                    name: name.clone(),
+                    at: at.name.clone(),
+                    value,
+                    by,
+                });
+            }
+        }
+        (metrics, at_end)
     }
 
     /// The scores of one weighted policy, in the order of [`NodeId`].

@@ -1,3 +1,4 @@
 floor_reached: { value: "floor", at: run_end }
 gold_left: { value: "gold", at: run_end }
 fight_margin: { value: "score - floor_target[floor]", at: fight_end, by: "floor" }
+final_margin: { value: "score - floor_target[floor]", at: run_end, note: "Split by outcome, this shows how close losing runs came." }

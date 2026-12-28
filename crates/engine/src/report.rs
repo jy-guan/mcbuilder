@@ -1,0 +1,803 @@
+//! The statistics of many runs, or their exact values. See `docs/RESULTS.md`
+//! for what each part means. Serialized, a report is the JSON described there.
+
+mod stats;
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+use serde::Serialize;
+
+use self::stats::{Clusters, Dist, Moments, effective, key, normal, value_of, wilson};
+use crate::error::Error;
+pub use crate::runtime::Value;
+use crate::runtime::{Failure, Game, NodeId, Plan, PolicyId, Record, Run, Unsolved, env, problem};
+
+/// The most groups a metric may have.
+const GROUPS: usize = 1000;
+
+/// The most different values whose shares are given.
+const VALUES: usize = 50;
+
+/// The statistics of a simulation.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Report {
+    /// The project's name, if it has one.
+    pub project: Option<String>,
+    pub seed: u64,
+    /// Runs of each policy.
+    pub runs: u64,
+    pub campaign: u64,
+    pub policies: Vec<PolicyReport>,
+}
+
+/// What one policy did.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PolicyReport {
+    /// `None` if the project has no policies.
+    pub policy: Option<String>,
+    /// In the order of the start graph's file.
+    pub outcomes: Vec<OutcomeShare>,
+    /// Every `end` node of the start graph, in file order.
+    pub ends: Vec<EndShare>,
+    /// Empty without campaigns.
+    pub first: Vec<First>,
+    pub metrics: Vec<MetricReport<Summary>>,
+}
+
+/// The runs that ended with an outcome.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct OutcomeShare {
+    /// `None` for `end` nodes without one.
+    pub outcome: Option<String>,
+    pub runs: u64,
+    pub share: f64,
+    /// The 95% interval of the share.
+    pub low: f64,
+    pub high: f64,
+}
+
+/// The runs that ended at a node.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct EndShare {
+    pub node: String,
+    pub outcome: Option<String>,
+    pub runs: u64,
+    pub share: f64,
+    pub low: f64,
+    pub high: f64,
+}
+
+/// How long players take to see an outcome.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct First {
+    pub outcome: Option<String>,
+    pub players: u64,
+    /// The share of players who saw it at all.
+    pub reached: f64,
+    pub low: f64,
+    pub high: f64,
+    /// Runs until the first, counting the one that has it; `None` if beyond
+    /// the campaign.
+    pub quantiles: Quantiles<Option<u64>>,
+}
+
+/// The values at 5%, 25%, 50%, 75% and 95%.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
+pub struct Quantiles<T> {
+    #[serde(rename = "0.05")]
+    pub p5: T,
+    #[serde(rename = "0.25")]
+    pub p25: T,
+    #[serde(rename = "0.5")]
+    pub p50: T,
+    #[serde(rename = "0.75")]
+    pub p75: T,
+    #[serde(rename = "0.95")]
+    pub p95: T,
+}
+
+impl<T> Quantiles<T> {
+    /// Each made from its percentage.
+    fn from_percent(of: impl Fn(u8) -> T) -> Self {
+        Self {
+            p5: of(5),
+            p25: of(25),
+            p50: of(50),
+            p75: of(75),
+            p95: of(95),
+        }
+    }
+}
+
+/// One metric, summarized as a whole and in parts.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct MetricReport<S> {
+    pub metric: String,
+    /// The event it is recorded at, or `run_end`.
+    pub at: String,
+    /// `number` or `boolean`.
+    #[serde(rename = "type")]
+    pub kind: &'static str,
+    pub all: S,
+    /// For each value of `by`, in order.
+    pub by: Vec<ByGroup<S>>,
+    /// For each outcome, if recorded at `run_end`.
+    pub outcomes: Vec<ByOutcome<S>>,
+}
+
+/// The recordings with one value of `by`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ByGroup<S> {
+    pub group: Value,
+    /// In an exact report, the chance it covers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub share: Option<f64>,
+    #[serde(flatten)]
+    pub summary: S,
+}
+
+/// The recordings of runs with one outcome.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ByOutcome<S> {
+    pub outcome: Option<String>,
+    /// In an exact report, the chance it covers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub share: Option<f64>,
+    #[serde(flatten)]
+    pub summary: S,
+}
+
+/// Sampled recordings. Without any, only `count` and `values` say something.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Summary {
+    pub count: u64,
+    pub mean: Option<f64>,
+    /// The 95% interval of the mean; `None` with one player.
+    pub low: Option<f64>,
+    pub high: Option<f64>,
+    /// The sample standard deviation.
+    pub sd: Option<f64>,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    pub quantiles: Quantiles<Option<f64>>,
+    /// `None` if there are more than 50 different values.
+    pub values: Option<Vec<ValueShare>>,
+}
+
+/// The exact distribution of what is recorded.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ExactSummary {
+    pub mean: Option<f64>,
+    /// The population standard deviation.
+    pub sd: Option<f64>,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    pub quantiles: Quantiles<Option<f64>>,
+    pub values: Option<Vec<ValueShare>>,
+}
+
+/// How often a value was recorded.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct ValueShare {
+    pub value: f64,
+    /// Of the recordings summarized.
+    pub share: f64,
+}
+
+/// The exact chances of a project.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ExactReport {
+    pub project: Option<String>,
+    pub policies: Vec<ExactPolicy>,
+}
+
+/// The exact chances under one policy, for the first run of a new player.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ExactPolicy {
+    pub policy: Option<String>,
+    /// How many states were followed.
+    pub states: usize,
+    /// The chance of passing the step limit.
+    pub unfinished: f64,
+    pub outcomes: Vec<ExactOutcome>,
+    pub ends: Vec<ExactEnd>,
+    /// Only those recorded at `run_end`.
+    pub metrics: Vec<MetricReport<ExactSummary>>,
+}
+
+/// The chance of an outcome.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ExactOutcome {
+    pub outcome: Option<String>,
+    pub share: f64,
+}
+
+/// The chance of ending at a node.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ExactEnd {
+    pub node: String,
+    pub outcome: Option<String>,
+    pub share: f64,
+}
+
+/// Why there is no report.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReportError {
+    /// A run failed.
+    Failed(Failure),
+    /// A metric has too many groups.
+    Groups(Error),
+    /// The runs are too many to number.
+    TooManyRuns,
+}
+
+impl fmt::Display for ReportError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Failed(failure) => failure.fmt(f),
+            Self::Groups(error) => error.fmt(f),
+            Self::TooManyRuns => f.write_str("there are too many runs to number"),
+        }
+    }
+}
+
+impl std::error::Error for ReportError {}
+
+/// Why there is no exact report.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExactError {
+    /// The project could not be solved, or a metric could not be worked out.
+    Unsolved(Unsolved),
+    /// A metric has too many groups.
+    Groups(Error),
+}
+
+impl fmt::Display for ExactError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unsolved(unsolved) => unsolved.fmt(f),
+            Self::Groups(error) => error.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for ExactError {}
+
+/// The ways a run of a game can end.
+struct Layout {
+    /// The `end` nodes of the start graph.
+    ends: Vec<NodeId>,
+    /// Their outcomes, in order of first appearance.
+    outcomes: Vec<Option<String>>,
+    /// The outcome of each end.
+    outcome_of: Vec<usize>,
+    /// The position in `ends` of each node that is one.
+    end_at: Vec<usize>,
+}
+
+impl Layout {
+    fn new(game: &Game) -> Self {
+        let ends: Vec<NodeId> = game.ends().collect();
+        let mut outcomes: Vec<Option<String>> = Vec::new();
+        let mut outcome_of = Vec::with_capacity(ends.len());
+        let mut end_at = vec![usize::MAX; game.node_count()];
+        for (index, &end) in ends.iter().enumerate() {
+            let outcome = game.outcome(end).map(str::to_string);
+            let found = outcomes.iter().position(|known| *known == outcome);
+            outcome_of.push(found.unwrap_or_else(|| {
+                outcomes.push(outcome);
+                outcomes.len() - 1
+            }));
+            end_at[end.0] = index;
+        }
+        Self {
+            ends,
+            outcomes,
+            outcome_of,
+            end_at,
+        }
+    }
+}
+
+/// The recordings of one metric, or of a part of them.
+#[derive(Debug, Clone, Default)]
+struct Cell {
+    moments: Moments,
+    dist: Dist,
+    clusters: Clusters,
+    /// The sum and number of the current player's recordings.
+    sum: f64,
+    count: f64,
+}
+
+impl Cell {
+    fn add(&mut self, value: f64, weight: f64) {
+        self.moments.push(value, weight);
+        self.dist.add(value, weight);
+    }
+
+    fn merge(&mut self, other: Cell) {
+        self.moments.merge(&other.moments);
+        self.dist.merge(other.dist);
+        self.clusters.merge(&other.clusters);
+    }
+
+    /// Mean, sd, min, max, quantiles and values. `slack` and `sample` are 0 and
+    /// 1 for samples, and tiny and 0 for exact chances.
+    fn spread(&self, slack: f64, sample: f64) -> ExactSummary {
+        let moments = &self.moments;
+        let total = moments.weight;
+        let some = total > 0.0;
+        let range = (moments.min, moments.max);
+        let values = self.dist.values(VALUES);
+        ExactSummary {
+            mean: some.then_some(moments.mean),
+            sd: (total > sample).then(|| (moments.m2 / (total - sample)).sqrt()),
+            min: some.then_some(moments.min),
+            max: some.then_some(moments.max),
+            quantiles: Quantiles::from_percent(|percent| {
+                self.dist.quantile(f64::from(percent), total, slack, range)
+            }),
+            values: values.map(|values| {
+                let shares = values.map(|(value, weight)| ValueShare {
+                    value,
+                    share: weight / total,
+                });
+                shares.collect()
+            }),
+        }
+    }
+
+    fn summary(&self, players: u64) -> Summary {
+        let spread = self.spread(0.0, 1.0);
+        let interval = self
+            .clusters
+            .variance(players as f64)
+            .map(|variance| normal(self.moments.mean, variance));
+        Summary {
+            count: self.moments.weight as u64,
+            mean: spread.mean,
+            low: interval.map(|(low, _)| low),
+            high: interval.map(|(_, high)| high),
+            sd: spread.sd,
+            min: spread.min,
+            max: spread.max,
+            quantiles: spread.quantiles,
+            values: spread.values,
+        }
+    }
+}
+
+/// The recordings of one metric.
+#[derive(Debug, Clone)]
+struct Recorded {
+    /// All of them, then those of each outcome if it is recorded at the end,
+    /// then each group.
+    cells: Vec<Cell>,
+    /// The cell of each value of `by`, by its key.
+    groups: BTreeMap<i64, usize>,
+    /// Whether there were more groups than allowed; then they are not kept.
+    too_many: bool,
+}
+
+impl Recorded {
+    fn new(outcomes: usize) -> Self {
+        Self {
+            cells: vec![Cell::default(); 1 + outcomes],
+            groups: BTreeMap::new(),
+            too_many: false,
+        }
+    }
+
+    /// The cell of a group, unless that makes too many.
+    fn group(&mut self, by: i64) -> Option<usize> {
+        if let Some(&cell) = self.groups.get(&by) {
+            return Some(cell);
+        }
+        self.too_many |= self.groups.len() == GROUPS;
+        if self.too_many {
+            return None;
+        }
+        self.groups.insert(by, self.cells.len());
+        self.cells.push(Cell::default());
+        Some(self.cells.len() - 1)
+    }
+
+    fn merge(&mut self, mut other: Recorded) {
+        let fixed = self.cells.len() - self.groups.len();
+        for (mine, theirs) in self.cells.iter_mut().zip(other.cells.drain(..fixed)) {
+            mine.merge(theirs);
+        }
+        self.too_many |= other.too_many;
+        for (by, cell) in other.groups {
+            if let Some(mine) = self.group(by) {
+                self.cells[mine].merge(std::mem::take(&mut other.cells[cell - fixed]));
+            }
+        }
+    }
+}
+
+/// The runs that ended one way.
+#[derive(Debug, Clone, Default)]
+struct Seen {
+    runs: u64,
+    /// Those of the current player.
+    current: u64,
+    /// How many of their runs ended so, over the players with any.
+    players: Moments,
+}
+
+/// What a chunk of a simulation has seen.
+#[derive(Default)]
+struct Tally {
+    /// For each end, then each outcome.
+    seen: Vec<Seen>,
+    /// The entries of `seen` that the current player has touched.
+    touched: Vec<usize>,
+    /// The current player's run, from 1, that first had each outcome, or 0.
+    first: Vec<u64>,
+    /// For each outcome, how many players first had it at each run.
+    firsts: Vec<BTreeMap<u64, u64>>,
+    metrics: Vec<Recorded>,
+    /// The metric and cell of those the current player has touched.
+    cells: Vec<(usize, usize)>,
+}
+
+impl Tally {
+    fn new(game: &Game, layout: &Layout) -> Self {
+        let outcomes = layout.outcomes.len();
+        let metrics = game.metrics.iter().map(|metric| {
+            let at_end = metric.at == "run_end";
+            Recorded::new(if at_end { outcomes } else { 0 })
+        });
+        Self {
+            seen: vec![Seen::default(); layout.ends.len() + outcomes],
+            touched: Vec::new(),
+            first: vec![0; outcomes],
+            firsts: vec![BTreeMap::new(); outcomes],
+            metrics: metrics.collect(),
+            cells: Vec::new(),
+        }
+    }
+
+    fn add(&mut self, layout: &Layout, run: &Run, campaign: u64) {
+        let snapshot = run.snapshot();
+        let node = snapshot.end().expect("a finished run");
+        let end = layout.end_at[node.0];
+        let outcome = layout.outcome_of[end];
+        for index in [end, layout.ends.len() + outcome] {
+            let seen = &mut self.seen[index];
+            seen.runs += 1;
+            if campaign > 1 {
+                if seen.current == 0 {
+                    self.touched.push(index);
+                }
+                seen.current += 1;
+            }
+        }
+        let index = snapshot.run() % campaign;
+        if campaign > 1 && self.first[outcome] == 0 {
+            self.first[outcome] = index + 1;
+        }
+        for &record in run.records() {
+            self.record(outcome, record);
+        }
+        if index + 1 == campaign {
+            self.next_player();
+        }
+    }
+
+    fn record(&mut self, outcome: usize, record: Record) {
+        let Record { metric, value, by } = record;
+        let recorded = &mut self.metrics[metric];
+        let fixed = recorded.cells.len() - recorded.groups.len();
+        let by_outcome = (fixed > 1).then_some(1 + outcome);
+        let group = by.and_then(|by| recorded.group(key(by)));
+        for cell in [Some(0), by_outcome, group].into_iter().flatten() {
+            let held = &mut recorded.cells[cell];
+            held.add(value, 1.0);
+            if held.count == 0.0 {
+                self.cells.push((metric, cell));
+            }
+            held.sum += value;
+            held.count += 1.0;
+        }
+    }
+
+    fn next_player(&mut self) {
+        for index in self.touched.drain(..) {
+            let seen = &mut self.seen[index];
+            seen.players.push(seen.current as f64, 1.0);
+            seen.current = 0;
+        }
+        for (first, players) in self.first.iter_mut().zip(&mut self.firsts) {
+            if *first != 0 {
+                *players.entry(*first).or_insert(0) += 1;
+                *first = 0;
+            }
+        }
+        for (metric, cell) in self.cells.drain(..) {
+            let cell = &mut self.metrics[metric].cells[cell];
+            cell.clusters.push(cell.sum, cell.count);
+            cell.sum = 0.0;
+            cell.count = 0.0;
+        }
+    }
+
+    fn merge(&mut self, other: Tally) {
+        for (mine, theirs) in self.seen.iter_mut().zip(other.seen) {
+            mine.runs += theirs.runs;
+            mine.players.merge(&theirs.players);
+        }
+        for (mine, theirs) in self.firsts.iter_mut().zip(other.firsts) {
+            for (run, players) in theirs {
+                *mine.entry(run).or_insert(0) += players;
+            }
+        }
+        for (mine, theirs) in self.metrics.iter_mut().zip(other.metrics) {
+            mine.merge(theirs);
+        }
+    }
+}
+
+fn first(outcome: Option<String>, seen: &BTreeMap<u64, u64>, players: u64) -> First {
+    let saw: u64 = seen.values().sum();
+    let reached = saw as f64 / players as f64;
+    let (low, high) = wilson(reached, players as f64);
+    let quantiles = Quantiles::from_percent(|percent| {
+        let needed = u128::from(percent) * u128::from(players);
+        let mut below = 0;
+        seen.iter()
+            .find(|&(_, &count)| {
+                below += u128::from(count);
+                below * 100 >= needed
+            })
+            .map(|(&run, _)| run)
+    });
+    First {
+        outcome,
+        players,
+        reached,
+        low,
+        high,
+        quantiles,
+    }
+}
+
+/// The groups of a metric in order, or what is wrong with them.
+fn groups<S>(
+    game: &Game,
+    metric: usize,
+    recorded: &Recorded,
+    summarize: impl Fn(&Cell) -> (Option<f64>, S),
+) -> Result<Vec<ByGroup<S>>, Error> {
+    let metric = &game.metrics[metric];
+    let Some(by) = &metric.by else {
+        return Ok(Vec::new());
+    };
+    if recorded.too_many {
+        let message = format!("the metric has more than {GROUPS} groups");
+        return Err(problem(&by.origin, message));
+    }
+    let mut groups: Vec<ByGroup<S>> = recorded
+        .groups
+        .iter()
+        .map(|(&group, &cell)| {
+            let (share, summary) = summarize(&recorded.cells[cell]);
+            ByGroup {
+                group: by.result(value_of(group)),
+                share,
+                summary,
+            }
+        })
+        .collect();
+    // Numbers and booleans are in order already.
+    groups.sort_by(|a, b| match (&a.group, &b.group) {
+        (Value::Text(a), Value::Text(b)) => a.cmp(b),
+        _ => std::cmp::Ordering::Equal,
+    });
+    Ok(groups)
+}
+
+/// The report of one metric.
+fn metric_report<S>(
+    game: &Game,
+    layout: &Layout,
+    index: usize,
+    recorded: &Recorded,
+    summarize: impl Fn(&Cell) -> (Option<f64>, S),
+) -> Result<MetricReport<S>, Error> {
+    let metric = &game.metrics[index];
+    let fixed = recorded.cells.len() - recorded.groups.len();
+    let outcomes = layout.outcomes.iter().zip(&recorded.cells[1..fixed]);
+    Ok(MetricReport {
+        metric: metric.name.clone(),
+        at: metric.at.clone(),
+        kind: match metric.value.result(0.0) {
+            Value::Boolean(_) => "boolean",
+            _ => "number",
+        },
+        all: summarize(&recorded.cells[0]).1,
+        by: groups(game, index, recorded, &summarize)?,
+        outcomes: outcomes
+            .map(|(outcome, cell)| {
+                let (share, summary) = summarize(cell);
+                ByOutcome {
+                    outcome: outcome.clone(),
+                    share,
+                    summary,
+                }
+            })
+            .collect(),
+    })
+}
+
+impl Game {
+    /// Simulates a plan and reports its statistics; see [`Game::simulate`].
+    /// The report holds the one policy of the plan.
+    pub fn report(
+        &self,
+        plan: &Plan,
+        progress: impl Fn(u64) + Sync,
+    ) -> Result<Report, ReportError> {
+        let runs = plan.runs().ok_or(ReportError::TooManyRuns)?;
+        let campaign = plan.campaign.get();
+        let layout = Layout::new(self);
+        let tally = self
+            .simulate(
+                plan,
+                || Tally::new(self, &layout),
+                |tally, run| tally.add(&layout, run, campaign),
+                Tally::merge,
+                progress,
+            )
+            .map_err(ReportError::Failed)?;
+        let players = plan.players;
+        let share = |index: usize| {
+            let seen = &tally.seen[index];
+            let share = seen.runs as f64 / runs as f64;
+            let independent = if campaign > 1 {
+                effective(share, runs as f64, players as f64, &seen.players)
+            } else {
+                runs as f64
+            };
+            let (low, high) = wilson(share, independent);
+            (seen.runs, share, low, high)
+        };
+        let outcomes = layout.outcomes.iter().enumerate().map(|(index, outcome)| {
+            let (runs, share, low, high) = share(layout.ends.len() + index);
+            OutcomeShare {
+                outcome: outcome.clone(),
+                runs,
+                share,
+                low,
+                high,
+            }
+        });
+        let ends = layout.ends.iter().enumerate().map(|(index, &node)| {
+            let (runs, share, low, high) = share(index);
+            EndShare {
+                node: self.name(node).1.to_string(),
+                outcome: layout.outcomes[layout.outcome_of[index]].clone(),
+                runs,
+                share,
+                low,
+                high,
+            }
+        });
+        let firsts = layout.outcomes.iter().zip(&tally.firsts);
+        let metrics = tally.metrics.iter().enumerate().map(|(index, recorded)| {
+            metric_report(self, &layout, index, recorded, |cell| {
+                (None, cell.summary(players))
+            })
+        });
+        let policy = PolicyReport {
+            policy: plan.policy.map(|id| self.policy_name(id).to_string()),
+            outcomes: outcomes.collect(),
+            ends: ends.collect(),
+            first: firsts
+                .filter(|_| campaign > 1)
+                .map(|(outcome, seen)| first(outcome.clone(), seen, players))
+                .collect(),
+            metrics: metrics
+                .collect::<Result<_, _>>()
+                .map_err(ReportError::Groups)?,
+        };
+        Ok(Report {
+            project: self.name.clone(),
+            seed: plan.seed,
+            runs,
+            campaign,
+            policies: vec![policy],
+        })
+    }
+
+    /// The exact chances under one policy, for the first run of a new player;
+    /// see [`Game::solve`], which also explains `most` and `progress`.
+    pub fn report_exact(
+        &self,
+        policy: Option<PolicyId>,
+        most: usize,
+        progress: impl FnMut(usize),
+    ) -> Result<ExactReport, ExactError> {
+        let start = self.start(policy, 0, 0).into_snapshot();
+        let solution = self
+            .solve_with(start, most, progress)
+            .map_err(ExactError::Unsolved)?;
+        let layout = Layout::new(self);
+        let outcomes = layout.outcomes.len();
+        let mut ends = vec![0.0; layout.ends.len()];
+        let mut shares = vec![0.0; outcomes];
+        let mut metrics: Vec<(usize, Recorded)> = self
+            .end_metrics
+            .iter()
+            .map(|&index| (index, Recorded::new(outcomes)))
+            .collect();
+        for end in &solution.ends {
+            let at = layout.end_at[end.node.0];
+            let outcome = layout.outcome_of[at];
+            ends[at] += end.chance;
+            shares[outcome] += end.chance;
+            if end.chance == 0.0 {
+                continue;
+            }
+            for (index, recorded) in &mut metrics {
+                let metric = &self.metrics[*index];
+                let env = env(&end.state, None);
+                let value = |formula: &crate::runtime::Formula| {
+                    let value = formula.code.eval(&env);
+                    let value = value.map_err(|fault| fault.at(&formula.origin));
+                    value
+                        .map(|value| value + 0.0)
+                        .map_err(|error| ExactError::Unsolved(Unsolved::Failed(error)))
+                };
+                let recording = value(&metric.value)?;
+                let group = match &metric.by {
+                    Some(by) => recorded.group(key(value(by)?)),
+                    None => None,
+                };
+                for cell in [Some(0), Some(1 + outcome), group].into_iter().flatten() {
+                    recorded.cells[cell].add(recording, end.chance);
+                }
+            }
+        }
+        let metrics = metrics.iter().map(|(index, recorded)| {
+            metric_report(self, &layout, *index, recorded, |cell| {
+                (Some(cell.moments.weight), cell.spread(1e-12, 0.0))
+            })
+        });
+        let policy = ExactPolicy {
+            policy: policy.map(|id| self.policy_name(id).to_string()),
+            states: solution.states,
+            unfinished: solution.unfinished,
+            outcomes: layout
+                .outcomes
+                .iter()
+                .zip(shares)
+                .map(|(outcome, share)| ExactOutcome {
+                    outcome: outcome.clone(),
+                    share,
+                })
+                .collect(),
+            ends: layout
+                .ends
+                .iter()
+                .zip(ends)
+                .enumerate()
+                .map(|(at, (&node, share))| ExactEnd {
+                    node: self.name(node).1.to_string(),
+                    outcome: layout.outcomes[layout.outcome_of[at]].clone(),
+                    share,
+                })
+                .collect(),
+            metrics: metrics
+                .collect::<Result<_, _>>()
+                .map_err(ExactError::Groups)?,
+        };
+        Ok(ExactReport {
+            project: self.name.clone(),
+            policies: vec![policy],
+        })
+    }
+}

@@ -41,6 +41,9 @@ impl<'g> Run<'g> {
         // Stacks gained from here on neither react to this event nor count it.
         // Those that end are only marked, so these positions stay good.
         let held = self.snapshot.state.stacks.len();
+        if self.log.is_some() {
+            self.log_event(event);
+        }
 
         if !reactions.items.is_empty() {
             for &collection in &game.active {
@@ -48,7 +51,7 @@ impl<'g> Run<'g> {
                 for index in 0..self.snapshot.state.collections[collection].len() {
                     let item = self.snapshot.state.collections[collection][index];
                     for reaction in &reactions.items[item.0] {
-                        self.react(reaction, Some(item), depth)?;
+                        self.react(reaction, Some(item), None, depth)?;
                     }
                 }
             }
@@ -60,9 +63,13 @@ impl<'g> Run<'g> {
                     if self.snapshot.state.stacks[index].ended {
                         break;
                     }
-                    self.react(reaction, None, depth)?;
+                    self.react(reaction, None, Some(status), depth)?;
                 }
             }
+        }
+
+        if !reactions.metrics.is_empty() {
+            self.record(&reactions.metrics)?;
         }
 
         self.counted.clear();
@@ -77,6 +84,9 @@ impl<'g> Run<'g> {
         for index in 0..self.counted.len() {
             self.stack(self.counted[index], Cause::Count)?;
         }
+        if self.log.is_some() {
+            self.log_leave();
+        }
         if depth == 1 {
             self.compact();
         }
@@ -87,6 +97,7 @@ impl<'g> Run<'g> {
         &mut self,
         reaction: &Reaction,
         item: Option<ItemId>,
+        status: Option<usize>,
         depth: u32,
     ) -> Result<(), Error> {
         if let Some(condition) = &reaction.condition
@@ -94,7 +105,14 @@ impl<'g> Run<'g> {
         {
             return Ok(());
         }
-        self.apply(&reaction.effects, item, depth)
+        if self.log.is_some() {
+            self.log_reaction(item, status);
+        }
+        self.apply(&reaction.effects, item, depth)?;
+        if self.log.is_some() {
+            self.log_leave();
+        }
+        Ok(())
     }
 
     /// Adds a stack of a status.
@@ -108,11 +126,17 @@ impl<'g> Run<'g> {
             );
             return Err(problem(&after.origin, message));
         }
+        if self.log.is_some() {
+            self.log_changes();
+        }
         self.snapshot.state.stacks.push(Stack {
             status,
             left: left as u32,
             ended: false,
         });
+        if self.log.is_some() {
+            self.log_changes();
+        }
         self.stack(status, Cause::Gain)?;
         if depth == 0 {
             self.compact();
@@ -122,6 +146,9 @@ impl<'g> Run<'g> {
 
     /// Removes the ended stacks, once no event is being handled.
     fn compact(&mut self) {
+        if self.log.is_some() {
+            self.log_compaction();
+        }
         self.snapshot.state.stacks.retain(|stack| !stack.ended);
     }
 

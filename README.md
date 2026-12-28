@@ -3,10 +3,9 @@
 A general tool for modelling games of chance and choice.
 
 **Status: early development.** The engine can simulate every kind of node, with
-choices made by policies, items, statuses, events and Rust modules, and can solve small
-projects exactly. Metrics are not recorded yet, and there is no `mcb` command for
-simulating or solving (no `mcb run`). The `mcb` binary can check a project and write
-editor schemas for it.
+choices made by policies, items, statuses, events and Rust modules, records metrics and
+campaigns, and can solve small projects exactly. The `mcb` command reports the statistics
+of many runs, works out exact chances and explains single runs. There is no web app yet.
 
 ## The idea
 
@@ -28,7 +27,28 @@ A project is a folder with a `game.yaml`; [the format](docs/FORMAT.md) describes
 | [dice](examples/dice) | Adding your own module in Rust, in a small crate of its own |
 
 `dice` needs its own module, so it is run with its own program:
-`cargo run -p mcbuilder-example-dice -- validate examples/dice`.
+`cargo run -p mcbuilder-example-dice -- run examples/dice`.
+
+## Running a project
+
+```sh
+# Simulate 100,000 runs under each policy and compare them.
+cargo run --release -p mcbuilder-cli -- run examples/tower
+
+# 5,000 players who make 20 runs each, under one policy, as JSON.
+cargo run --release -p mcbuilder-cli -- run examples/tower --policy big_spender --campaign 20 --json
+
+# Exact chances, for a project small enough to follow every outcome.
+cargo run --release -p mcbuilder-cli -- exact examples/shop
+
+# What happened in run 3, step by step.
+cargo run --release -p mcbuilder-cli -- trace examples/tower --policy big_spender --run 3
+```
+
+[Running a project and reading the results](docs/RESULTS.md) describes the options, the
+statistics and the JSON.
+
+## Checking a project
 
 ```sh
 cargo run -p mcbuilder-cli -- validate examples/tower

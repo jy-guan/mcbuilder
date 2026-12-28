@@ -6,6 +6,7 @@
 //! Results depend only on the project, the seed and the run number.
 //! [`Game::solve`] follows every outcome instead of picking one, so it gives the
 //! exact chance of each way to end, for projects with few enough states.
+//! [`Game::trace`] explains a single run.
 //!
 //! Events run the reactions of items and statuses as soon as they are raised,
 //! and Rust [modules](crate::module) add effects, weigh the outcomes of chance
@@ -18,21 +19,24 @@ mod random;
 mod run;
 mod simulate;
 mod solve;
+mod trace;
 
 use std::fmt;
 
 use indexmap::{IndexMap, IndexSet};
 
 pub(crate) use self::random::Dice;
-pub use self::run::{Run, Snapshot};
-pub use self::simulate::Failure;
+pub use self::run::{Record, Run, Snapshot};
+pub(crate) use self::run::{env, problem};
+pub use self::simulate::{Failure, Plan};
 pub use self::solve::{End, Solution, Unsolved};
+pub use self::trace::{Entry, Odds, Step, Trace, Value, What};
 use crate::formula::{Compiled, CompiledCall, ItemId, State};
 use crate::model::{Origin, Scalar};
 
 /// A node of a [`Game`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct NodeId(usize);
+pub struct NodeId(pub(crate) usize);
 
 /// A policy of a [`Game`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -41,6 +45,8 @@ pub struct PolicyId(usize);
 /// A project ready to run: names are resolved and formulas compiled. It can be
 /// shared between threads.
 pub struct Game {
+    /// The project's display name.
+    pub(crate) name: Option<String>,
     /// The nodes of all graphs.
     nodes: Vec<Node>,
     /// The first node of the start graph.
@@ -66,6 +72,23 @@ pub struct Game {
     events: IndexMap<String, Event>,
     statuses: IndexMap<String, Status>,
     policies: IndexMap<String, Policy>,
+    /// In file order.
+    pub(crate) metrics: Vec<Metric>,
+    /// The metrics recorded at `run_end`.
+    pub(crate) end_metrics: Vec<usize>,
+    /// Whether each variable keeps its value through a campaign.
+    lasting_variables: Vec<bool>,
+    /// The same for collections.
+    lasting_collections: Vec<bool>,
+}
+
+/// A recorded value, ready to work out.
+pub(crate) struct Metric {
+    pub(crate) name: String,
+    /// The event it is recorded at, or `run_end`.
+    pub(crate) at: String,
+    pub(crate) value: Formula,
+    pub(crate) by: Option<Formula>,
 }
 
 /// How a policy chooses.
@@ -125,6 +148,8 @@ struct Event {
     items: Vec<Vec<Reaction>>,
     /// The reactions of each status; empty if no status reacts.
     statuses: Vec<Vec<Reaction>>,
+    /// The metrics recorded after the reactions.
+    metrics: Vec<usize>,
 }
 
 /// One modifier.
@@ -157,6 +182,8 @@ struct Node {
     /// position, unlike its [`NodeId`].
     identity: u64,
     action: Action,
+    /// The names of its outcomes or options, in order.
+    options: Vec<String>,
 }
 
 /// What a node does.
@@ -193,9 +220,9 @@ enum Action {
 }
 
 /// A compiled formula and where it was written.
-struct Formula {
-    code: Compiled,
-    origin: Origin,
+pub(crate) struct Formula {
+    pub(crate) code: Compiled,
+    pub(crate) origin: Origin,
 }
 
 enum Effect {
@@ -282,6 +309,35 @@ impl Game {
             Action::End { outcome, .. } => outcome.as_ref().map(|end| end.name.as_str()),
             _ => None,
         }
+    }
+
+    /// The metrics' names, in file order, which is how a [`Record`] refers to
+    /// them.
+    pub fn metrics(&self) -> impl Iterator<Item = &str> {
+        self.metrics.iter().map(|metric| metric.name.as_str())
+    }
+
+    /// The name of a policy of this game.
+    pub(crate) fn policy_name(&self, policy: PolicyId) -> &str {
+        let (name, _) = self.policies.get_index(policy.0).expect("its own policy");
+        name
+    }
+
+    /// The `end` nodes of the start graph, in file order.
+    pub(crate) fn ends(&self) -> impl Iterator<Item = NodeId> {
+        let graph = &self.nodes[self.entry.0].graph;
+        let ends = move |(_, node): &(usize, &Node)| {
+            node.graph == *graph && matches!(node.action, Action::End { .. })
+        };
+        self.nodes
+            .iter()
+            .enumerate()
+            .filter(ends)
+            .map(|(id, _)| NodeId(id))
+    }
+
+    pub(crate) fn node_count(&self) -> usize {
+        self.nodes.len()
     }
 
     /// The value of a variable in a state, or `None` if there is no such

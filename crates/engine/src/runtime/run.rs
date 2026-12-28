@@ -3,6 +3,7 @@
 use std::mem::size_of;
 
 use super::random::{Dice, Stream};
+use super::trace::Log;
 use super::{Action, Draw, Effect, Formula, Game, NodeId, Outcome, Pick, PolicyId, Return};
 use crate::error::Error;
 use crate::formula::{Env, ItemId, State};
@@ -80,6 +81,18 @@ impl Snapshot {
     }
 }
 
+/// One recording of a metric.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Record {
+    /// The metric, by its position among [`Game::metrics`].
+    pub metric: usize,
+    /// Its value; a boolean is 0 or 1.
+    pub value: f64,
+    /// The value of its `by` formula, if it has one. A text is a number that
+    /// stands for it.
+    pub by: Option<f64>,
+}
+
 /// At least the size of a cache line, in bytes.
 const LINE: usize = 128;
 
@@ -99,6 +112,12 @@ pub struct Run<'g> {
     pub(super) picked: usize,
     /// Room for the entries of a chance module.
     pub(super) values: Vec<f64>,
+    /// What the metrics have recorded in this run.
+    pub(super) records: Vec<Record>,
+    /// Whether to record; the exact solver does not.
+    pub(super) recording: bool,
+    /// What happens, if the run is being traced.
+    pub(super) log: Option<Box<Log>>,
 }
 
 /// What a node leaves to chance, for the caller of [`Run::act`] to settle.
@@ -143,6 +162,9 @@ impl Game {
             views: Vec::new(),
             picked: 0,
             values: Vec::new(),
+            records: Vec::new(),
+            recording: true,
+            log: None,
         }
     }
 }
@@ -151,6 +173,12 @@ impl<'g> Run<'g> {
     /// The run as it is now.
     pub fn snapshot(&self) -> &Snapshot {
         &self.snapshot
+    }
+
+    /// What the metrics have recorded since this `Run` started on the run, in
+    /// order. A [`Snapshot`] does not keep them.
+    pub fn records(&self) -> &[Record] {
+        &self.records
     }
 
     /// Gives up the run, keeping where it got to.
@@ -176,6 +204,7 @@ impl<'g> Run<'g> {
         spare(&mut self.counted);
         spare(&mut self.views);
         spare(&mut self.values);
+        spare(&mut self.records);
     }
 
     /// Starts again as another run, keeping the memory already set aside.
@@ -190,11 +219,42 @@ impl<'g> Run<'g> {
             .collections
             .clone_from(&game.start.collections);
         snapshot.state.stacks.clone_from(&game.start.stacks);
-        snapshot.node = game.entry;
+        self.rewind();
+    }
+
+    /// Starts the next run of the same campaign: only what lasts a campaign is
+    /// kept.
+    pub(super) fn carry_on(&mut self, seed: u64, run: u64) {
+        let game = self.game;
+        let snapshot = &mut self.snapshot;
+        snapshot.seed = seed;
+        snapshot.run = run;
+        let state = &mut snapshot.state;
+        let variables = state.variables.iter_mut().zip(&game.start.variables);
+        for ((value, &start), &lasting) in variables.zip(&game.lasting_variables) {
+            if !lasting {
+                *value = start;
+            }
+        }
+        let collections = state.collections.iter_mut().zip(&game.start.collections);
+        for ((held, start), &lasting) in collections.zip(&game.lasting_collections) {
+            if !lasting {
+                held.clone_from(start);
+            }
+        }
+        state.stacks.clone_from(&game.start.stacks);
+        self.rewind();
+    }
+
+    /// Goes back to the first node.
+    fn rewind(&mut self) {
+        let snapshot = &mut self.snapshot;
+        snapshot.node = self.game.entry;
         snapshot.finished = false;
         snapshot.calls.clear();
         snapshot.visits.fill(0);
         snapshot.steps = 0;
+        self.records.clear();
     }
 
     /// Runs one node, including `call` and `end` nodes. Returns `false`, having
@@ -219,6 +279,11 @@ impl<'g> Run<'g> {
 
         let open = self.act(id)?;
         if matches!(open, Open::Nothing) {
+            // Here rather than in `act`: there it made simulating slower, even
+            // without metrics.
+            if self.snapshot.finished && !game.end_metrics.is_empty() {
+                self.record(&game.end_metrics)?;
+            }
             return Ok(true);
         }
         let snapshot = &self.snapshot;
@@ -231,13 +296,24 @@ impl<'g> Run<'g> {
             Open::Nothing => {}
             Open::Outcomes(outcomes, total) => {
                 let picked = pick(&self.weights, total, stream.next_f64());
+                if self.log.is_some() {
+                    self.log_outcome(id, total, picked);
+                }
                 // A module among the outcome's effects carries on from here.
                 self.dice = Dice::Seeded(stream);
                 self.take(&outcomes[picked])?;
             }
-            Open::Draw(draw) => self.draw(draw, &mut stream),
+            Open::Draw(draw) => {
+                self.draw(draw, &mut stream);
+                if self.log.is_some() {
+                    self.log_draw(draw.into);
+                }
+            }
             Open::Pick(choice, total) => {
                 let picked = pick(&self.weights, total, stream.next_f64());
+                if self.log.is_some() {
+                    self.log_pick(choice, total, picked);
+                }
                 self.dice = Dice::Seeded(stream);
                 self.take_pick(choice, picked)?;
             }
@@ -323,6 +399,34 @@ impl<'g> Run<'g> {
             }
         }
         Ok(Open::Nothing)
+    }
+
+    /// Records these metrics as the state is now.
+    #[inline(never)]
+    pub(super) fn record(&mut self, metrics: &[usize]) -> Result<(), Error> {
+        if !self.recording {
+            return Ok(());
+        }
+        let game = self.game;
+        for &index in metrics {
+            let metric = &game.metrics[index];
+            // Adding 0 turns -0 into 0.
+            let value = self.value(&metric.value, None)? + 0.0;
+            let by = match &metric.by {
+                Some(by) => Some(self.value(by, None)? + 0.0),
+                None => None,
+            };
+            let record = Record {
+                metric: index,
+                value,
+                by,
+            };
+            self.records.push(record);
+            if self.log.is_some() {
+                self.log_record(record);
+            }
+        }
+        Ok(())
     }
 
     /// Steps to the end of the run and returns the `end` node reached.
@@ -445,12 +549,12 @@ impl<'g> Run<'g> {
     }
 }
 
-pub(super) fn env(state: &State, item: Option<ItemId>) -> Env<'_> {
+pub(crate) fn env(state: &State, item: Option<ItemId>) -> Env<'_> {
     Env { state, item }
 }
 
 /// A problem found while running.
-pub(super) fn problem(origin: &Origin, message: impl Into<String>) -> Error {
+pub(crate) fn problem(origin: &Origin, message: impl Into<String>) -> Error {
     Error {
         file: origin.file.to_string(),
         path: origin.path.clone(),

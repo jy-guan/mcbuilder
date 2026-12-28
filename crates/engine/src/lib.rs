@@ -11,6 +11,7 @@ pub mod formula;
 mod load;
 pub mod model;
 pub mod module;
+pub mod report;
 pub mod runtime;
 mod schema;
 mod spatial;

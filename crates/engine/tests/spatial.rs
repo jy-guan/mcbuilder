@@ -44,7 +44,8 @@ fn nodes(aim: &str, spread: &str, regions: &str) -> String {
 
 /// How many runs end in each outcome: gold, red and miss.
 fn counts(game: &Game, runs: u64, threads: usize) -> [u64; 3] {
-    game.simulate(
+    common::simulate(
+        game,
         None,
         8,
         runs,

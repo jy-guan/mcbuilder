@@ -452,7 +452,8 @@ fn simulating_random_choices_agrees_with_solving() {
 fn choices_are_the_same_on_any_threads_and_after_resuming() {
     let game = looping();
     let all = |threads| {
-        game.simulate(
+        common::simulate(
+            &game,
             game.policy("r"),
             3,
             5000,

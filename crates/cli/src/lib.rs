@@ -4,12 +4,19 @@
 //! own binary around the same entry point as the standard `mcb`.
 
 mod commands;
+mod output;
+mod progress;
+mod results;
 mod settings;
+mod text;
 
+use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
 use mcbuilder_engine::Registry;
+
+use crate::results::{RunOptions, TraceOptions};
 
 /// Model games of chance and choice.
 #[derive(Parser)]
@@ -31,6 +38,63 @@ enum Command {
         /// The project folder, which holds game.yaml.
         project: PathBuf,
     },
+    /// Simulate many runs and report the statistics.
+    Run {
+        /// The project folder, which holds game.yaml.
+        project: PathBuf,
+        /// A policy to follow; may be repeated. All of them if left out.
+        #[arg(long = "policy", value_name = "NAME")]
+        policies: Vec<String>,
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
+        /// The same seed gives the same results.
+        #[arg(long, default_value_t = 1, value_name = "N")]
+        seed: u64,
+        /// Runs per player.
+        #[arg(long, default_value = "1", value_name = "N")]
+        campaign: NonZeroU64,
+        /// Runs per policy, rounded up to whole campaigns.
+        #[arg(long, default_value = "100000", value_name = "N")]
+        runs: NonZeroU64,
+        /// Threads to use; one for each processor if left out.
+        #[arg(long, value_name = "N")]
+        threads: Option<NonZeroUsize>,
+    },
+    /// Work out the exact chances, if the project is small enough.
+    Exact {
+        /// The project folder, which holds game.yaml.
+        project: PathBuf,
+        /// A policy to follow; may be repeated. All of them if left out.
+        #[arg(long = "policy", value_name = "NAME")]
+        policies: Vec<String>,
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
+        /// The most states to follow.
+        #[arg(long, default_value_t = 5_000_000, value_name = "N")]
+        most: usize,
+    },
+    /// Explain a single run, step by step.
+    Trace {
+        /// The project folder, which holds game.yaml.
+        project: PathBuf,
+        /// The policy to follow; needed if the project has several.
+        #[arg(long, value_name = "NAME")]
+        policy: Option<String>,
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
+        /// The seed of the simulation.
+        #[arg(long, default_value_t = 1, value_name = "N")]
+        seed: u64,
+        /// Runs per player.
+        #[arg(long, default_value = "1", value_name = "N")]
+        campaign: NonZeroU64,
+        /// Which run to explain, counting from 0.
+        #[arg(long, default_value_t = 0, value_name = "N")]
+        run: u64,
+    },
 }
 
 /// [`run_with`] the built-in modules only.
@@ -47,6 +111,48 @@ pub fn run_with(registry: Registry) {
     let succeeded = match Cli::parse().command {
         Command::Validate { project } => commands::validate(&registry, &project),
         Command::Schema { project } => commands::schema(&registry, &project),
+        Command::Run {
+            project,
+            policies,
+            json,
+            seed,
+            campaign,
+            runs,
+            threads,
+        } => {
+            let options = RunOptions {
+                policies,
+                json,
+                seed,
+                campaign,
+                runs,
+                threads,
+            };
+            results::run(&registry, &project, &options)
+        }
+        Command::Exact {
+            project,
+            policies,
+            json,
+            most,
+        } => results::exact(&registry, &project, &policies, json, most),
+        Command::Trace {
+            project,
+            policy,
+            json,
+            seed,
+            campaign,
+            run,
+        } => {
+            let options = TraceOptions {
+                policy,
+                json,
+                seed,
+                campaign,
+                run,
+            };
+            results::trace(&registry, &project, &options)
+        }
     };
     if !succeeded {
         std::process::exit(1);

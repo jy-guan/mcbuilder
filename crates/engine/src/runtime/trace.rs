@@ -1,0 +1,475 @@
+//! One run explained: what every node and reaction did.
+//!
+//! A traced [`Run`] carries a [`Log`]. It is told of events, reactions, gains,
+//! picks and records as they happen; changes of state are found by comparing
+//! with the state logged last, so that plain changes cost nothing when a run
+//! is not traced.
+
+use std::num::NonZeroU64;
+
+use serde::{Serialize, Serializer};
+
+use super::run::{Record, Run};
+use super::{Action, Formula, Game, Kind, NodeId, Pick, PolicyId};
+use crate::error::Error;
+use crate::formula::{ItemId, State, Type};
+
+/// One run, step by step.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Trace {
+    /// The project's name, if it has one.
+    pub project: Option<String>,
+    pub policy: Option<String>,
+    pub seed: u64,
+    /// The run explained. It is below the one asked for if an earlier run of
+    /// the same player fails.
+    pub run: u64,
+    pub campaign: u64,
+    pub steps: Vec<Step>,
+    /// The `end` node reached, unless the run failed.
+    pub end: Option<String>,
+    pub outcome: Option<String>,
+    /// Why the run failed. The steps lead up to it.
+    #[serde(serialize_with = "message")]
+    pub error: Option<Error>,
+}
+
+fn message<S: Serializer>(error: &Option<Error>, serializer: S) -> Result<S::Ok, S::Error> {
+    match error {
+        Some(error) => serializer.collect_str(error),
+        None => serializer.serialize_none(),
+    }
+}
+
+/// One node run.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Step {
+    /// The node, as `graph.node`.
+    pub node: String,
+    /// What happened, in order.
+    pub events: Vec<Entry>,
+}
+
+/// One thing that happened.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Entry {
+    /// How deeply it is nested in events and reactions.
+    pub depth: u32,
+    #[serde(flatten)]
+    pub what: What,
+}
+
+/// The kinds of [`Entry`].
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum What {
+    /// The outcome of a `chance` node.
+    Chance { options: Vec<Odds>, picked: String },
+    /// The decision at a `choice` node.
+    Choice { options: Vec<Odds>, picked: String },
+    /// Items drawn, in order.
+    Draw { into: String, items: Vec<String> },
+    /// An event was raised. What follows at a greater depth happens in it.
+    Event { event: String },
+    /// An item reacts. What follows at a greater depth is its doing.
+    Item { item: String },
+    /// A stack of a status reacts.
+    Status { status: String },
+    /// A variable changed.
+    Change {
+        variable: String,
+        from: Value,
+        to: Value,
+    },
+    /// A collection changed.
+    Collection {
+        collection: String,
+        from: Vec<String>,
+        to: Vec<String>,
+    },
+    /// A stack was gained, lasting this many events.
+    Gained { status: String, left: u32 },
+    /// What is left of a stack changed.
+    Counted { status: String, from: u32, to: u32 },
+    /// A stack ended.
+    Ended { status: String },
+    /// A metric was recorded.
+    Record {
+        metric: String,
+        value: Value,
+        by: Option<Value>,
+    },
+}
+
+/// An outcome or option that could be picked.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Odds {
+    pub name: String,
+    /// The chance of picking it, unless a weighted policy chooses.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chance: Option<f64>,
+    /// Its score under a weighted policy, if it was available.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub score: Option<f64>,
+    /// Whether it could be chosen.
+    pub available: bool,
+}
+
+/// The value of a variable or metric, in its own type.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum Value {
+    Number(f64),
+    Boolean(bool),
+    Text(String),
+}
+
+impl Formula {
+    /// A result of this formula in its own type.
+    pub(crate) fn result(&self, value: f64) -> Value {
+        match self.code.ty() {
+            Type::Number => Value::Number(value),
+            Type::Boolean => Value::Boolean(value != 0.0),
+            Type::Text(_) => Value::Text(self.code.text(value).unwrap_or_default().to_string()),
+        }
+    }
+}
+
+/// What has happened since the start of a step.
+pub(super) struct Log {
+    entries: Vec<Entry>,
+    depth: u32,
+    /// The state as it has been logged.
+    last: State,
+}
+
+impl Log {
+    fn push(&mut self, what: What) {
+        self.entries.push(Entry {
+            depth: self.depth,
+            what,
+        });
+    }
+}
+
+/// Adding to the log. Each does nothing without one.
+impl Run<'_> {
+    /// Logs how the state differs from what was logged last.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn log_changes(&mut self) {
+        let game = self.game;
+        let state = &self.snapshot.state;
+        let Some(log) = &mut self.log else { return };
+        let variables = game.variables.iter().enumerate();
+        for (index, (name, kind)) in variables {
+            let (from, to) = (log.last.variables[index], state.variables[index]);
+            if from.to_bits() != to.to_bits() {
+                let value = |number: f64| match kind {
+                    Kind::Number => Value::Number(number),
+                    Kind::Boolean => Value::Boolean(number != 0.0),
+                    Kind::Text(_) => Value::Text(game.texts[number as usize].clone()),
+                };
+                log.push(What::Change {
+                    variable: name.clone(),
+                    from: value(from),
+                    to: value(to),
+                });
+            }
+        }
+        for (index, name) in game.collections.iter().enumerate() {
+            let (from, to) = (&log.last.collections[index], &state.collections[index]);
+            if from != to {
+                let what = What::Collection {
+                    collection: name.clone(),
+                    from: names(game, from),
+                    to: names(game, to),
+                };
+                log.push(what);
+            }
+        }
+        for (index, stack) in state.stacks.iter().enumerate() {
+            let status = || status_name(game, stack.status);
+            match log.last.stacks.get(index).copied() {
+                None => log.push(What::Gained {
+                    status: status(),
+                    left: stack.left,
+                }),
+                Some(before) => {
+                    if before.left != stack.left {
+                        log.push(What::Counted {
+                            status: status(),
+                            from: before.left,
+                            to: stack.left,
+                        });
+                    }
+                    if stack.ended && !before.ended {
+                        log.push(What::Ended { status: status() });
+                    }
+                }
+            }
+        }
+        log.last.clone_from(state);
+    }
+
+    /// Logs an entry, after the changes made before it.
+    #[cold]
+    #[inline(never)]
+    fn log_push(&mut self, what: What) {
+        self.log_changes();
+        if let Some(log) = &mut self.log {
+            log.push(what);
+        }
+    }
+
+    /// Logs an entry that what follows is nested in, until [`Run::log_leave`].
+    #[cold]
+    #[inline(never)]
+    fn log_enter(&mut self, what: What) {
+        self.log_push(what);
+        if let Some(log) = &mut self.log {
+            log.depth += 1;
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(super) fn log_leave(&mut self) {
+        self.log_changes();
+        if let Some(log) = &mut self.log {
+            log.depth -= 1;
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(super) fn log_event(&mut self, event: usize) {
+        let (name, _) = self.game.events.get_index(event).expect("its own event");
+        let event = name.clone();
+        self.log_enter(What::Event { event });
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(super) fn log_reaction(&mut self, item: Option<ItemId>, status: Option<usize>) {
+        let what = match (item, status) {
+            (Some(item), _) => What::Item {
+                item: self.game.item(item).name().to_string(),
+            },
+            (None, status) => What::Status {
+                status: status_name(self.game, status.expect("an item or status")),
+            },
+        };
+        self.log_enter(what);
+    }
+
+    /// Before ended stacks are removed.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn log_compaction(&mut self) {
+        self.log_changes();
+        if let Some(log) = &mut self.log {
+            log.last.stacks.retain(|stack| !stack.ended);
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(super) fn log_record(&mut self, record: Record) {
+        let metric = &self.game.metrics[record.metric];
+        let by = metric.by.as_ref().zip(record.by);
+        let what = What::Record {
+            metric: metric.name.clone(),
+            value: metric.value.result(record.value),
+            by: by.map(|(formula, by)| formula.result(by)),
+        };
+        self.log_push(what);
+    }
+
+    /// What was drawn into collection `into`.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn log_draw(&mut self, into: usize) {
+        let game = self.game;
+        let held = &self.snapshot.state.collections[into];
+        let Some(log) = &mut self.log else { return };
+        log.push(What::Draw {
+            into: game.collections[into].clone(),
+            items: names(game, held),
+        });
+        log.last.collections[into].clone_from(held);
+    }
+
+    /// An outcome or option rolled from `weights`.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn log_outcome(&mut self, node: NodeId, total: f64, picked: usize) {
+        let node = &self.game.nodes[node.0];
+        let choice = matches!(node.action, Action::Choice { .. });
+        let options = node.options.iter().zip(&self.weights);
+        let options = options
+            .map(|(name, &weight)| Odds {
+                name: name.clone(),
+                chance: Some(weight / total),
+                score: None,
+                available: !choice || weight > 0.0,
+            })
+            .collect();
+        let picked = node.options[picked].clone();
+        self.log_push(if choice {
+            What::Choice { options, picked }
+        } else {
+            What::Chance { options, picked }
+        });
+    }
+
+    /// The names of what a `pick` node offers: its collection, then passing.
+    fn offered(&self, choice: &Pick) -> Vec<String> {
+        let held = &self.snapshot.state.collections[choice.from];
+        let mut offered = names(self.game, held);
+        offered.push("pass".to_string());
+        offered
+    }
+
+    /// A pick rolled from `weights`.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn log_pick(&mut self, choice: &Pick, total: f64, picked: usize) {
+        let offered = self.offered(choice);
+        let picked = offered[picked].clone();
+        let options = offered.into_iter().zip(&self.weights);
+        let options = options
+            .map(|(name, &weight)| Odds {
+                name,
+                chance: Some(weight / total),
+                score: None,
+                available: weight > 0.0,
+            })
+            .collect();
+        self.log_push(What::Choice { options, picked });
+    }
+
+    /// An option that a weighted policy chose.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn log_scored(
+        &mut self,
+        node: NodeId,
+        scores: &[Formula],
+        picked: usize,
+    ) -> Result<(), Error> {
+        let names = &self.game.nodes[node.0].options;
+        let mut options = Vec::new();
+        for (index, (name, formula)) in names.iter().zip(scores).enumerate() {
+            let available = self.weights[index] > 0.0;
+            options.push(Odds {
+                name: name.clone(),
+                chance: None,
+                score: available.then(|| self.value(formula, None)).transpose()?,
+                available,
+            });
+        }
+        let picked = names[picked].clone();
+        self.log_push(What::Choice { options, picked });
+        Ok(())
+    }
+
+    /// A pick that a weighted policy made.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn log_scored_pick(
+        &mut self,
+        choice: &Pick,
+        pick: &Formula,
+        pass: &Formula,
+        picked: usize,
+    ) -> Result<(), Error> {
+        let offered = self.offered(choice);
+        let picked = offered[picked].clone();
+        let held = &self.snapshot.state.collections[choice.from];
+        let mut options = Vec::new();
+        for (index, name) in offered.into_iter().enumerate() {
+            let available = self.weights[index] > 0.0;
+            let score = match held.get(index) {
+                Some(&item) if available => Some(self.value(pick, Some(item))?),
+                Some(_) => None,
+                None => Some(self.value(pass, None)?),
+            };
+            options.push(Odds {
+                name,
+                chance: None,
+                score,
+                available,
+            });
+        }
+        self.log_push(What::Choice { options, picked });
+        Ok(())
+    }
+}
+
+fn names(game: &Game, items: &[ItemId]) -> Vec<String> {
+    let names = items.iter().map(|&item| game.item(item).name().to_string());
+    names.collect()
+}
+
+fn status_name(game: &Game, status: usize) -> String {
+    let (name, _) = game.statuses.get_index(status).expect("its own status");
+    name.clone()
+}
+
+impl Game {
+    /// Explains run number `run` of a simulation with this policy, seed and
+    /// campaign; see [`Plan`](super::Plan). The earlier runs of the same player
+    /// are played first, and if one of them fails it is the one explained.
+    pub fn trace(
+        &self,
+        policy: Option<PolicyId>,
+        seed: u64,
+        run: u64,
+        campaign: NonZeroU64,
+    ) -> Trace {
+        let first = run - run % campaign.get();
+        let mut traced = self.start(policy, seed, first);
+        for number in first..run {
+            if traced.finish().is_err() {
+                return self.trace(policy, seed, number, campaign);
+            }
+            traced.carry_on(seed, number + 1);
+        }
+        traced.log = Some(Box::new(Log {
+            entries: Vec::new(),
+            depth: 0,
+            last: traced.snapshot.state.clone(),
+        }));
+        let mut steps = Vec::new();
+        let mut error = None;
+        while let Some(node) = traced.snapshot.position() {
+            let done = traced.step();
+            traced.log_changes();
+            let log = traced.log.as_mut().expect("set above");
+            log.depth = 0;
+            let (graph, name) = self.name(node);
+            steps.push(Step {
+                node: format!("{graph}.{name}"),
+                events: std::mem::take(&mut log.entries),
+            });
+            if let Err(failed) = done {
+                error = Some(failed);
+                break;
+            }
+        }
+        // A metric that fails at the end leaves the run finished.
+        let end = traced.snapshot.end().filter(|_| error.is_none());
+        Trace {
+            project: self.name.clone(),
+            policy: policy.map(|policy| self.policy_name(policy).to_string()),
+            seed,
+            run,
+            campaign: campaign.get(),
+            steps,
+            end: end.map(|end| self.name(end).1.to_string()),
+            outcome: end.and_then(|end| self.outcome(end)).map(str::to_string),
+            error,
+        }
+    }
+}

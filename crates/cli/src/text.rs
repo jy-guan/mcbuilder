@@ -1,0 +1,509 @@
+//! Results for a person to read.
+
+use mcbuilder_engine::report::{
+    ExactReport, ExactSummary, MetricReport, Quantiles, Report, Summary, ValueShare,
+};
+use mcbuilder_engine::runtime::{Odds, Trace, Value, What};
+
+/// The most values of a metric whose shares are shown.
+const VALUES: usize = 12;
+
+/// Columns, the first aligned left and the rest right, with lines of their own
+/// among the rows.
+#[derive(Default)]
+struct Table {
+    rows: Vec<Row>,
+}
+
+enum Row {
+    Cells(Vec<String>),
+    Line(String),
+}
+
+impl Table {
+    fn row(&mut self, cells: Vec<String>) {
+        self.rows.push(Row::Cells(cells));
+    }
+
+    fn write(&self, out: &mut String) {
+        let mut widths: Vec<usize> = Vec::new();
+        for row in &self.rows {
+            let Row::Cells(cells) = row else { continue };
+            widths.resize(widths.len().max(cells.len()), 0);
+            for (width, cell) in widths.iter_mut().zip(cells) {
+                *width = (*width).max(cell.chars().count());
+            }
+        }
+        for row in &self.rows {
+            let line = match row {
+                Row::Line(line) => line.clone(),
+                Row::Cells(cells) => {
+                    let mut line = String::new();
+                    for (index, (cell, &width)) in cells.iter().zip(&widths).enumerate() {
+                        if index == 0 {
+                            line.push_str(&format!("{cell:<width$}"));
+                        } else {
+                            line.push_str(&format!("  {cell:>width$}"));
+                        }
+                    }
+                    line
+                }
+            };
+            out.push_str(line.trim_end());
+            out.push('\n');
+        }
+    }
+}
+
+/// A whole number with its thousands separated.
+pub(crate) fn count(number: u64) -> String {
+    thousands(&number.to_string())
+}
+
+fn thousands(digits: &str) -> String {
+    let mut out = String::new();
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
+/// A number to about 4 significant digits, whole numbers in full.
+fn number(value: f64) -> String {
+    let size = value.abs();
+    if !value.is_finite() {
+        return "-".to_string();
+    }
+    if size >= 1e15 || (size != 0.0 && size < 1e-4) {
+        return format!("{value:.3e}");
+    }
+    let decimals = if value.fract() == 0.0 {
+        0
+    } else {
+        (3 - size.log10().floor() as i32).max(0) as usize
+    };
+    let mut digits = format!("{size:.decimals$}");
+    if digits.contains('.') {
+        let end = digits.trim_end_matches('0').trim_end_matches('.').len();
+        digits.truncate(end);
+    }
+    let (whole, part) = digits.split_at(digits.find('.').unwrap_or(digits.len()));
+    let sign = if value < 0.0 { "-" } else { "" };
+    format!("{sign}{}{part}", thousands(whole))
+}
+
+fn maybe(value: Option<f64>) -> String {
+    value.map_or("-".to_string(), number)
+}
+
+fn percent(share: f64) -> String {
+    if share.is_finite() {
+        format!("{}%", number(share * 100.0))
+    } else {
+        "-".to_string()
+    }
+}
+
+/// A share with its interval.
+fn share(share: f64, low: f64, high: f64) -> String {
+    let (low, high) = (number(low * 100.0), number(high * 100.0));
+    format!("{} [{low}, {high}]", percent(share))
+}
+
+/// An outcome, which `end` nodes need not have.
+fn outcome(name: &Option<String>) -> &str {
+    name.as_deref().unwrap_or("(no outcome)")
+}
+
+fn heading(project: &Option<String>) -> &str {
+    project.as_deref().unwrap_or("Project")
+}
+
+fn policy(name: &Option<String>) -> &str {
+    name.as_deref().unwrap_or("share")
+}
+
+/// The rows of the outcomes, one column for each policy. `ends` gives the node
+/// and outcome of each `end` node; those of an outcome with several are listed
+/// under it.
+fn outcomes(
+    table: &mut Table,
+    outcome_names: Vec<&Option<String>>,
+    ends: Vec<(&str, &Option<String>)>,
+    policies: usize,
+    of_outcome: impl Fn(usize, usize) -> String,
+    of_end: impl Fn(usize, usize) -> String,
+) {
+    for (index, name) in outcome_names.into_iter().enumerate() {
+        let mut row = vec![outcome(name).to_string()];
+        row.extend((0..policies).map(|p| of_outcome(p, index)));
+        table.row(row);
+        let nodes: Vec<usize> = (0..ends.len()).filter(|&e| ends[e].1 == name).collect();
+        if nodes.len() > 1 {
+            for end in nodes {
+                let mut row = vec![format!("  at {}", ends[end].0)];
+                row.extend((0..policies).map(|p| of_end(p, end)));
+                table.row(row);
+            }
+        }
+    }
+}
+
+pub(crate) fn report(report: &Report) -> String {
+    let mut out = format!(
+        "{}: {} runs of each policy, seed {}",
+        heading(&report.project),
+        count(report.runs),
+        report.seed
+    );
+    if report.campaign > 1 {
+        out.push_str(&format!(", campaigns of {}", count(report.campaign)));
+    }
+    out.push_str("\nShares are shown with their 95% intervals.\n\n");
+
+    let policies = &report.policies;
+    let mut table = Table::default();
+    let mut head = vec!["Outcome".to_string()];
+    head.extend(policies.iter().map(|p| policy(&p.policy).to_string()));
+    table.row(head);
+    let first = &policies[0];
+    outcomes(
+        &mut table,
+        first.outcomes.iter().map(|o| &o.outcome).collect(),
+        first.ends.iter().map(|e| (&*e.node, &e.outcome)).collect(),
+        policies.len(),
+        |p, i| {
+            let o = &policies[p].outcomes[i];
+            share(o.share, o.low, o.high)
+        },
+        |p, i| {
+            let e = &policies[p].ends[i];
+            share(e.share, e.low, e.high)
+        },
+    );
+    table.write(&mut out);
+
+    for policy in policies {
+        if policy.first.is_empty() && policy.metrics.is_empty() {
+            continue;
+        }
+        out.push('\n');
+        if let Some(name) = &policy.policy {
+            out.push_str(&format!("=== {name} ===\n"));
+        }
+        if !policy.first.is_empty() {
+            let mut table = Table::default();
+            table.row(cells(&[
+                "Runs until first",
+                "players who saw it",
+                "5%",
+                "25%",
+                "50%",
+                "75%",
+                "95%",
+            ]));
+            for first in &policy.first {
+                let mut row = vec![
+                    outcome(&first.outcome).to_string(),
+                    share(first.reached, first.low, first.high),
+                ];
+                let beyond = format!(">{}", count(report.campaign));
+                row.extend(five(&first.quantiles).map(|q| q.map_or_else(|| beyond.clone(), count)));
+                table.row(row);
+            }
+            table.write(&mut out);
+        }
+        if !policy.metrics.is_empty() {
+            if !policy.first.is_empty() {
+                out.push('\n');
+            }
+            metrics(&mut out, &policy.metrics);
+        }
+    }
+    out
+}
+
+fn cells(cells: &[&str]) -> Vec<String> {
+    cells.iter().map(|cell| cell.to_string()).collect()
+}
+
+fn five<T: Copy>(quantiles: &Quantiles<T>) -> impl Iterator<Item = T> {
+    let q = quantiles;
+    [q.p5, q.p25, q.p50, q.p75, q.p95].into_iter()
+}
+
+/// The shares of each value, if they are few.
+fn values(table: &mut Table, values: &Option<Vec<ValueShare>>, boolean: bool) {
+    let Some(values) = values else { return };
+    if values.is_empty() || values.len() > VALUES {
+        return;
+    }
+    let shown: Vec<String> = values
+        .iter()
+        .map(|v| {
+            let value = if boolean {
+                (v.value != 0.0).to_string()
+            } else {
+                number(v.value)
+            };
+            format!("{value}: {}", percent(v.share))
+        })
+        .collect();
+    table
+        .rows
+        .push(Row::Line(format!("  values  {}", shown.join(", "))));
+}
+
+/// A value of `by`.
+fn group(value: &Value) -> String {
+    match value {
+        Value::Number(n) => number(*n),
+        Value::Boolean(b) => b.to_string(),
+        Value::Text(text) => text.clone(),
+    }
+}
+
+/// The mean of a boolean is a share.
+fn mean(value: Option<f64>, boolean: bool) -> String {
+    match value {
+        Some(value) if boolean => percent(value),
+        value => maybe(value),
+    }
+}
+
+fn metrics(out: &mut String, metrics: &[MetricReport<Summary>]) {
+    let mut table = Table::default();
+    table.row(cells(&[
+        "Metric",
+        "count",
+        "mean",
+        "95% of mean",
+        "sd",
+        "min",
+        "5%",
+        "25%",
+        "50%",
+        "75%",
+        "95%",
+        "max",
+    ]));
+    for metric in metrics {
+        let boolean = metric.kind == "boolean";
+        let row = |label: String, s: &Summary| {
+            let interval = match (s.low, s.high) {
+                (Some(low), Some(high)) if boolean => {
+                    format!("[{}, {}]", number(low * 100.0), number(high * 100.0))
+                }
+                (Some(low), Some(high)) => format!("[{}, {}]", number(low), number(high)),
+                _ => "-".to_string(),
+            };
+            let mut row = vec![
+                label,
+                count(s.count),
+                mean(s.mean, boolean),
+                interval,
+                maybe(s.sd),
+                maybe(s.min),
+            ];
+            row.extend(five(&s.quantiles).map(maybe));
+            row.push(maybe(s.max));
+            row
+        };
+        table.row(row(metric.metric.clone(), &metric.all));
+        values(&mut table, &metric.all.values, boolean);
+        for by in &metric.by {
+            table.row(row(format!("  by {}", group(&by.group)), &by.summary));
+        }
+        // With one outcome, this would repeat the whole.
+        if metric.outcomes.len() > 1 {
+            for part in metric.outcomes.iter().filter(|o| o.summary.count > 0) {
+                let label = format!("  outcome {}", outcome(&part.outcome));
+                table.row(row(label, &part.summary));
+            }
+        }
+    }
+    table.write(out);
+}
+
+pub(crate) fn exact(report: &ExactReport) -> String {
+    let mut out = format!("{}: exact chances\n\n", heading(&report.project));
+    let policies = &report.policies;
+    let mut table = Table::default();
+    let mut head = vec!["Outcome".to_string()];
+    head.extend(policies.iter().map(|p| policy(&p.policy).to_string()));
+    table.row(head);
+    let first = &policies[0];
+    outcomes(
+        &mut table,
+        first.outcomes.iter().map(|o| &o.outcome).collect(),
+        first.ends.iter().map(|e| (&*e.node, &e.outcome)).collect(),
+        policies.len(),
+        |p, i| percent(policies[p].outcomes[i].share),
+        |p, i| percent(policies[p].ends[i].share),
+    );
+    if policies.iter().any(|p| p.unfinished > 0.0) {
+        let mut row = vec!["unfinished".to_string()];
+        row.extend(policies.iter().map(|p| percent(p.unfinished)));
+        table.row(row);
+    }
+    let mut row = vec!["states followed".to_string()];
+    row.extend(policies.iter().map(|p| count(p.states as u64)));
+    table.row(row);
+    table.write(&mut out);
+
+    for policy in policies {
+        if policy.metrics.is_empty() {
+            continue;
+        }
+        out.push('\n');
+        if let Some(name) = &policy.policy {
+            out.push_str(&format!("=== {name} ===\n"));
+        }
+        exact_metrics(&mut out, &policy.metrics);
+    }
+    out
+}
+
+fn exact_metrics(out: &mut String, metrics: &[MetricReport<ExactSummary>]) {
+    let mut table = Table::default();
+    table.row(cells(&[
+        "Metric", "chance", "mean", "sd", "min", "5%", "25%", "50%", "75%", "95%", "max",
+    ]));
+    for metric in metrics {
+        let boolean = metric.kind == "boolean";
+        let row = |label: String, chance: Option<f64>, s: &ExactSummary| {
+            let mut row = vec![
+                label,
+                chance.map_or(String::new(), percent),
+                mean(s.mean, boolean),
+                maybe(s.sd),
+                maybe(s.min),
+            ];
+            row.extend(five(&s.quantiles).map(maybe));
+            row.push(maybe(s.max));
+            row
+        };
+        table.row(row(metric.metric.clone(), None, &metric.all));
+        values(&mut table, &metric.all.values, boolean);
+        for by in &metric.by {
+            let label = format!("  by {}", group(&by.group));
+            table.row(row(label, by.share, &by.summary));
+        }
+        if metric.outcomes.len() > 1 {
+            for part in &metric.outcomes {
+                if part.share == Some(0.0) {
+                    continue;
+                }
+                let label = format!("  outcome {}", outcome(&part.outcome));
+                table.row(row(label, part.share, &part.summary));
+            }
+        }
+    }
+    table.write(out);
+}
+
+fn odds(option: &Odds) -> String {
+    let detail = match (option.chance, option.score) {
+        _ if !option.available => "unavailable".to_string(),
+        (Some(chance), _) => percent(chance),
+        (None, score) => format!("score {}", maybe(score)),
+    };
+    format!("{} ({detail})", option.name)
+}
+
+fn list(names: &[String]) -> String {
+    format!("[{}]", names.join(", "))
+}
+
+fn decision(kind: &str, options: &[Odds], picked: &str) -> String {
+    let options: Vec<String> = options.iter().map(odds).collect();
+    format!("{kind}: {} -> {picked}", options.join(", "))
+}
+
+fn entry(what: &What) -> String {
+    match what {
+        What::Chance { options, picked } => decision("chance", options, picked),
+        What::Choice { options, picked } => decision("choice", options, picked),
+        What::Draw { into, items } => format!("draw into {into}: {}", list(items)),
+        What::Event { event } => format!("event {event}"),
+        What::Item { item } => format!("item {item}"),
+        What::Status { status } => format!("status {status}"),
+        What::Change { variable, from, to } => {
+            format!("{variable}: {} -> {}", group(from), group(to))
+        }
+        What::Collection {
+            collection,
+            from,
+            to,
+        } => format!("{collection}: {} -> {}", list(from), list(to)),
+        What::Gained { status, left } => format!("gained {status}, {left} to go"),
+        What::Counted { status, from, to } => format!("{status} stack: {from} -> {to} to go"),
+        What::Ended { status } => format!("{status} stack ended"),
+        What::Record { metric, value, by } => {
+            let by = by.as_ref().map(|by| format!(" (by {})", group(by)));
+            let by = by.unwrap_or_default();
+            format!("record {metric} = {}{by}", group(value))
+        }
+    }
+}
+
+pub(crate) fn trace(trace: &Trace) -> String {
+    let mut out = format!("{}: run {}", heading(&trace.project), trace.run);
+    if let Some(policy) = &trace.policy {
+        out.push_str(&format!(", policy {policy}"));
+    }
+    out.push_str(&format!(", seed {}", trace.seed));
+    if trace.campaign > 1 {
+        out.push_str(&format!(", campaigns of {}", count(trace.campaign)));
+    }
+    out.push('\n');
+    for (number, step) in trace.steps.iter().enumerate() {
+        out.push_str(&format!("\n{}. {}\n", number + 1, step.node));
+        for event in &step.events {
+            let indent = 3 + 2 * event.depth as usize;
+            out.push_str(&format!("{:indent$}{}\n", "", entry(&event.what)));
+        }
+    }
+    out.push('\n');
+    match (&trace.error, &trace.end) {
+        (Some(error), _) => out.push_str(&format!("Failed: {error}\n")),
+        (None, end) => {
+            let end = end.as_deref().unwrap_or_default();
+            out.push_str(&format!("Ended at {end}"));
+            if let Some(outcome) = &trace.outcome {
+                out.push_str(&format!(", outcome {outcome}"));
+            }
+            out.push('\n');
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shows_about_four_digits() {
+        for (value, shown) in [
+            (0.0, "0"),
+            (7.0, "7"),
+            (-1234567.0, "-1,234,567"),
+            (2.0 / 3.0, "0.6667"),
+            (-2.5, "-2.5"),
+            (1234.56, "1,235"),
+            (11.283, "11.28"),
+            (0.0001234567, "0.0001235"),
+            (1.5e-7, "1.500e-7"),
+            (1e300, "1.000e300"),
+            (f64::NAN, "-"),
+        ] {
+            assert_eq!(number(value), shown);
+        }
+        assert_eq!(count(100_000), "100,000");
+        assert_eq!(share(0.11283, 0.1109, 0.1148), "11.28% [11.09, 11.48]");
+    }
+}

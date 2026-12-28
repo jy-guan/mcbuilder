@@ -620,6 +620,7 @@ fn every_tower_formula_has_its_value() {
         ("gold_left.value", number(7.0)),
         ("fight_margin.value", number(3.0)),
         ("fight_margin.by", number(3.0)),
+        ("final_margin.value", number(3.0)),
     ];
 
     let found = formulas(&project);

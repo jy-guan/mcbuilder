@@ -399,26 +399,25 @@ fn simulation_agrees_with_the_solver() {
         let solution = solve(&game);
         sums_to_one(&solution);
         let runs = 200_000;
-        let counts = game
-            .simulate(
-                None,
-                2,
-                runs,
-                NonZeroUsize::new(4).unwrap(),
-                || vec![0u64; solution.ends.len()],
-                |counts, snapshot| {
-                    let same = |end: &End| {
-                        Some(end.node) == snapshot.end() && end.state == *snapshot.state()
-                    };
-                    counts[solution.ends.iter().position(same).unwrap()] += 1;
-                },
-                |counts, part| {
-                    for (count, part) in counts.iter_mut().zip(part) {
-                        *count += part;
-                    }
-                },
-            )
-            .unwrap();
+        let counts = common::simulate(
+            &game,
+            None,
+            2,
+            runs,
+            NonZeroUsize::new(4).unwrap(),
+            || vec![0u64; solution.ends.len()],
+            |counts, snapshot| {
+                let same =
+                    |end: &End| Some(end.node) == snapshot.end() && end.state == *snapshot.state();
+                counts[solution.ends.iter().position(same).unwrap()] += 1;
+            },
+            |counts, part| {
+                for (count, part) in counts.iter_mut().zip(part) {
+                    *count += part;
+                }
+            },
+        )
+        .unwrap();
         for (end, count) in solution.ends.iter().zip(counts) {
             let share = count as f64 / runs as f64;
             let error = (end.chance * (1.0 - end.chance) / runs as f64).sqrt();

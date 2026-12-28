@@ -39,7 +39,8 @@ Text inside a formula takes single quotes: `"tagged(item, 'crit')"`.
 - `variables`: each has `type`, `start` and optionally `lasts`.
   - `type` is `number`, `boolean` or `text`. `text` also needs `values`, the full list
     of allowed texts.
-  - `lasts` is `run` (default) or `campaign`.
+  - `lasts` is `run` (default) or `campaign`. A [campaign](RESULTS.md#campaigns) is a series
+    of runs by one player.
 - `collections`: ordered lists of items. Options: `active` (default false),
   `capacity` and `lasts`. **Only items in an active collection react to events.** Moving
   an item into a full collection is an error, so guard it with an `if`.
@@ -148,7 +149,14 @@ A policy is one kind of player. Each run follows one policy.
 ## Metrics file
 
 Each metric has a `value` formula, `at` (an event or `run_end`) and optionally `by`, a
-formula to group results.
+formula to group results. `value` is a number or a boolean; `by` can also be a text.
+
+- A metric at an event is recorded each time the event is raised, after everything has
+  reacted to it. One at `run_end` is recorded once, after the last node's `do`.
+- `run_end` metrics are also reported for each outcome, so `"score - target"` at `run_end`
+  shows by how much losing runs lost.
+
+[RESULTS.md](RESULTS.md) describes what is reported.
 
 ## Formulas
 

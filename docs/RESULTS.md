@@ -1,0 +1,120 @@
+# Running a project and reading the results
+
+| Command | Purpose |
+|---|---|
+| `mcb run <project>` | Simulate many runs and report the statistics |
+| `mcb exact <project>` | Work out the exact chances, if the project is small enough |
+| `mcb trace <project>` | Explain a single run, step by step |
+
+A project with its own Rust modules is run with its own program instead of `mcb`.
+
+## Options
+
+| Option | Commands | Meaning |
+|---|---|---|
+| `--policy NAME` | all | Which player to follow. `run` and `exact` accept it several times, and use every policy if it is left out. `trace` needs it if there are several |
+| `--json` | all | Print JSON instead of text |
+| `--seed N` | `run`, `trace` | Default 1. The same seed gives the same results, on any number of threads |
+| `--campaign N` | `run`, `trace` | Runs per player, default 1. See [campaigns](#campaigns) |
+| `--runs N` | `run` | Runs per policy, default 100000. Rounded up to whole campaigns |
+| `--threads N` | `run` | Default: one for each processor |
+| `--most N` | `exact` | The most states to follow, default 5000000. More need more time and memory |
+| `--run N` | `trace` | Which run to explain, counting from 0. Default 0 |
+
+Results go to standard output. Progress and errors go to standard error, and a command that
+fails exits with status 1. If a run fails, no statistics are given: the error names the run,
+and the `mcb trace` command that shows what led to it. `trace` itself succeeds even when the run it
+explains failed, because showing the failure is its job.
+
+## Campaigns
+
+A campaign is a series of runs by one player. Variables and collections with
+`lasts: campaign` keep their values from one run to the next; everything else, statuses
+included, starts afresh. Players are independent of each other.
+
+With `--campaign 20 --runs 100000`, 5,000 players make 20 runs each: player 0 makes runs 0 to
+19, player 1 makes runs 20 to 39, and so on. With the default of 1, every run is made by a
+new player.
+
+`exact` covers the first run of a new player only.
+
+## What is reported
+
+**Ends.** The share of runs that ended at each `end` node of the start graph, and with each
+outcome. Nodes that no run reached are listed too.
+
+**Runs until the first.** Only for campaigns. For each outcome, how many runs a player needs
+to see it for the first time, counting the run that has it. Players who never saw it count as
+needing more than the length of the campaign, so a quantile can be "more than 20".
+
+**Metrics.** For each metric in the project: how often it was recorded, mean, standard
+deviation, smallest and largest value, and quantiles. The same is given:
+
+- for each value of its `by` formula, if it has one. More than 1,000 groups is an error;
+- for each outcome of the run, if it is recorded at `run_end`. This is how to see by how
+  much losing runs lost.
+
+A boolean metric counts as 1 when true and 0 when false, so its mean is the share that were true.
+
+`exact` reports only metrics recorded at `run_end`.
+
+### How accurate it is
+
+- **Intervals** are 95% confidence intervals. They cover sampling error only, not whether
+  the model is right. For shares they are Wilson intervals; for means, normal ones, which
+  need many runs to be trusted.
+- Values recorded in the same campaign are related, so the intervals treat the player, not
+  the run or the recording, as the independent unit.
+- **Quantiles:** the quantile for 0.05 is the smallest value that at least 5% of the
+  recordings do not exceed. They are exact while a metric, or group, has at most 1,024
+  different values. Beyond that they are within 0.4% of the true value.
+- With at most 50 different values, the share of each value is given as well.
+
+## JSON
+
+`run` prints one object. Numbers that do not exist, such as an interval from one player, or
+that are too large to represent, are `null`.
+
+```yaml
+project: Tower            # the name, or null
+seed: 1
+runs: 100000              # for each policy, after rounding
+campaign: 20
+policies:
+  - policy: big_spender   # null if the project has no policies
+    outcomes:             # in the order of the graph file; outcome is null for ends without one
+      - { outcome: win, runs: 11283, share: 0.11283, low: 0.1109, high: 0.1148 }
+    ends:
+      - { node: win, outcome: win, runs: 11283, share: 0.11283, low: 0.1109, high: 0.1148 }
+    first:                # empty unless campaign is above 1
+      - outcome: win
+        players: 5000
+        reached: 0.91     # share of players who saw it
+        low: 0.90
+        high: 0.92
+        quantiles: { "0.05": 1, "0.25": 3, "0.5": 6, "0.75": 12, "0.95": null }
+    metrics:
+      - metric: floor_reached
+        at: run_end
+        type: number      # or boolean
+        all:
+          count: 100000
+          mean: 2.9
+          low: 2.89       # the interval of the mean
+          high: 2.91
+          sd: 1.2
+          min: 1
+          max: 5
+          quantiles: { "0.05": 1, "0.25": 2, "0.5": 3, "0.75": 4, "0.95": 5 }
+          values: [{ value: 1, share: 0.14 }]   # null if there are more than 50
+        by: []            # like `all`, each with `group`: a number, boolean or text
+        outcomes: []      # like `all`, each with `outcome`; empty unless at run_end
+```
+
+`exact` prints the same shape without `seed`, `runs`, `campaign`, `first`, `low`, `high` and
+`count`. In place of each count of runs is only its `share`, and every group of a metric has
+the `share` of runs that it covers. Each policy also has `states`, the number followed, and
+`unfinished`, the chance of passing the step limit.
+
+`trace` prints `project`, `policy`, `seed`, `run`, `campaign`, `steps` (a list, each with its
+`node` and `events` in the order they happened), `end`, `outcome` and `error`.

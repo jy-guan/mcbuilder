@@ -1,18 +1,42 @@
 //! Many runs on several threads, with the same result on any number of them.
 
+use std::collections::HashMap;
 use std::fmt;
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU64, NonZeroUsize};
 use std::panic;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread;
 
-use super::run::Snapshot;
+use super::run::Run;
 use super::{Game, PolicyId};
 use crate::error::Error;
 
-/// Runs folded together by one thread. It must not depend on the number of
-/// threads, since it decides the order in which floating-point sums are added.
+/// About as many runs as are folded together by one thread. It must not depend
+/// on the number of threads, since it decides the order in which floating-point
+/// sums are added.
 const CHUNK: u64 = 1024;
+
+/// What to simulate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Plan {
+    /// Makes the choices, as in [`Game::start`].
+    pub policy: Option<PolicyId>,
+    pub seed: u64,
+    /// Each plays one campaign.
+    pub players: u64,
+    /// Runs per player. Run `i` of player `p`, both counted from 0, is run
+    /// number `p * campaign + i`.
+    pub campaign: NonZeroU64,
+    pub threads: NonZeroUsize,
+}
+
+impl Plan {
+    /// The number of runs, or `None` if they are too many to number.
+    pub fn runs(&self) -> Option<u64> {
+        self.players.checked_mul(self.campaign.get())
+    }
+}
 
 /// The first run that failed, and why.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,92 +59,142 @@ impl std::error::Error for Failure {
     }
 }
 
-/// What one thread has done.
-struct Work<T> {
-    /// The result of each chunk, with its number.
-    chunks: Vec<(u64, T)>,
-    failures: Vec<Failure>,
+/// The results of chunks, merged in pairs as they are finished. The pairs are
+/// those of a binary tree over the chunk numbers, so which results are merged
+/// does not depend on the order in which they arrive.
+struct Tree<T> {
+    /// Results waiting for their sibling, by level and place in that level.
+    waiting: Mutex<HashMap<(u32, u64), T>>,
+}
+
+impl<T> Tree<T> {
+    fn add(&self, mut chunk: u64, mut result: T, merge: impl Fn(&mut T, T)) {
+        let mut level = 0;
+        loop {
+            let other = {
+                let mut waiting = lock(&self.waiting);
+                let Some(other) = waiting.remove(&(level, chunk ^ 1)) else {
+                    waiting.insert((level, chunk), result);
+                    return;
+                };
+                other
+            };
+            let (mut left, right) = if chunk & 1 == 0 {
+                (result, other)
+            } else {
+                (other, result)
+            };
+            merge(&mut left, right);
+            result = left;
+            level += 1;
+            chunk /= 2;
+        }
+    }
+
+    /// What is left once every chunk has been added, merged from left to right.
+    fn finish(self, mut total: T, merge: impl Fn(&mut T, T)) -> T {
+        let waiting = self.waiting.into_inner();
+        let waiting = waiting.unwrap_or_else(PoisonError::into_inner);
+        let mut left: Vec<_> = waiting.into_iter().collect();
+        left.sort_by_key(|&((level, place), _)| place << level);
+        for (_, result) in left {
+            merge(&mut total, result);
+        }
+        total
+    }
+}
+
+// Nothing that can panic is done while it is locked, save running out of memory.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Game {
-    /// Simulates runs 0 to `runs - 1` of a policy, as in [`Game::start`], and
-    /// collects their results.
+    /// Simulates the campaigns of `plan.players` players and collects their
+    /// results. Players beyond those whose runs can be numbered are left out.
     ///
-    /// Runs are taken in chunks of fixed size. Each chunk starts from `init`,
-    /// `each` adds every finished run to it in order, and `merge` then adds the
-    /// chunks, in order, to another `init`. So the result, floating-point sums
-    /// included, is the same on any number of threads.
-    #[allow(clippy::too_many_arguments)]
+    /// Players are taken in chunks that do not depend on the number of threads.
+    /// Each chunk starts from `init`, `each` adds every finished run to it in
+    /// order, and `merge` joins neighbouring chunks, the second into the first.
+    /// So the result, floating-point sums included, is the same on any number
+    /// of threads. A player's runs are all in one chunk, one after another:
+    /// the last has a number that is one less than a multiple of the campaign.
+    ///
+    /// `progress` is called after each chunk with the number of runs in it.
     pub fn simulate<T: Send>(
         &self,
-        policy: Option<PolicyId>,
-        seed: u64,
-        runs: u64,
-        threads: NonZeroUsize,
+        plan: &Plan,
         init: impl Fn() -> T + Sync,
-        each: impl Fn(&mut T, &Snapshot) + Sync,
-        merge: impl Fn(&mut T, T),
+        each: impl Fn(&mut T, &Run) + Sync,
+        merge: impl Fn(&mut T, T) + Sync,
+        progress: impl Fn(u64) + Sync,
     ) -> Result<T, Failure> {
-        let chunks = runs.div_ceil(CHUNK);
+        let seed = plan.seed;
+        let campaign = plan.campaign.get();
+        let players = plan.players.min(u64::MAX / campaign);
+        let per_chunk = (CHUNK / campaign).max(1);
+        let chunks = players.div_ceil(per_chunk);
         let next = AtomicU64::new(0);
         // The lowest failing run so far. Runs above it are not needed.
         let lowest = AtomicU64::new(u64::MAX);
+        let tree = Tree {
+            waiting: Mutex::new(HashMap::new()),
+        };
 
         let work = || {
-            let mut work = Work {
-                chunks: Vec::new(),
-                failures: Vec::new(),
-            };
-            let mut run = self.start(policy, seed, 0);
+            let mut failures = Vec::new();
+            let mut run = self.start(plan.policy, seed, 0);
             run.keep_apart();
             loop {
                 let chunk = next.fetch_add(1, Ordering::Relaxed);
                 // Chunks are taken in order, so every chunk before this one is
                 // taken, and a thread that stops here leaves no lower run out.
-                if chunk >= chunks || chunk * CHUNK > lowest.load(Ordering::Relaxed) {
-                    return work;
+                if chunk >= chunks || chunk * per_chunk * campaign > lowest.load(Ordering::Relaxed)
+                {
+                    return failures;
                 }
-                let first = chunk * CHUNK;
+                let first = chunk * per_chunk;
+                let end = first.saturating_add(per_chunk).min(players);
                 let mut result = init();
-                for number in first..first.saturating_add(CHUNK).min(runs) {
-                    if number > lowest.load(Ordering::Relaxed) {
-                        break;
+                'chunk: for player in first..end {
+                    let start = player * campaign;
+                    for number in start..start + campaign {
+                        if number > lowest.load(Ordering::Relaxed) {
+                            break 'chunk;
+                        }
+                        if number == start {
+                            run.restart(seed, number);
+                        } else {
+                            run.carry_on(seed, number);
+                        }
+                        if let Err(error) = run.finish() {
+                            lowest.fetch_min(number, Ordering::Relaxed);
+                            failures.push(Failure { run: number, error });
+                            break 'chunk;
+                        }
+                        each(&mut result, &run);
                     }
-                    run.restart(seed, number);
-                    if let Err(error) = run.finish() {
-                        lowest.fetch_min(number, Ordering::Relaxed);
-                        work.failures.push(Failure { run: number, error });
-                        break;
-                    }
-                    each(&mut result, run.snapshot());
                 }
-                work.chunks.push((chunk, result));
+                // After a failure the results are not wanted.
+                if lowest.load(Ordering::Relaxed) == u64::MAX {
+                    tree.add(chunk, result, &merge);
+                    progress((end - first) * campaign);
+                }
             }
         };
 
-        let threads = chunks.min(threads.get() as u64);
-        let done: Vec<Work<T>> = thread::scope(|scope| {
+        let threads = chunks.min(plan.threads.get() as u64);
+        let failures: Vec<Failure> = thread::scope(|scope| {
             let handles: Vec<_> = (0..threads).map(|_| scope.spawn(work)).collect();
             handles
                 .into_iter()
-                .map(|handle| handle.join().unwrap_or_else(|e| panic::resume_unwind(e)))
+                .flat_map(|handle| handle.join().unwrap_or_else(|e| panic::resume_unwind(e)))
                 .collect()
         });
 
-        let mut results = Vec::new();
-        let mut failures = Vec::new();
-        for work in done {
-            results.extend(work.chunks);
-            failures.extend(work.failures);
-        }
         if let Some(first) = failures.into_iter().min_by_key(|failure| failure.run) {
             return Err(first);
         }
-        results.sort_by_key(|&(chunk, _)| chunk);
-        let mut total = init();
-        for (_, result) in results {
-            merge(&mut total, result);
-        }
-        Ok(total)
+        Ok(tree.finish(init(), &merge))
     }
 }

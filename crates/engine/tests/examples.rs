@@ -58,19 +58,19 @@ fn the_shop_has_the_chances_its_note_gives() {
 }
 
 fn win_rate(game: &Game, policy: &str, runs: u64) -> f64 {
-    let wins = game
-        .simulate(
-            game.policy(policy),
-            1,
-            runs,
-            NonZeroUsize::new(8).unwrap(),
-            || 0u64,
-            |wins, snapshot| {
-                *wins += u64::from(game.outcome(snapshot.end().unwrap()) == Some("win"));
-            },
-            |wins, part| *wins += part,
-        )
-        .unwrap();
+    let wins = common::simulate(
+        game,
+        game.policy(policy),
+        1,
+        runs,
+        NonZeroUsize::new(8).unwrap(),
+        || 0u64,
+        |wins, snapshot| {
+            *wins += u64::from(game.outcome(snapshot.end().unwrap()) == Some("win"));
+        },
+        |wins, part| *wins += part,
+    )
+    .unwrap();
     wins as f64 / runs as f64
 }
 

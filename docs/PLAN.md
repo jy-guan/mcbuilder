@@ -4,7 +4,7 @@ mcbuilder is a general tool for modelling games of chance and choice. You author
 a small graph of events. The tool simulates it many times, then shows the results
 as an explorable probability tree and as aggregate statistics.
 
-Status: **milestone 1 in progress. Steps 0 to 6 are done; step 7 is next.**
+Status: **milestone 1 in progress. Steps 0 to 7 are done; step 8 is next.**
 
 ## Principles
 
@@ -55,8 +55,8 @@ or Next.js. Package manager: npm.
 
 ### Config format
 
-[FORMAT.md](FORMAT.md) defines it, and [examples/tower](../examples/tower) is a complete
-sample. Agreed before step 1.
+[RESULTS.md](RESULTS.md) defines what is reported. [FORMAT.md](FORMAT.md) defines the config, and [examples/tower](../examples/tower) is a complete
+sample. The config format was agreed before step 1.
 
 ### Decisions that are costly to change later
 
@@ -129,14 +129,25 @@ The solver gives its exact win rates: 11.283% for `big_spender`, 3.324% for `com
 and 2.093% for `random`, which needs 18 million states and 8 seconds. A separate Python
 calculation gives the same numbers.
 
+At step 7, recording its four metrics makes `tower` 7 to 8% slower, and full statistics cost
+about 20% more: about 0.8 million runs per second on 1 thread and 4 million on 10. A
+generated large game (150 items, 12 of them owned, 6 statuses, 40 floors of at least 20
+swings, a shop, two policies) runs at about 2,400 on 1 thread and 11,000 on 10. To repeat it:
+`cargo run --release -p mcbuilder-engine --example large -- 10 40000`. That is slower than
+the synthetic game measured before step 1, but the two games are not the same. The other
+programs running at the time make all of these a few percent uncertain.
+
+The statistics of `tower` match a separate Python calculation. Where a player's runs are
+strongly related, 95% intervals held the true value for 94 to 95% of 1,000 seeds.
+
 To revisit:
 
+- Milestone 2: runs between wins, not only until the first, and how often each option is
+  taken at a choice.
+- `mcb exact examples/tower` needs `--most 20000000` for the `random` policy, and about
+  1.7 GB of memory. The default of 5 million states is enough for the other two.
 - Milestone 4: a module cannot check its own fixed numbers when a project is loaded, so
   `radius: -1` or a polygon with two corners is an error only when the node runs.
-- Milestone 3: `spatial` samples a point, so projects that use it cannot be solved exactly.
-  If the tree needs exact odds, it could work out the chance of each region numerically.
-- Step 7: results are kept per 1,024 runs until the end. Merge them as they finish if
-  metrics make them large.
 
 ### Choosing a target, then sampling around it
 
@@ -152,6 +163,10 @@ Aiming at a board and playing towards a flush are both examples. Two built-in mo
   either continuous (denser towards the centre) or banded (nested rings, each with
   a stated probability). All of these are
   ordinary state, so items and statuses can change them.
+
+`spatial` samples a point, so projects that use it are simulated and cannot be solved
+exactly. That was accepted: sampled chances are good enough with enough runs, so region
+chances will not be worked out numerically.
 
 The tree groups outcomes by label or region, never by coordinates.
 

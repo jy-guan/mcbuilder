@@ -7,6 +7,8 @@ use std::path::Path;
 use mcbuilder_engine::SchemaFile;
 use serde_json::{Map, Value, json};
 
+use crate::output::say;
+
 const KEY: &str = "yaml.schemas";
 
 /// How much [`associate`] may do and say.
@@ -45,15 +47,15 @@ pub(crate) fn associate(
             if existing != wanted {
                 fs::write(&path, &wanted)?;
                 if verbose {
-                    println!("Updated {}", path.display());
+                    say!("Updated {}", path.display());
                 }
             } else if verbose {
-                println!("{} already maps the schemas.", path.display());
+                say!("{} already maps the schemas.", path.display());
             }
         }
         Ok(existing) if maps_all(&existing, &mappings) => {
             if verbose {
-                println!("{} already maps the schemas.", path.display());
+                say!("{} already maps the schemas.", path.display());
             }
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -63,7 +65,7 @@ pub(crate) fn associate(
             fs::create_dir_all(folder.join(".vscode"))?;
             // Never replaces a file that appeared since it was looked for.
             fs::File::create_new(&path)?.write_all(wanted.as_bytes())?;
-            println!("Created {}", path.display());
+            say!("Created {}", path.display());
         }
         // Someone else's settings, or a file that cannot be read as text.
         Ok(_) | Err(_) => {
@@ -73,7 +75,7 @@ pub(crate) fn associate(
                 .strip_prefix('{')
                 .and_then(|s| s.strip_suffix('}'))
                 .unwrap_or(inner);
-            println!(
+            say!(
                 "{} was left unchanged. Add these mappings to it:{}",
                 path.display(),
                 inner.trim_end()
@@ -81,7 +83,7 @@ pub(crate) fn associate(
         }
     }
     if verbose {
-        println!(
+        say!(
             "For drop-downs, install the Red Hat YAML extension and open {} itself in VS Code.",
             folder.display()
         );

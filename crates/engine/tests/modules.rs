@@ -167,7 +167,8 @@ fn roller() -> Registry {
 }
 
 fn all_runs(game: &Game, threads: usize) -> Vec<Snapshot> {
-    game.simulate(
+    common::simulate(
+        game,
         None,
         4,
         5000,
