@@ -1,0 +1,7 @@
+version: 1
+name: Coin flip
+note: First to three heads wins; three tails loses. Heads has weight 60 and tails 40, so the chance of winning is 0.68256.
+start: match
+include:
+  state: state.yaml
+  graphs: [graphs/match.yaml, graphs/flip.yaml]

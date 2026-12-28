@@ -4,7 +4,7 @@ mcbuilder is a general tool for modelling games of chance and choice. You author
 a small graph of events. The tool simulates it many times, then shows the results
 as an explorable probability tree and as aggregate statistics.
 
-Status: **milestone 1 in progress. Steps 0 to 2 are done; step 3 is next.**
+Status: **milestone 1 in progress. Steps 0 to 3 are done; step 4 is next.**
 
 ## Principles
 
@@ -65,11 +65,13 @@ sample. Agreed before step 1.
   reproducible.
 - **Random streams are keyed by seed, run, node and visit count**, not taken from
   one sequence per run. Editing one item then disturbs unrelated rolls less, which
-  makes before/after comparisons less noisy.
+  makes before/after comparisons less noisy. The node is identified by its name, so
+  renaming one changes its rolls but adding or reordering others does not.
 - **Modifier order is defined:** collection order, then order within the item.
   Events raised by modifiers have a depth limit; exceeding it is an error.
 - **Snapshots:** state, position and visit counts can be saved and resumed. The
-  tree view depends on this to simulate onwards from any node.
+  tree view depends on this to simulate onwards from any node. They live in memory and
+  belong to the loaded project; a form that can be stored waits until the server needs it.
 - **Formulas in YAML stay small; Rust modules have no such limit.** An expression is
   a one-line formula in config, such as `"mult * 2"`. The built-in language has
   arithmetic, comparison, logic, lookup tables, `if`, `min`, `max`, `floor`, `count`,
@@ -107,6 +109,14 @@ None was expertly tuned, so small gaps mean little. Lessons for the engine:
 - Resolve names to indexes at load, and turn formulas into closures. That was fast enough.
 - Share one read-only model between threads; give each thread its own run state.
 - Runs on 10 threads were about 4.4 times as fast as on 1: this chip has 4 fast cores.
+
+The engine itself, at step 3, plays `coinflip` (about 21 nodes a run) at 4.8 million runs per
+second on 1 thread and 30 million on 10. Two things to revisit:
+
+- Step 5: each thread's buffers are padded so that threads do not share cache lines, which
+  otherwise more than halved the speed on 10 threads. Measure again once runs hold items.
+- Step 7: results are kept per 1,024 runs until the end. Merge them as they finish if
+  metrics make them large.
 
 ### Choosing a target, then sampling around it
 

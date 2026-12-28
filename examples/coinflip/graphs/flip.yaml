@@ -1,0 +1,10 @@
+id: flip
+entry: coin
+nodes:
+  coin:
+    type: chance
+    outcomes:
+      heads: { weight: 60, next: heads }
+      tails: { weight: 40, next: tails }
+  heads: { type: end, outcome: heads }
+  tails: { type: end, outcome: tails }

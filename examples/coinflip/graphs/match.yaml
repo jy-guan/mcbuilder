@@ -1,0 +1,23 @@
+id: match
+entry: toss
+nodes:
+  toss:
+    type: call
+    graph: flip
+    next: { heads: got_heads, tails: got_tails }
+  got_heads:
+    type: effect
+    do: [{ add: heads, by: 1 }]
+    next: score
+  got_tails:
+    type: effect
+    do: [{ add: tails, by: 1 }]
+    next: score
+  score:
+    type: check
+    cases:
+      - { if: "heads == 3", next: win }
+      - { if: "tails == 3", next: loss }
+    else: toss
+  win: { type: end, outcome: win }
+  loss: { type: end, outcome: loss }

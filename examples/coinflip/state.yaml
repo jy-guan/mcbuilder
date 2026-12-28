@@ -1,0 +1,3 @@
+variables:
+  heads: { type: number, start: 0 }
+  tails: { type: number, start: 0 }

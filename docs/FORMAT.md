@@ -1,7 +1,8 @@
 # Project format
 
 A project is a folder with a `game.yaml`, which links to the other files.
-[examples/tower](../examples/tower) is a complete example of everything here.
+[examples/tower](../examples/tower) is a complete example of everything here, and
+[examples/coinflip](../examples/coinflip) is the smallest one.
 
 ## Rules that apply everywhere
 
@@ -31,7 +32,7 @@ Text inside a formula takes single quotes: `"tagged(item, 'crit')"`.
 | `start` | Graph where a run begins |
 | `include` | Files, relative to this one. Keys: `state`, `items`, `statuses`, `graphs`, `policies`, `metrics`. Each takes one path or a list. `state` and `graphs` are required |
 | `events` | Names of every event the project raises. `run_end` is built in, cannot be declared, and can only be used as a metric's `at` |
-| `limits` | Optional. `steps` per run (default 10000) and `event_depth` (default 10). Exceeding either is an error |
+| `limits` | Optional. `steps` per run (default 10000) and `event_depth` (default 10). Exceeding either is an error. Each node visited is one step, in called graphs too |
 
 ## State file
 
@@ -93,6 +94,8 @@ focused:
 | `{ move: item, to: owned }` | Move the picked item. Only allowed in a `pick` node's `do` |
 | `{ module: my_rule, with: { size: 2 } }` | Run a [module](#modules), then apply the effects it returns |
 
+The effects in a list run in order, and each sees the changes made before it.
+
 When an event is raised, items react first (collections in declared order, then item
 order, then modifier order), then statuses (oldest stack first), then metrics are recorded.
 
@@ -112,7 +115,8 @@ One graph per file: `id`, `entry` and `nodes`. Nodes only link within their own 
 | `call` | `graph`; `next`, either one node or a map from each outcome of that graph to a node |
 | `end` | Optional `outcome` and `do` |
 
-- Weights are relative and need not add up to 100.
+- Weights are relative and need not add up to 100. A weight of 0 means never. A negative
+  weight is an error, and so is a node whose weights are all zero.
 - `draw` empties `into`, then draws without replacement. If fewer items are available,
   it draws what there is.
 - An `end` in the start graph ends the run. In a called graph it returns to the caller.

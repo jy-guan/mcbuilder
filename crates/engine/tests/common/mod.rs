@@ -107,3 +107,11 @@ impl Tower {
         assert_eq!(errors.len(), expected.len(), "{errors:#?}");
     }
 }
+
+/// Loads a project from the examples folder.
+pub fn example(name: &str) -> Loaded {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples");
+    load(&Registry::default(), |file| {
+        std::fs::read_to_string(format!("{root}/{name}/{file}")).map_err(|e| e.to_string())
+    })
+}

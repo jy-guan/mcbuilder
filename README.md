@@ -2,8 +2,9 @@
 
 A general tool for modelling games of chance and choice.
 
-**Status: early development. There is no simulation yet.** The `mcb` binary can
-check a project and write editor schemas for it.
+**Status: early development.** The engine can simulate simple graphs (`effect`,
+`check`, weighted `chance`, `call` and `end`), but there is no `mcb` command for
+that yet. The `mcb` binary can check a project and write editor schemas for it.
 
 ## The idea
 
@@ -15,7 +16,8 @@ See [the plan](docs/PLAN.md) for the design and milestones.
 ## Projects
 
 A project is a folder with a `game.yaml`; [the format](docs/FORMAT.md) describes it,
-and [examples/tower](examples/tower) is a complete one.
+[examples/coinflip](examples/coinflip) is a small one, and
+[examples/tower](examples/tower) uses everything.
 
 ```sh
 cargo run -p mcbuilder-cli -- validate examples/tower

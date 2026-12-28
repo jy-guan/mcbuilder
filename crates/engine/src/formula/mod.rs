@@ -236,6 +236,11 @@ impl<'a> Compiler<'a> {
         }
     }
 
+    /// The texts met so far, each at the number that stands for it.
+    pub(crate) fn texts(&self) -> impl Iterator<Item = &str> {
+        self.texts.iter().map(|text| &**text)
+    }
+
     /// The state a run starts in: each variable's `start`, and empty
     /// collections.
     pub fn start_state(&mut self) -> State {
