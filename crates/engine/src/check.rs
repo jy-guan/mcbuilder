@@ -1,0 +1,467 @@
+//! Checks across definitions: names resolve, types agree, nodes are reachable.
+
+use std::collections::{HashSet, VecDeque};
+
+use indexmap::{IndexMap, IndexSet};
+
+use crate::error::{Error, suggestion};
+use crate::load::{Broken, Kind};
+use crate::model::{
+    CallNext, Effect, Graph, Modifier, Node, NodeKind, Origin, Policy, Project, Ref, Scalar,
+    Scores, Value, VarType,
+};
+
+pub(crate) fn check(errors: &mut Vec<Error>, project: &Project, broken: &HashSet<Broken>) {
+    let mut check = Check {
+        errors,
+        project,
+        broken,
+    };
+    check.run();
+}
+
+struct Check<'a> {
+    errors: &'a mut Vec<Error>,
+    project: &'a Project,
+    broken: &'a HashSet<Broken>,
+}
+
+impl Check<'_> {
+    fn error(&mut self, origin: &Origin, message: impl Into<String>) {
+        self.errors.push(Error {
+            file: origin.file.to_string(),
+            path: origin.path.clone(),
+            line: Some(origin.line).filter(|&line| line > 0),
+            message: message.into(),
+        });
+    }
+
+    /// Reports `reference` unless it is one of `known`.
+    fn resolve<'n>(
+        &mut self,
+        reference: &Ref,
+        what: &str,
+        known: impl Iterator<Item = &'n str> + Clone,
+    ) {
+        let name = reference.name.as_str();
+        if !known.clone().any(|k| k == name) {
+            let hint = suggestion(name, known);
+            self.error(
+                &reference.origin,
+                format!("no {what} called '{name}'{hint}"),
+            );
+        }
+    }
+
+    fn known(&self, kind: Kind) -> bool {
+        !self.broken.contains(&Broken::Kind(kind))
+    }
+
+    fn event(&mut self, reference: &Ref) {
+        if !self.broken.contains(&Broken::Events) {
+            let events = self.project.events.iter().map(String::as_str);
+            self.resolve(reference, "event", events);
+        }
+    }
+
+    fn collection(&mut self, reference: &Ref) {
+        if self.known(Kind::State) {
+            let names = self.project.collections.keys().map(String::as_str);
+            self.resolve(reference, "collection", names);
+        }
+    }
+
+    fn graph_name(&mut self, reference: &Ref) {
+        if self.known(Kind::Graphs) {
+            let ids = graphs_with_ids(self.project).map(|(id, _)| id);
+            self.resolve(reference, "graph", ids);
+        }
+    }
+
+    fn run(&mut self) {
+        let project = self.project;
+        if let Some(start) = &project.start {
+            self.graph_name(start);
+        }
+        for item in project.items.values() {
+            self.modifiers(&item.modifiers);
+        }
+        self.attribute_types();
+        for status in project.statuses.values() {
+            self.modifiers(&status.modifiers);
+            if let Some(expires) = &status.expires {
+                self.event(&expires.event);
+            }
+        }
+        for graph in project.graphs.values() {
+            self.graph(graph);
+        }
+        for policy in project.policies.values() {
+            if let Policy::Weighted { origin, scores } = policy {
+                self.scores(origin, scores);
+            }
+        }
+        for metric in project.metrics.values() {
+            if let Some(at) = &metric.at
+                && at.name != "run_end"
+                && !self.broken.contains(&Broken::Events)
+            {
+                let events = project.events.iter().map(String::as_str);
+                self.resolve(at, "event", events.chain(["run_end"]));
+            }
+        }
+    }
+
+    fn modifiers(&mut self, modifiers: &[Modifier]) {
+        for modifier in modifiers {
+            if let Some(event) = &modifier.event {
+                self.event(event);
+            }
+            self.effects(&modifier.effects, false);
+        }
+    }
+
+    fn effects(&mut self, effects: &[Effect], may_move: bool) {
+        for effect in effects {
+            match effect {
+                Effect::Set {
+                    variable,
+                    to,
+                    to_origin,
+                } => self.assign(variable, to, to_origin, false),
+                Effect::Add {
+                    variable,
+                    by,
+                    by_origin,
+                } => self.assign(variable, by, by_origin, true),
+                Effect::Emit(event) => self.event(event),
+                // There is no registry of modules to check against yet.
+                Effect::Module(_) => {}
+                Effect::Gain(status) => {
+                    if self.known(Kind::Statuses) {
+                        let names = self.project.statuses.keys().map(String::as_str);
+                        self.resolve(status, "status", names);
+                    }
+                }
+                Effect::Move { to } => {
+                    if !may_move {
+                        self.error(&to.origin, "'move' is only allowed in a pick node's 'do'");
+                    }
+                    self.collection(to);
+                }
+            }
+        }
+    }
+
+    /// Checks the target of `set` or `add`, and any plain value given to it.
+    fn assign(&mut self, variable: &Ref, value: &Value, origin: &Origin, add: bool) {
+        if !self.known(Kind::State) {
+            return;
+        }
+        let project = self.project;
+        let Some(target) = project.variables.get(&variable.name) else {
+            let names = project.variables.keys().map(String::as_str);
+            self.resolve(variable, "variable", names);
+            return;
+        };
+        let name = &variable.name;
+        if add && !matches!(target.ty, VarType::Number | VarType::Invalid) {
+            let message = format!("'add' needs a number variable, and '{name}' is not one");
+            self.error(&variable.origin, message);
+            return;
+        }
+        let wanted = match (&target.ty, value) {
+            (_, Value::Formula(_)) | (VarType::Invalid, _) => return,
+            (VarType::Number, Value::Number(_)) | (VarType::Boolean, Value::Boolean(_)) => return,
+            (VarType::Number, _) => "a number or a formula",
+            (VarType::Boolean, _) => "true, false or a formula",
+            (VarType::Text { .. }, _) => "a formula, such as \"'text'\"",
+        };
+        self.error(origin, format!("'{name}' needs {wanted}"));
+    }
+
+    fn attribute_types(&mut self) {
+        let project = self.project;
+        let mut seen: IndexMap<&str, (&'static str, &str)> = IndexMap::new();
+        for (item_name, item) in &project.items {
+            for (attr, (value, origin)) in &item.attrs {
+                let kind = match value {
+                    Scalar::Number(_) => "a number",
+                    Scalar::Boolean(_) => "a boolean",
+                    Scalar::Text(_) => "text",
+                };
+                let &mut (first, owner) = seen.entry(attr).or_insert((kind, item_name));
+                if first != kind {
+                    let message = format!("'{attr}' is {kind} here but {first} on '{owner}'");
+                    self.error(origin, message);
+                }
+            }
+        }
+    }
+
+    fn graph(&mut self, graph: &Graph) {
+        let nodes = || graph.nodes.keys().map(String::as_str);
+        if let Some(entry) = &graph.entry {
+            self.resolve(entry, "node", nodes());
+        }
+        // Reachability means little while an edge leads nowhere.
+        let mut whole = graph
+            .entry
+            .as_ref()
+            .is_some_and(|entry| graph.nodes.contains_key(&entry.name));
+        for node in graph.nodes.values() {
+            for target in targets(node) {
+                self.resolve(target, "node", nodes());
+                whole &= graph.nodes.contains_key(&target.name);
+            }
+            whole &= !matches!(
+                node.kind,
+                NodeKind::Invalid
+                    | NodeKind::Call {
+                        next: CallNext::Invalid,
+                        ..
+                    }
+            );
+            self.node(node);
+        }
+        if whole {
+            self.reachable(graph);
+        }
+    }
+
+    fn node(&mut self, node: &Node) {
+        match &node.kind {
+            NodeKind::Effect { effects, .. } | NodeKind::End { effects, .. } => {
+                self.effects(effects, false);
+            }
+            NodeKind::Chance { outcomes, .. } => {
+                for outcome in outcomes.values() {
+                    self.effects(&outcome.effects, false);
+                }
+            }
+            NodeKind::Choice { options, .. } => {
+                for option in options.values() {
+                    self.effects(&option.effects, false);
+                }
+            }
+            NodeKind::Draw { into, exclude, .. } => {
+                for collection in into.iter().chain(exclude) {
+                    self.collection(collection);
+                }
+            }
+            NodeKind::Pick { from, effects, .. } => {
+                if let Some(from) = from {
+                    self.collection(from);
+                }
+                self.effects(effects, true);
+            }
+            NodeKind::Call { graph, next } => {
+                if let Some(graph) = graph {
+                    self.graph_name(graph);
+                    if let Some(called) = self.project.graphs.get(&graph.name) {
+                        self.call_next(&graph.name, called, next);
+                    }
+                }
+            }
+            NodeKind::Check { .. } | NodeKind::Invalid => {}
+        }
+    }
+
+    /// A map of outcomes must cover exactly the ways the called graph can end.
+    fn call_next(&mut self, name: &str, called: &Graph, next: &CallNext) {
+        let CallNext::ByOutcome { targets, origin } = next else {
+            return;
+        };
+        // An unreadable node might be an end.
+        if called
+            .nodes
+            .values()
+            .any(|node| matches!(node.kind, NodeKind::Invalid))
+        {
+            return;
+        }
+        let (outcomes, unnamed) = outcomes(called);
+        if unnamed {
+            let message = format!(
+                "graph '{name}' can end without an outcome, so 'next' must be a single node"
+            );
+            self.error(origin, message);
+        }
+        for (outcome, target) in targets {
+            if !outcomes.contains(outcome.as_str()) {
+                let hint = suggestion(outcome, outcomes.iter().copied());
+                let message = format!("graph '{name}' has no outcome '{outcome}'{hint}");
+                self.error(&target.origin, message);
+            }
+        }
+        for outcome in outcomes {
+            if !targets.contains_key(outcome) {
+                let message = format!("no node for outcome '{outcome}' of graph '{name}'");
+                self.error(origin, message);
+            }
+        }
+    }
+
+    fn reachable(&mut self, graph: &Graph) {
+        let Some(entry) = &graph.entry else {
+            return;
+        };
+        let mut seen = HashSet::from([entry.name.as_str()]);
+        let mut queue = VecDeque::from([entry.name.as_str()]);
+        while let Some(name) = queue.pop_front() {
+            for target in graph.nodes.get(name).into_iter().flat_map(edges) {
+                if seen.insert(&target.name) {
+                    queue.push_back(&target.name);
+                }
+            }
+        }
+        for (name, node) in &graph.nodes {
+            if !seen.contains(name.as_str()) {
+                let message = format!("'{name}' cannot be reached from '{}'", entry.name);
+                self.error(&node.origin, message);
+            }
+        }
+    }
+
+    fn scores(&mut self, all: &Origin, scores: &IndexMap<String, Scores>) {
+        if !self.known(Kind::Graphs) {
+            return;
+        }
+        let choices = choice_nodes(self.project);
+        for (key, scores) in scores {
+            let Some(options) = choices.get(key.as_str()) else {
+                let hint = suggestion(key, choices.keys().map(String::as_str));
+                let message = format!("'{key}' is not a choice node, as 'graph.node'{hint}");
+                // A node that could not be read may well be a choice.
+                if !self.unreadable(key) {
+                    self.error(&scores.origin, message);
+                }
+                continue;
+            };
+            for (option, value) in &scores.options {
+                if options.contains(&option.as_str()) {
+                    continue;
+                }
+                let origin = Origin {
+                    path: format!("{}.{option}", scores.origin.path),
+                    line: match value {
+                        Value::Formula(formula) => formula.origin.line,
+                        _ => scores.origin.line,
+                    },
+                    file: scores.origin.file.clone(),
+                };
+                if option == "note" && matches!(value, Value::Formula(_)) {
+                    continue;
+                }
+                let hint = suggestion(option, options.iter().copied());
+                self.error(&origin, format!("'{key}' has no option '{option}'{hint}"));
+            }
+            for option in options {
+                if !scores.options.contains_key(*option) {
+                    let message = format!("no score for option '{option}'");
+                    self.error(&scores.origin, message);
+                }
+            }
+        }
+        for key in choices.keys().filter(|key| !scores.contains_key(*key)) {
+            self.error(all, format!("no scores for choice node '{key}'"));
+        }
+    }
+
+    fn unreadable(&self, key: &str) -> bool {
+        key.split_once('.')
+            .and_then(|(graph, node)| self.project.graphs.get(graph)?.nodes.get(node))
+            .is_some_and(|node| matches!(node.kind, NodeKind::Invalid))
+    }
+}
+
+/// Every node name a node mentions.
+fn targets(node: &Node) -> Vec<&Ref> {
+    let mut targets = edges(node);
+    // A node-level `next` that every branch overrides is not an edge, but must
+    // still name a node.
+    if let NodeKind::Chance { next, .. } | NodeKind::Choice { next, .. } = &node.kind
+        && let Some(next) = next
+        && !targets.iter().any(|t| std::ptr::eq(*t, next))
+    {
+        targets.push(next);
+    }
+    targets
+}
+
+/// The nodes that can follow a node.
+fn edges(node: &Node) -> Vec<&Ref> {
+    /// Branches with their own target, plus the default if any branch uses it.
+    fn branches<'a>(
+        own: impl Iterator<Item = &'a Option<Ref>> + Clone,
+        default: &'a Option<Ref>,
+    ) -> Vec<&'a Ref> {
+        let used = own.clone().any(Option::is_none);
+        own.flatten()
+            .chain(default.iter().filter(|_| used))
+            .collect()
+    }
+
+    match &node.kind {
+        NodeKind::Effect { next, .. } | NodeKind::Draw { next, .. } => next.iter().collect(),
+        NodeKind::Check { cases, otherwise } => cases
+            .iter()
+            .filter_map(|case| case.next.as_ref())
+            .chain(otherwise)
+            .collect(),
+        NodeKind::Chance { outcomes, next, .. } => {
+            branches(outcomes.values().map(|o| &o.next), next)
+        }
+        NodeKind::Choice { options, next } => branches(options.values().map(|o| &o.next), next),
+        NodeKind::Pick { next, pass, .. } => next.iter().chain(pass).collect(),
+        NodeKind::Call { next, .. } => match next {
+            CallNext::One(next) => vec![next],
+            CallNext::ByOutcome { targets, .. } => targets.values().collect(),
+            CallNext::Invalid => Vec::new(),
+        },
+        NodeKind::End { .. } | NodeKind::Invalid => Vec::new(),
+    }
+}
+
+/// The outcomes a graph can end with, and whether it can end with none.
+pub(crate) fn outcomes(graph: &Graph) -> (IndexSet<&str>, bool) {
+    let mut names = IndexSet::new();
+    let mut unnamed = false;
+    for node in graph.nodes.values() {
+        if let NodeKind::End { outcome, .. } = &node.kind {
+            match outcome {
+                Some(outcome) => {
+                    names.insert(outcome.as_str());
+                }
+                None => unnamed = true,
+            }
+        }
+    }
+    (names, unnamed)
+}
+
+/// The graphs that can be referred to: all but those stored under their path
+/// for want of an id.
+fn graphs_with_ids(project: &Project) -> impl Iterator<Item = (&str, &Graph)> + Clone {
+    project
+        .graphs
+        .iter()
+        .filter(|(key, graph)| key.as_str() != &*graph.file)
+        .map(|(id, graph)| (id.as_str(), graph))
+}
+
+/// The options of each choice node, by `graph.node`.
+pub(crate) fn choice_nodes(project: &Project) -> IndexMap<String, Vec<&str>> {
+    let mut choices = IndexMap::new();
+    for (id, graph) in graphs_with_ids(project) {
+        for (name, node) in &graph.nodes {
+            let options = match &node.kind {
+                NodeKind::Choice { options, .. } => options.keys().map(String::as_str).collect(),
+                NodeKind::Pick { .. } => vec!["pick", "pass"],
+                _ => continue,
+            };
+            choices.insert(format!("{id}.{name}"), options);
+        }
+    }
+    choices
+}

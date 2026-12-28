@@ -1,0 +1,460 @@
+//! The typed form of a project. See `docs/FORMAT.md` for what each part means.
+//!
+//! Maps keep file order. A [`Project`] obtained from
+//! [`Loaded::into_project`](crate::Loaded::into_project) has passed validation:
+//! every name in it resolves and no `Invalid` variant appears.
+
+use std::sync::Arc;
+
+use indexmap::IndexMap;
+
+/// Where something was written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Origin {
+    /// File path relative to the project folder.
+    pub file: Arc<str>,
+    /// Field path inside the file.
+    pub path: String,
+    /// 1-based line, or 0 if unknown.
+    pub line: u32,
+}
+
+/// The use of a name, resolved during validation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ref {
+    /// The name used.
+    pub name: String,
+    /// Where it was used.
+    pub origin: Origin,
+}
+
+/// An unparsed formula: any YAML string where a formula is allowed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Formula {
+    /// The text as written, without YAML quoting.
+    pub source: String,
+    /// Where it was written, for later error reports.
+    pub origin: Origin,
+}
+
+/// A place where a formula is allowed.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Value {
+    /// A plain YAML number.
+    Number(f64),
+    /// A plain YAML boolean.
+    Boolean(bool),
+    /// A YAML string.
+    Formula(Formula),
+}
+
+/// A fixed value: a variable's start or an item attribute.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Scalar {
+    /// A number.
+    Number(f64),
+    /// A boolean.
+    Boolean(bool),
+    /// A text, not a formula.
+    Text(String),
+}
+
+/// A whole project.
+#[derive(Debug, Default)]
+pub struct Project {
+    /// Optional display name.
+    pub name: Option<String>,
+    /// The graph where a run begins.
+    pub start: Option<Ref>,
+    /// Declared events, without the built-in `run_end`.
+    pub events: Vec<String>,
+    /// Bounds on a run.
+    pub limits: Limits,
+    /// The included files, by kind.
+    pub files: Files,
+    /// State variables.
+    pub variables: IndexMap<String, Variable>,
+    /// Item collections.
+    pub collections: IndexMap<String, Collection>,
+    /// Lookup tables.
+    pub tables: IndexMap<String, Table>,
+    /// Items.
+    pub items: IndexMap<String, Item>,
+    /// Statuses.
+    pub statuses: IndexMap<String, Status>,
+    /// Graphs by id. A graph without a usable id (only possible in a project
+    /// with errors) is stored under its file path.
+    pub graphs: IndexMap<String, Graph>,
+    /// Policies.
+    pub policies: IndexMap<String, Policy>,
+    /// Metrics.
+    pub metrics: IndexMap<String, Metric>,
+}
+
+/// Included file paths, relative to the project folder.
+#[derive(Debug, Default)]
+pub struct Files {
+    /// State files.
+    pub state: Vec<String>,
+    /// Item files.
+    pub items: Vec<String>,
+    /// Status files.
+    pub statuses: Vec<String>,
+    /// Graph files.
+    pub graphs: Vec<String>,
+    /// Policy files.
+    pub policies: Vec<String>,
+    /// Metric files.
+    pub metrics: Vec<String>,
+}
+
+/// Bounds on a run; exceeding one is an error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    /// Steps per run.
+    pub steps: u32,
+    /// Events raised from within events.
+    pub event_depth: u32,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            steps: 10_000,
+            event_depth: 10,
+        }
+    }
+}
+
+/// How long state persists.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Lasts {
+    /// One run.
+    #[default]
+    Run,
+    /// Across the runs of a campaign.
+    Campaign,
+}
+
+/// The type of a variable.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VarType {
+    /// A number.
+    Number,
+    /// A boolean.
+    Boolean,
+    /// One of a fixed set of texts.
+    Text {
+        /// The allowed texts.
+        values: Vec<String>,
+    },
+    /// Missing or unknown; only in a project with errors.
+    Invalid,
+}
+
+/// A state variable.
+#[derive(Debug)]
+pub struct Variable {
+    /// Its type.
+    pub ty: VarType,
+    /// Its initial value; `None` only in a project with errors.
+    pub start: Option<Scalar>,
+    /// How long it persists.
+    pub lasts: Lasts,
+}
+
+/// An ordered list of item instances.
+#[derive(Debug)]
+pub struct Collection {
+    /// Whether its items react to events.
+    pub active: bool,
+    /// Maximum number of items, if limited.
+    pub capacity: Option<u32>,
+    /// How long it persists.
+    pub lasts: Lasts,
+}
+
+/// A key of a lookup table.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TableKey {
+    /// A number key.
+    Number(f64),
+    /// A text key.
+    Text(String),
+}
+
+/// A lookup from a number or text to a number, in file order.
+#[derive(Debug, Default)]
+pub struct Table {
+    /// The entries.
+    pub entries: Vec<(TableKey, f64)>,
+}
+
+/// An item.
+#[derive(Debug, Default)]
+pub struct Item {
+    /// Tags.
+    pub tags: Vec<String>,
+    /// Attributes, with where each was written.
+    pub attrs: IndexMap<String, (Scalar, Origin)>,
+    /// Reactions to events.
+    pub modifiers: Vec<Modifier>,
+}
+
+/// A reaction to an event.
+#[derive(Debug)]
+pub struct Modifier {
+    /// The event; `None` only in a project with errors.
+    pub event: Option<Ref>,
+    /// The `if` condition.
+    pub condition: Option<Value>,
+    /// What it does.
+    pub effects: Vec<Effect>,
+}
+
+/// A change to the game.
+#[derive(Debug)]
+pub enum Effect {
+    /// Replace a variable.
+    Set {
+        /// The variable.
+        variable: Ref,
+        /// The new value.
+        to: Value,
+        /// Where `to` was written.
+        to_origin: Origin,
+    },
+    /// Add to a number variable.
+    Add {
+        /// The variable.
+        variable: Ref,
+        /// The amount.
+        by: Value,
+        /// Where `by` was written.
+        by_origin: Origin,
+    },
+    /// Raise an event.
+    Emit(Ref),
+    /// Add one stack of a status.
+    Gain(Ref),
+    /// Move the picked item into a collection.
+    Move {
+        /// The destination.
+        to: Ref,
+    },
+    /// Run a module and apply the effects it returns.
+    Module(ModuleCall),
+}
+
+/// A use of a module. Whether the module exists, and which keys it takes, is
+/// not checked yet.
+#[derive(Debug)]
+pub struct ModuleCall {
+    /// The module's name.
+    pub module: Ref,
+    /// Its parameters.
+    pub with: IndexMap<String, Value>,
+}
+
+/// A status.
+#[derive(Debug)]
+pub struct Status {
+    /// Reactions to events.
+    pub modifiers: Vec<Modifier>,
+    /// When stacks end; `None` only in a project with errors.
+    pub expires: Option<Expires>,
+    /// The module deciding how stacks end; `None` means `separate`.
+    pub stacking: Option<ModuleCall>,
+}
+
+/// When the stacks of a status end.
+#[derive(Debug)]
+pub struct Expires {
+    /// Number of events a stack lasts: a positive whole number or a formula.
+    pub after: Value,
+    /// The event counted.
+    pub event: Ref,
+}
+
+/// A graph of nodes.
+#[derive(Debug)]
+pub struct Graph {
+    /// The file it was read from.
+    pub file: Arc<str>,
+    /// The first node; `None` only in a project with errors.
+    pub entry: Option<Ref>,
+    /// The nodes.
+    pub nodes: IndexMap<String, Node>,
+}
+
+/// A node of a graph.
+#[derive(Debug)]
+pub struct Node {
+    /// Where the node is defined.
+    pub origin: Origin,
+    /// What it does.
+    pub kind: NodeKind,
+}
+
+/// The kinds of node.
+#[derive(Debug)]
+pub enum NodeKind {
+    /// Runs effects.
+    Effect {
+        /// The effects.
+        effects: Vec<Effect>,
+        /// The following node.
+        next: Option<Ref>,
+    },
+    /// Branches on conditions; the first match wins.
+    Check {
+        /// Conditions and their targets.
+        cases: Vec<Case>,
+        /// The target when none match.
+        otherwise: Option<Ref>,
+    },
+    /// A random outcome, picked by weight or by a module.
+    Chance {
+        /// The module that picks, in place of weights.
+        module: Option<ModuleCall>,
+        /// The outcomes.
+        outcomes: IndexMap<String, Outcome>,
+        /// Default following node.
+        next: Option<Ref>,
+    },
+    /// Draws items without replacement.
+    Draw {
+        /// How many to draw.
+        count: u32,
+        /// The collection that is emptied and filled.
+        into: Option<Ref>,
+        /// Collections whose items cannot be drawn.
+        exclude: Vec<Ref>,
+        /// Relative weight of each item.
+        weight: Option<Value>,
+        /// The following node.
+        next: Option<Ref>,
+    },
+    /// A choice between named options.
+    Choice {
+        /// The options.
+        options: IndexMap<String, Choice>,
+        /// Default following node.
+        next: Option<Ref>,
+    },
+    /// A choice of an item from a collection.
+    Pick {
+        /// The collection picked from.
+        from: Option<Ref>,
+        /// Which items may be picked.
+        condition: Option<Value>,
+        /// Effects on picking.
+        effects: Vec<Effect>,
+        /// The node after picking.
+        next: Option<Ref>,
+        /// The node when nothing is picked.
+        pass: Option<Ref>,
+    },
+    /// Runs another graph.
+    Call {
+        /// The graph.
+        graph: Option<Ref>,
+        /// Where to go on return.
+        next: CallNext,
+    },
+    /// Ends the graph.
+    End {
+        /// Optional outcome name.
+        outcome: Option<String>,
+        /// Effects on ending.
+        effects: Vec<Effect>,
+    },
+    /// Unreadable; only in a project with errors.
+    Invalid,
+}
+
+/// Where a `call` node goes on return.
+#[derive(Debug)]
+pub enum CallNext {
+    /// One node, whatever the outcome.
+    One(Ref),
+    /// A node for each outcome.
+    ByOutcome {
+        /// Outcome name to node.
+        targets: IndexMap<String, Ref>,
+        /// Where the map was written.
+        origin: Origin,
+    },
+    /// Missing; only in a project with errors.
+    Invalid,
+}
+
+/// One case of a `check` node.
+#[derive(Debug)]
+pub struct Case {
+    /// The condition; `None` only in a project with errors.
+    pub condition: Option<Value>,
+    /// The target.
+    pub next: Option<Ref>,
+}
+
+/// One outcome of a `chance` node.
+#[derive(Debug)]
+pub struct Outcome {
+    /// Relative weight; `None` on a module's outcomes and in a project with
+    /// errors.
+    pub weight: Option<Value>,
+    /// Effects.
+    pub effects: Vec<Effect>,
+    /// Overrides the node's `next`.
+    pub next: Option<Ref>,
+}
+
+/// One option of a `choice` node.
+#[derive(Debug)]
+pub struct Choice {
+    /// Whether it is available.
+    pub condition: Option<Value>,
+    /// Effects.
+    pub effects: Vec<Effect>,
+    /// Overrides the node's `next`.
+    pub next: Option<Ref>,
+}
+
+/// How choices are made.
+#[derive(Debug)]
+pub enum Policy {
+    /// Evenly among the available options.
+    Random,
+    /// The highest score; the first wins a tie.
+    Weighted {
+        /// Where `scores` was written.
+        origin: Origin,
+        /// Scores by `graph.node`.
+        scores: IndexMap<String, Scores>,
+    },
+    /// Unreadable; only in a project with errors.
+    Invalid,
+}
+
+/// The scores for one choice node.
+#[derive(Debug)]
+pub struct Scores {
+    /// Where they were written.
+    pub origin: Origin,
+    /// A number or formula for each option.
+    ///
+    /// A `note` that names no option of the node also appears here, as a formula.
+    pub options: IndexMap<String, Value>,
+}
+
+/// A recorded value.
+#[derive(Debug)]
+pub struct Metric {
+    /// What to record; `None` only in a project with errors.
+    pub value: Option<Value>,
+    /// The event, or `run_end`; `None` only in a project with errors.
+    pub at: Option<Ref>,
+    /// Groups the results.
+    pub by: Option<Value>,
+}

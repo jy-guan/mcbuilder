@@ -4,7 +4,7 @@ mcbuilder is a general tool for modelling games of chance and choice. You author
 a small graph of events. The tool simulates it many times, then shows the results
 as an explorable probability tree and as aggregate statistics.
 
-Status: **milestone 1 approved, in progress.**
+Status: **milestone 1 in progress. Steps 0 and 1 are done; step 2 is next.**
 
 ## Principles
 
@@ -49,7 +49,7 @@ or Next.js. Package manager: npm.
 | Status | Like an item, but expires after a set number of a named event, such as 2 x `round_end`. Stacks, each with its own countdown |
 | Modifier | Reacts to an event: `event`, optional `if`, then `do` |
 | Node | `chance`, `choice`, `effect`, `check`, `call` (run a subgraph) or `end` |
-| Module | Named Rust logic, built in or supplied by the project; callable from effects, modifiers, chance nodes and policies |
+| Module | Named Rust logic, built in or supplied by the project; usable in any `do` list, chance node, status stacking rule or formula |
 | Policy | Scores the available options at each choice node |
 | Metric | Value recorded at the end of a run or at a named event |
 
@@ -130,9 +130,12 @@ Config covers common rules; modules cover the rest, such as evaluating a poker h
 
 - A module is a Rust type implementing the engine's `Module` trait. It receives
   state, its config parameters and the engine's random source, and returns a value,
-  a list of state changes, or an outcome label.
-- **Built-in modules use the same trait.** `table` and `spatial` ship with the
-  engine and have no special access, which proves the interface is sufficient.
+  a list of effects, an outcome label, or the stacks a status has left.
+- **Common effects stay native.** `set`, `add`, `emit`, `gain` and `move` are not
+  modules: they are used everywhere, and native ones are faster and get full drop-downs
+  and checks.
+- **Built-in modules use the same trait.** `table`, `spatial`, `separate` and `together`
+  ship with the engine and have no special access, which proves the interface is sufficient.
 - Config refers to modules by name: `{ module: poker_hand, with: { target: flush } }`.
 - **Modules are compiled in.** A project with custom logic includes a small Rust
   crate that registers its modules and calls the shared CLI and server entry point.
@@ -170,11 +173,11 @@ One commit per step, made only when its check passes.
 |---|---|---|
 | 0 | Rust workspace, `.gitignore`, README, CI (format, lint, test) | CI is green |
 | 1 | Config loading, validation, and JSON Schemas that include the project's own names, for editor drop-downs | `tower` loads; broken fixtures (missing file, unknown name, dangling edge, bad type) each give an error naming the file and field; `tower` passes its own schemas and a wrong event name fails them |
-| 2 | Expression parser and evaluator | Unit tests pass; a registered Rust function can be called; unknown names fail at load, not during a run |
+| 2 | Expression parser and evaluator | Unit tests pass; a registered Rust function can be called; unknown names fail at load, not during a run; `mcb validate` reports formula errors by file and field |
 | 3 | Runtime: state, `chance`, `effect`, `check`, `call`, `end`, random streams, snapshots | `coinflip` runs; 1 thread and 8 threads match exactly; a resumed snapshot matches the original run |
 | 4 | Exact solver: enumerates outcomes and merges equal states | `coinflip` matches a hand calculation; simulation agrees with the solver within sampling error |
-| 5 | Collections, items, statuses, modifiers, events | Ordering, stacking, expiry and depth-limit tests pass; a two-item combo gives a hand-calculated score |
-| 6 | `choice` nodes, policies, the `Module` trait, `table` and `spatial` modules | `shop` and `target` run; `spatial` matches the closed-form hit rate for a centred circle, both continuous and banded; a test crate outside the engine registers its own module and runs it from config |
+| 5 | Collections, items, statuses, modifiers, events; the `Module` trait, used by effects and stacking | Ordering, stacking, expiry and depth-limit tests pass; `separate` and `together` are modules with no special access; an unknown module name fails at load; a two-item combo gives a hand-calculated score |
+| 6 | `choice` nodes, policies, `table` and `spatial` modules for chance nodes | `shop` and `target` run; `spatial` matches the closed-form hit rate for a centred circle, both continuous and banded; a test crate outside the engine registers its own module and runs it from config |
 | 7 | Parallel runner, campaigns, metrics, CLI output (text and JSON), progress bar | Win rate has a confidence interval; quantiles, end reasons, loss margin and runs until first win are reported; `mcb trace` explains one run; `tower` win rates match the independent script (about 11.3% for `big_spender`, and 2.1% for `random`, which is the one that stacks statuses); a generated large game runs as a stress test and its speed is recorded here |
 | 8 | Balatro example: economy and shop | Checks in the next section pass |
 | 9 | Balatro example: poker module and full runs | Checks in the next section pass; speed is measured and recorded here |

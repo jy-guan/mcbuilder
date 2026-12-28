@@ -1,4 +1,16 @@
 //! The mcbuilder engine: models games of chance and choice.
 //!
 //! This crate does no file or network I/O. Callers load project files and pass
-//! their contents in.
+//! their contents in: [`load`] asks for each file by its path relative to the
+//! project folder.
+
+mod check;
+mod error;
+mod load;
+pub mod model;
+mod schema;
+mod yaml;
+
+pub use error::Error;
+pub use load::{Loaded, load};
+pub use schema::SchemaFile;

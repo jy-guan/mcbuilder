@@ -12,7 +12,11 @@ A project is a folder with a `game.yaml`, which links to the other files.
 - **Order is kept.** Items, outcomes, options and modifiers run in file order.
 - Any definition may have a `note:`. Use it instead of a comment: the web app will
   rewrite these files, and comments would be lost.
-- Avoid `on`, `yes` and `no` as names; some YAML tools read them as booleans.
+- Only `true` and `false` are booleans. Avoid `on`, `yes` and `no` as names; some YAML
+  tools read them as booleans.
+- Variables, collections and tables share one set of names. None of them, and no module,
+  can be called `item`, `and`, `or`, `not`, `true` or `false`. Modules also cannot take
+  the name of a formula function.
 
 **Values and formulas.** Where a formula is allowed, a YAML number or boolean is a
 plain value and a YAML string is always a formula: `by: 1`, `by: "2 + floor"`.
@@ -26,7 +30,7 @@ Text inside a formula takes single quotes: `"tagged(item, 'crit')"`.
 | `name`, `note` | Optional text |
 | `start` | Graph where a run begins |
 | `include` | Files, relative to this one. Keys: `state`, `items`, `statuses`, `graphs`, `policies`, `metrics`. Each takes one path or a list. `state` and `graphs` are required |
-| `events` | Names of every event the project raises. `run_end` is built in and cannot be declared |
+| `events` | Names of every event the project raises. `run_end` is built in, cannot be declared, and can only be used as a metric's `at` |
 | `limits` | Optional. `steps` per run (default 10000) and `event_depth` (default 10). Exceeding either is an error |
 
 ## State file
@@ -60,6 +64,23 @@ Each status has `modifiers` and `expires: { after: 2, event: fight_end }`.
   but two stacks of `set: mult, to: "mult * 2"` multiply by 4.
 - Only stacks held when an event is raised react to it and count it. A stack reacts
   before the event counts towards its expiry, so its last event still has its effect.
+- `after` may be a formula, worked out once for each stack when it is gained. Below 1 is
+  an error.
+- `stacking` is optional and names a [module](#modules) that decides how stacks end.
+
+| Built-in stacking module | Rule |
+|---|---|
+| `separate` (default) | Each stack ends when its own countdown runs out |
+| `together` | Stacks that have run out stay active until every stack has run out, then all end at once. With a `when` condition, it applies only while that is true; otherwise it acts as `separate` |
+
+Items can therefore change how a status stacks. Here, owning any item tagged `steady`
+keeps the highest stack until the last one runs out, and each `lasting` item adds a fight:
+
+```yaml
+focused:
+  expires: { after: "2 + count(owned, 'lasting')", event: fight_end }
+  stacking: { module: together, with: { when: "count(owned, 'steady') > 0" } }
+```
 
 ## Effects
 
@@ -70,6 +91,7 @@ Each status has `modifiers` and `expires: { after: 2, event: fight_end }`.
 | `{ emit: strike }` | Raise an event |
 | `{ gain: focused }` | Add one stack of a status |
 | `{ move: item, to: owned }` | Move the picked item. Only allowed in a `pick` node's `do` |
+| `{ module: my_rule, with: { size: 2 } }` | Run a [module](#modules), then apply the effects it returns |
 
 When an event is raised, items react first (collections in declared order, then item
 order, then modifier order), then statuses (oldest stack first), then metrics are recorded.
@@ -83,6 +105,7 @@ One graph per file: `id`, `entry` and `nodes`. Nodes only link within their own 
 | `effect` | `do`, `next` |
 | `check` | `cases`: list of `{ if, next }`; `else`. First match wins |
 | `chance` with `outcomes` | Named outcomes with `weight` and optional `do` and `next`; `next` on the node is the default |
+| `chance` with `module` | `module`, optional `with`, and named `outcomes` with optional `do` and `next` but no `weight`; the [module](#modules) picks the outcome. `next` on the node is the default |
 | `chance` with `draw` | `from: items`, `count`, `into`, optional `exclude` (collections) and `weight`; `next` |
 | `choice` with `options` | Named options with optional `if`, `do` and `next`; `next` on the node is the default |
 | `choice` with `pick` | `pick: { from, if }`, `do`, `next`, and `pass`, the node to go to if nothing is picked |
@@ -93,6 +116,7 @@ One graph per file: `id`, `entry` and `nodes`. Nodes only link within their own 
 - `draw` empties `into`, then draws without replacement. If fewer items are available,
   it draws what there is.
 - An `end` in the start graph ends the run. In a called graph it returns to the caller.
+- `next` can map outcomes only if every `end` in the called graph has an `outcome`.
 - Every node must be reachable from `entry`.
 
 ## Policies file
@@ -120,9 +144,28 @@ Numbers, `true`, `false`, `'text'`, variables, `item.attr`, `table[key]`, `+ - *
 | `if(condition, a, b)` | `a` when true, otherwise `b` |
 | `min(a, b)`, `max(a, b)`, `floor(a)` | As usual |
 
+## Modules
+
+A module is named Rust logic, for rules that formulas cannot express. Some are built in;
+a project can add its own. Both kinds are used in the same way:
+
+| Where | How | The module returns |
+|---|---|---|
+| Any `do` list | `{ module: name, with: { ... } }` | Effects to apply, in order |
+| `chance` node | `module: name`, `with: { ... }` | The name of an outcome |
+| Status | `stacking: { module: name, with: { ... } }` | The stacks left, after a gain or a count |
+| Any formula | `"name(a, b)"` | A value |
+
+- `with` is optional. Each entry is a value or a formula, worked out each time the module
+  runs.
+- Only `do` and `chance` modules may use randomness, and only from the engine.
+
 ## Editor drop-downs
 
 `mcb schema <project>` writes JSON Schemas to `.mcb/schema/` in the project. They include
-the project's own names, so VS Code offers its events, statuses, nodes and so on.
-`mcb validate` refreshes them. This needs the Red Hat YAML extension. Formulas get no
-suggestions, but `mcb validate` checks them.
+the project's own names, so VS Code offers its events, statuses, nodes and so on. This
+needs the Red Hat YAML extension, with the project folder itself open. Once the schemas
+exist, `mcb validate` refreshes them.
+
+- Formulas get no suggestions, but `mcb validate` checks them.
+- Inside `{ ... }`, a drop-down may stay empty until you type the first letter.

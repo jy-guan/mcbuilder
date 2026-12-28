@@ -1,0 +1,120 @@
+//! The subcommands, and the file access the engine leaves to its caller.
+
+use std::fs;
+use std::io;
+use std::path::Path;
+
+use mcbuilder_engine::model::Project;
+use mcbuilder_engine::{Error, Loaded, SchemaFile, load};
+
+use crate::settings::{self, Mode};
+
+/// Schema folder, relative to the project.
+const SCHEMAS: &str = ".mcb/schema";
+
+fn load_project(folder: &Path) -> Loaded {
+    load(|file| {
+        let path = folder.join(file);
+        // Reading a pipe or device could block for ever.
+        let metadata = fs::metadata(&path).map_err(|e| e.to_string())?;
+        if !metadata.is_file() {
+            return Err("not a file".to_string());
+        }
+        fs::read_to_string(path).map_err(|e| e.to_string())
+    })
+}
+
+/// Returns whether the command succeeded, as [`schema`] does.
+///
+/// Schemas that already exist are refreshed even if the project is invalid, so
+/// that one mistake does not leave the editor rejecting newly added names.
+/// Nothing is created, which keeps this command safe to run in CI.
+pub(crate) fn validate(folder: &Path) -> bool {
+    let loaded = load_project(folder);
+    let schemas = loaded.schemas();
+    let valid = match loaded.into_project() {
+        Ok(project) => {
+            println!("{}", summary(&project, folder));
+            true
+        }
+        Err(errors) => {
+            report(&errors);
+            false
+        }
+    };
+    let written = match schemas {
+        Some(schemas) if folder.join(SCHEMAS).is_dir() => {
+            finish(write(folder, &schemas, Mode::Refresh))
+        }
+        _ => true,
+    };
+    valid && written
+}
+
+pub(crate) fn schema(folder: &Path) -> bool {
+    let loaded = load_project(folder);
+    let Some(schemas) = loaded.schemas() else {
+        report(loaded.errors());
+        eprintln!("Schemas were not written: fix the files that cannot be read first.");
+        return false;
+    };
+    let count = loaded.errors().len();
+    if count > 0 {
+        let errors = plural(count, "error", "errors");
+        eprintln!("Note: the project has {errors}; run `mcb validate` to see them.");
+    }
+    finish(write(folder, &schemas, Mode::Create))
+}
+
+fn finish(result: io::Result<()>) -> bool {
+    if let Err(error) = &result {
+        eprintln!("error: cannot write the schemas: {error}");
+    }
+    result.is_ok()
+}
+
+fn report(errors: &[Error]) {
+    for error in errors {
+        eprintln!("{error}");
+    }
+    eprintln!("{}", plural(errors.len(), "error", "errors"));
+}
+
+fn plural(count: usize, one: &str, many: &str) -> String {
+    format!("{count} {}", if count == 1 { one } else { many })
+}
+
+fn summary(project: &Project, folder: &Path) -> String {
+    let title = project
+        .name
+        .clone()
+        .unwrap_or_else(|| folder.display().to_string());
+    let counts = [
+        plural(project.graphs.len(), "graph", "graphs"),
+        plural(project.items.len(), "item", "items"),
+        plural(project.statuses.len(), "status", "statuses"),
+        plural(project.policies.len(), "policy", "policies"),
+        plural(project.metrics.len(), "metric", "metrics"),
+    ];
+    format!("{title}: valid ({})", counts.join(", "))
+}
+
+fn write(folder: &Path, schemas: &[SchemaFile], mode: Mode) -> io::Result<()> {
+    let target = folder.join(SCHEMAS);
+    // Graph schemas are named after graph files, so drop those of removed ones.
+    match fs::remove_dir_all(target.join("graph")) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    for schema in schemas {
+        let path = target.join(&schema.path);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(path, &schema.content)?;
+    }
+    if mode == Mode::Create {
+        println!("Schemas written to {}", target.display());
+    }
+    settings::associate(folder, SCHEMAS, schemas, mode)
+}
