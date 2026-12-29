@@ -11,7 +11,9 @@ use mcbuilder_engine::formula::Parameter;
 use mcbuilder_engine::formula::State;
 use mcbuilder_engine::model::{Project, Scalar};
 use mcbuilder_engine::module::{ChanceCall, EffectCall, Input, Module, Use};
-use mcbuilder_engine::runtime::{End, Failure, Game, Plan, PolicyId, Snapshot, Solution};
+use mcbuilder_engine::runtime::{
+    End, Failure, Game, Plan, PolicyId, SimulateError, Snapshot, Solution,
+};
 use mcbuilder_engine::{Loaded, Registry, load};
 
 /// The module effect that [`Tower::with_modules`] uses.
@@ -428,4 +430,8 @@ pub fn simulate<T: Send>(
         merge,
         |_| {},
     )
+    .map_err(|error| match error {
+        SimulateError::Failed(failure) => failure,
+        SimulateError::Stopped => unreachable!("a closure never stops"),
+    })
 }

@@ -1,0 +1,245 @@
+//! The requests of `docs/SERVER.md`.
+
+use std::num::NonZeroU64;
+use std::sync::Arc;
+
+use axum::Router;
+use axum::body::Bytes;
+use axum::extract::rejection::{BytesRejection, PathRejection};
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::http::header::CONTENT_TYPE;
+use axum::middleware::from_fn_with_state;
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use mcbuilder_engine::Error;
+use mcbuilder_engine::runtime::Plan;
+use serde::{Deserialize, Serialize};
+
+use crate::App;
+use crate::access::guard;
+use crate::jobs::{Job, Kind, Settings, Work, panic_message};
+use crate::project::{Metric, Project};
+
+/// The largest whole number a browser keeps exact.
+const MOST_SEED: u64 = (1 << 53) - 1;
+
+const NOTE: &str = "mcbuilder is running. The web app is not built yet; \
+                    the API is described in docs/SERVER.md.\n";
+
+pub(crate) fn router(app: Arc<App>) -> Router {
+    Router::new()
+        .route("/", get(async || NOTE))
+        .route("/api/project", get(project))
+        .route("/api/jobs", get(list).post(start))
+        .route("/api/jobs/{id}", get(job).delete(cancel))
+        .fallback(async || Refused::new(StatusCode::NOT_FOUND, "there is nothing here"))
+        .method_not_allowed_fallback(async || {
+            let message = "this cannot be done here with that method";
+            Refused::new(StatusCode::METHOD_NOT_ALLOWED, message)
+        })
+        .layer(from_fn_with_state(Arc::clone(&app), guard))
+        .with_state(app)
+}
+
+/// An answer that says what is wrong.
+#[derive(Serialize)]
+pub(crate) struct Refused {
+    #[serde(skip)]
+    status: StatusCode,
+    message: String,
+    /// The mistakes of the project, if it has any.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    errors: Vec<Error>,
+}
+
+impl Refused {
+    pub fn new(status: StatusCode, message: impl Into<String>) -> Self {
+        Self {
+            status,
+            message: message.into(),
+            errors: Vec::new(),
+        }
+    }
+
+    /// For a mistake in the request or the project.
+    fn mistake(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::UNPROCESSABLE_ENTITY, message)
+    }
+}
+
+impl IntoResponse for Refused {
+    fn into_response(self) -> Response {
+        let json = serde_json::to_string(&self).expect("plain data");
+        send(self.status, json)
+    }
+}
+
+fn send(status: StatusCode, json: String) -> Response {
+    (status, [(CONTENT_TYPE, "application/json")], json).into_response()
+}
+
+/// Loads the project away from the thread that answers requests.
+async fn load(app: &Arc<App>) -> Result<Project, Refused> {
+    let app = Arc::clone(app);
+    let loading = tokio::task::spawn_blocking(move || Project::load(&app.registry, &app.read));
+    loading.await.map_err(|error| {
+        let message = match error.try_into_panic() {
+            Ok(payload) => format!("loading panicked: {}", panic_message(&*payload)),
+            Err(error) => format!("the project could not be loaded: {error}"),
+        };
+        Refused::new(StatusCode::INTERNAL_SERVER_ERROR, message)
+    })
+}
+
+#[derive(Serialize)]
+struct Overview<'a> {
+    fingerprint: &'a str,
+    name: Option<&'a str>,
+    errors: &'a [Error],
+    policies: Vec<&'a str>,
+    metrics: &'a [Metric],
+}
+
+async fn project(State(app): State<Arc<App>>) -> Result<Response, Refused> {
+    let project = load(&app).await?;
+    let (errors, policies) = match &project.game {
+        Ok(game) => (&[][..], game.policies().collect()),
+        Err(errors) => (&errors[..], Vec::new()),
+    };
+    let overview = Overview {
+        fingerprint: &project.fingerprint,
+        name: project.name.as_deref(),
+        errors,
+        policies,
+        metrics: &project.metrics,
+    };
+    let json = serde_json::to_string(&overview).expect("plain data");
+    Ok(send(StatusCode::OK, json))
+}
+
+/// The body of a request to start a job.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Asked {
+    kind: Kind,
+    #[serde(default)]
+    policies: Vec<String>,
+    #[serde(default = "seed")]
+    seed: u64,
+    #[serde(default = "campaign")]
+    campaign: NonZeroU64,
+    #[serde(default = "runs")]
+    runs: NonZeroU64,
+}
+
+// The defaults of `mcb run`.
+fn seed() -> u64 {
+    1
+}
+
+fn campaign() -> NonZeroU64 {
+    NonZeroU64::MIN
+}
+
+fn runs() -> NonZeroU64 {
+    NonZeroU64::new(100_000).expect("not zero")
+}
+
+fn parse(body: &[u8]) -> Result<Asked, Refused> {
+    // Without this, a list of the values in order would do as well.
+    if body.trim_ascii_start().first() != Some(&b'{') {
+        return Err(Refused::mistake("the request must be a JSON object"));
+    }
+    let asked: Asked = serde_json::from_slice(body)
+        .map_err(|error| Refused::mistake(format!("the request cannot be read: {error}")))?;
+    if asked.seed > MOST_SEED {
+        let message = format!("'seed' must be at most {MOST_SEED}");
+        return Err(Refused::mistake(message));
+    }
+    Ok(asked)
+}
+
+/// Loads the project and works out what a job would do.
+async fn prepare(app: &Arc<App>, asked: Asked) -> Result<Work, Refused> {
+    let project = load(app).await?;
+    let game = project.game.map_err(|errors| Refused {
+        errors,
+        ..Refused::mistake("the project has mistakes")
+    })?;
+    let policies = game
+        .choose_policies(&asked.policies)
+        .map_err(Refused::mistake)?;
+    // A project without policies has one, which has no name.
+    let names = match asked.policies {
+        names if !names.is_empty() => names,
+        _ => game.policies().map(str::to_string).collect(),
+    };
+    let campaign = asked.campaign;
+    let players = asked.runs.get().div_ceil(campaign.get());
+    let too_many = || Refused::mistake("there are too many runs to number");
+    let runs = players.checked_mul(campaign.get()).ok_or_else(too_many)?;
+    let total = runs.checked_mul(policies.len() as u64);
+    let total = total.ok_or_else(too_many)?;
+    Ok(Work {
+        fingerprint: project.fingerprint,
+        settings: Settings {
+            kind: asked.kind,
+            policies: names,
+            seed: asked.seed,
+            campaign: campaign.get(),
+            runs,
+        },
+        total,
+        plan: Plan {
+            policy: None,
+            seed: asked.seed,
+            players,
+            campaign,
+            threads: app.threads,
+        },
+        policies,
+        game,
+    })
+}
+
+async fn start(
+    State(app): State<Arc<App>>,
+    body: Result<Bytes, BytesRejection>,
+) -> Result<Response, Refused> {
+    let body = body.map_err(|error| Refused::new(error.status(), error.body_text()))?;
+    let work = prepare(&app, parse(&body)?).await?;
+    let job = app.jobs.start(work).ok_or_else(|| {
+        let message = "another job is running";
+        Refused::new(StatusCode::CONFLICT, message)
+    })?;
+    Ok(send(StatusCode::CREATED, job.json(true)))
+}
+
+async fn list(State(app): State<Arc<App>>) -> Response {
+    let jobs: Vec<String> = app.jobs.all().iter().map(|job| job.json(false)).collect();
+    send(StatusCode::OK, format!("[{}]", jobs.join(",")))
+}
+
+/// The job that a path names.
+fn find(app: &App, id: Result<Path<String>, PathRejection>) -> Result<Arc<Job>, Refused> {
+    let id = id.ok().and_then(|Path(id)| id.parse().ok());
+    id.and_then(|id| app.jobs.find(id))
+        .ok_or_else(|| Refused::new(StatusCode::NOT_FOUND, "there is no such job"))
+}
+
+async fn job(
+    State(app): State<Arc<App>>,
+    id: Result<Path<String>, PathRejection>,
+) -> Result<Response, Refused> {
+    Ok(send(StatusCode::OK, find(&app, id)?.json(true)))
+}
+
+async fn cancel(
+    State(app): State<Arc<App>>,
+    id: Result<Path<String>, PathRejection>,
+) -> Result<Response, Refused> {
+    let job = find(&app, id)?;
+    job.cancel().await;
+    Ok(send(StatusCode::OK, job.json(true)))
+}

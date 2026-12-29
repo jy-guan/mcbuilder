@@ -1,0 +1,85 @@
+# The local server
+
+`mcb serve <project>` starts a server for one project and prints its address. It is what the
+web app talks to. It gives the same results as `mcb run` for the same settings.
+
+| Option | Meaning |
+|---|---|
+| `--port N` | Default 8420. With 0, any free port. A port in use is an error |
+| `--threads N` | Threads for each job. Default: one for each processor |
+
+The project does not have to be valid when the server starts: its errors are shown until they
+are fixed. The files are read again for every request that needs them, so there is nothing to
+restart after an edit.
+
+## Access
+
+The server listens on 127.0.0.1 only, and it has no password. So that a web page you visit
+cannot use it:
+
+- `Host` must be `127.0.0.1` or `localhost`, with the server's port.
+- `Origin`, if sent, must be `http://` followed by that `Host`.
+- A request with a body must have the type `application/json`.
+
+Anything else is refused, with status 403 for the first two and 415 for the last.
+
+## Requests
+
+Everything is JSON. An error has a `message` and, if the project has mistakes, `errors`: a
+list of `{ file, path, line, message }`, where `line` can be `null`. A request that cannot be
+read has status 422, an unknown address 404, and one that does not allow the method 405.
+
+### `GET /api/project`
+
+Status 200 even if the project has mistakes, so that they can be shown.
+
+```yaml
+fingerprint: 9f3c01d2a4b56e78  # changes when the contents of any project file change
+name: Tower                    # null if there is none, or if mistakes hide it
+errors: []                     # if there are any, the lists below are empty
+policies: [big_spender, combo_seeker, random]
+metrics: [{ metric: floor_reached, at: run_end }]
+```
+
+### `POST /api/jobs`
+
+Starts a job and returns it, with status 201. Only `kind` is required:
+
+```yaml
+kind: run
+policies: [random]   # all of them if left out or empty
+seed: 1              # up to 9007199254740991, the largest whole number a browser keeps exact
+campaign: 1
+runs: 100000
+```
+
+The defaults and the rounding of `runs` are those of `mcb run`. Status 422 means that
+the request or the project has a mistake, and 409 that another job is running: a job uses
+every core, so there is only one at a time.
+
+### `GET /api/jobs/<id>`
+
+```yaml
+id: 3
+fingerprint: 9f3c01d2a4b56e78   # of the files that the job used
+request: { kind: run, policies: [random], seed: 1, campaign: 1, runs: 100000 }  # as used, with `runs` rounded up
+state: running                  # running, done, failed or cancelled
+done: 20480                     # runs so far, over all policies
+total: 100000
+seconds: 0.02                   # so far, or in all
+message: null                   # why it failed; after a panic in a module, only what it said
+report: null                    # when done, exactly what `mcb run --json` prints
+```
+
+A result is out of date if its `fingerprint` is not that of the project.
+
+### `GET /api/jobs`
+
+A list of all jobs, newest first, without `report`. The server keeps the last 20 in memory, and
+forgets everything when it stops.
+
+### `DELETE /api/jobs/<id>`
+
+Cancels a job if it is running, and returns it. The answer comes once it has stopped, after
+the runs being played, so another can be started at once. Its results are lost. A job that
+has ended is returned unchanged.

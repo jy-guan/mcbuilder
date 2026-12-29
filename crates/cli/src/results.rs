@@ -2,14 +2,13 @@
 
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::Path;
-use std::thread;
 
 use mcbuilder_engine::Registry;
-use mcbuilder_engine::report::{ExactError, ReportError};
+use mcbuilder_engine::report::{ExactError, PolicyError, ReportError};
 use mcbuilder_engine::runtime::{Game, Plan, PolicyId, Unsolved};
 use serde::Serialize;
 
-use crate::commands::{load_project, report_errors};
+use crate::commands::{load_project, report_errors, threads_or_all};
 use crate::output::{complain, print};
 use crate::progress::Progress;
 use crate::text;
@@ -29,57 +28,37 @@ pub(crate) fn run(registry: &Registry, folder: &Path, options: &RunOptions) -> b
         return false;
     };
     let campaign = options.campaign;
-    let threads = options
-        .threads
-        .or_else(|| thread::available_parallelism().ok())
-        .unwrap_or(NonZeroUsize::MIN);
+    let threads = threads_or_all(options.threads);
     let players = options.runs.get().div_ceil(campaign.get());
     let total = players
         .saturating_mul(campaign.get())
         .saturating_mul(policies.len() as u64);
     let progress = Progress::new("runs", Some(total));
-    let mut all = None;
-    for policy in policies {
-        let plan = Plan {
-            policy,
-            seed: options.seed,
-            players,
-            campaign,
-            threads,
-        };
-        let report = match game.report(&plan, |runs| progress.add(runs)) {
-            Ok(report) => report,
-            Err(error) => {
-                progress.finish();
-                failed(&game, folder, &plan, &error);
-                return false;
-            }
-        };
-        match &mut all {
-            None => all = Some(report),
-            Some(all) => all.policies.extend(report.policies),
+    let plan = Plan {
+        policy: None,
+        seed: options.seed,
+        players,
+        campaign,
+        threads,
+    };
+    let report = game.report_policies(&plan, &policies, |runs| progress.add(runs));
+    progress.finish();
+    match report {
+        Ok(report) => output(options.json, &report, || text::report(&report)),
+        Err(error) => {
+            failed(folder, &plan, &error);
+            false
         }
     }
-    progress.finish();
-    let report = all.expect("at least one policy");
-    output(options.json, &report, || text::report(&report))
 }
 
-fn failed(game: &Game, folder: &Path, plan: &Plan, error: &ReportError) {
-    let ReportError::Failed(failure) = error else {
-        complain!("error: {error}");
+fn failed(folder: &Path, plan: &Plan, error: &PolicyError) {
+    complain!("error: {error}");
+    let ReportError::Failed(failure) = &error.error else {
         return;
     };
-    let policy = plan.policy.map(|id| name_of(game, id));
-    let under = policy.map(|name| format!(" under policy '{name}'"));
-    complain!(
-        "error: run {}{} failed: {}",
-        failure.run,
-        under.unwrap_or_default(),
-        failure.error
-    );
     let program = std::env::args_os().next().unwrap_or_else(|| "mcb".into());
-    let policy = policy.map(|name| format!(" --policy {name}"));
+    let policy = error.name.as_ref().map(|name| format!(" --policy {name}"));
     complain!(
         "To see what happened:\n  {} trace {}{} --seed {} --run {} --campaign {}",
         quoted(&program.to_string_lossy()),
@@ -186,36 +165,13 @@ fn prepare(
             return None;
         }
     };
-    let known: Vec<&str> = game.policies().collect();
-    let asked = if names.is_empty() {
-        known.iter().map(|name| name.to_string()).collect()
-    } else {
-        names.to_vec()
-    };
-    let mut policies = Vec::new();
-    for name in &asked {
-        let Some(policy) = game.policy(name) else {
-            if known.is_empty() {
-                complain!("error: no policy called '{name}': the project has none");
-            } else {
-                let known = known.join(", ");
-                complain!("error: no policy called '{name}'; the project has: {known}");
-            }
-            return None;
-        };
-        policies.push(Some(policy));
+    match game.choose_policies(names) {
+        Ok(policies) => Some((game, policies)),
+        Err(message) => {
+            complain!("error: {message}");
+            None
+        }
     }
-    if policies.is_empty() {
-        policies.push(None);
-    }
-    Some((game, policies))
-}
-
-fn name_of(game: &Game, id: PolicyId) -> &str {
-    let mut names = game.policies();
-    names
-        .find(|name| game.policy(name) == Some(id))
-        .expect("a policy of the game")
 }
 
 fn output(json: bool, value: &impl Serialize, text: impl FnOnce() -> String) -> bool {

@@ -4,11 +4,14 @@ mod common;
 
 use std::collections::BTreeMap;
 use std::num::{NonZeroU64, NonZeroUsize};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use mcbuilder_engine::formula::State;
 use mcbuilder_engine::model::Scalar;
 use mcbuilder_engine::report::{ExactError, Report, ReportError};
-use mcbuilder_engine::runtime::{Counters, Game, Plan, Trace, Unsolved, Value, What};
+use mcbuilder_engine::runtime::{
+    Counters, Game, Observer, Plan, SimulateError, Trace, Unsolved, Value, What,
+};
 use mcbuilder_engine::{Registry, load};
 
 use crate::common::{Tower, build, close, coinflip, example, near, plan};
@@ -290,6 +293,83 @@ fn progress_counts_every_run() {
             players * campaign
         );
     }
+}
+
+/// Lets `allowed` runs be played, then stops.
+struct StopAfter {
+    allowed: u64,
+    asked: AtomicU64,
+}
+
+impl StopAfter {
+    fn new(allowed: u64) -> Self {
+        Self {
+            allowed,
+            asked: AtomicU64::new(0),
+        }
+    }
+}
+
+impl Observer for &StopAfter {
+    fn progress(&self, _: u64) {}
+
+    fn stopped(&self) -> bool {
+        self.asked.fetch_add(1, Ordering::Relaxed) >= self.allowed
+    }
+}
+
+#[test]
+fn an_observer_stops_a_simulation_before_the_next_run() {
+    let game = build(&coinflip());
+    // Many chunks, and one campaign that is longer than the whole of the rest.
+    for (players, campaign) in [(1 << 40, 1), (1, 1 << 40), (1 << 20, 3000)] {
+        for threads in [1, 8] {
+            for allowed in [0, 1, 1500] {
+                let observer = StopAfter::new(allowed);
+                let played = AtomicU64::new(0);
+                let stopped = game.simulate(
+                    &campaigns(1, players, campaign, threads),
+                    || (),
+                    |(), _| {
+                        played.fetch_add(1, Ordering::Relaxed);
+                    },
+                    |(), ()| {},
+                    &observer,
+                );
+                assert_eq!(stopped, Err(SimulateError::Stopped));
+                assert_eq!(played.into_inner(), allowed);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_stopped_report_is_no_report() {
+    let game = build(&coinflip());
+    let plan = campaigns(1, 5000, 1, 8);
+    // Every run is played, and the stop is asked for only in the second report.
+    let observer = StopAfter::new(7000);
+    let error = game.report_policies(&plan, &[None, None], &observer);
+    assert_eq!(error.unwrap_err().error, ReportError::Stopped);
+    let observer = StopAfter::new(10);
+    assert_eq!(game.report(&plan, &observer), Err(ReportError::Stopped));
+    let observer = StopAfter::new(5000);
+    assert_eq!(game.report(&plan, &observer), game.report(&plan, |_| {}));
+}
+
+#[test]
+fn a_report_of_several_policies_joins_those_of_each() {
+    let game = build(&coinflip());
+    let plan = campaigns(1, 100, 1, 2);
+    let done = AtomicU64::new(0);
+    let both = game
+        .report_policies(&plan, &[None, None], |runs| {
+            done.fetch_add(runs, Ordering::Relaxed);
+        })
+        .unwrap();
+    let one = game.report(&plan, |_| {}).unwrap();
+    assert_eq!(both.policies, [one.policies.clone(), one.policies].concat());
+    assert_eq!(done.into_inner(), 200);
 }
 
 #[test]

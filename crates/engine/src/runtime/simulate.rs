@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::panic;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread;
 
@@ -56,6 +56,45 @@ impl fmt::Display for Failure {
 impl std::error::Error for Failure {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         Some(&self.error)
+    }
+}
+
+/// Why a simulation gave no results.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SimulateError {
+    /// A run failed.
+    Failed(Failure),
+    /// The observer asked to stop.
+    Stopped,
+}
+
+impl fmt::Display for SimulateError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Failed(failure) => failure.fmt(f),
+            Self::Stopped => f.write_str("the simulation was stopped"),
+        }
+    }
+}
+
+impl std::error::Error for SimulateError {}
+
+/// Watches a simulation, and may stop it. A closure that takes the number of
+/// runs is an observer that never does.
+pub trait Observer: Sync {
+    /// Called after each chunk with the number of runs in it.
+    fn progress(&self, runs: u64);
+
+    /// Asked before each run, on the thread that would play it, whether to give
+    /// up. Once true it should stay so.
+    fn stopped(&self) -> bool {
+        false
+    }
+}
+
+impl<F: Fn(u64) + Sync> Observer for F {
+    fn progress(&self, runs: u64) {
+        self(runs);
     }
 }
 
@@ -120,15 +159,16 @@ impl Game {
     /// of threads. A player's runs are all in one chunk, one after another:
     /// the last has a number that is one less than a multiple of the campaign.
     ///
-    /// `progress` is called after each chunk with the number of runs in it.
+    /// `observer` is told the progress, and can stop the simulation, which then
+    /// gives no results even if some are complete.
     pub fn simulate<T: Send>(
         &self,
         plan: &Plan,
         init: impl Fn() -> T + Sync,
         each: impl Fn(&mut T, &Run) + Sync,
         merge: impl Fn(&mut T, T) + Sync,
-        progress: impl Fn(u64) + Sync,
-    ) -> Result<T, Failure> {
+        observer: impl Observer,
+    ) -> Result<T, SimulateError> {
         let seed = plan.seed;
         let campaign = plan.campaign.get();
         let players = plan.players.min(u64::MAX / campaign);
@@ -137,6 +177,7 @@ impl Game {
         let next = AtomicU64::new(0);
         // The lowest failing run so far. Runs above it are not needed.
         let lowest = AtomicU64::new(u64::MAX);
+        let stopped = AtomicBool::new(false);
         let tree = Tree {
             waiting: Mutex::new(HashMap::new()),
         };
@@ -149,7 +190,9 @@ impl Game {
                 let chunk = next.fetch_add(1, Ordering::Relaxed);
                 // Chunks are taken in order, so every chunk before this one is
                 // taken, and a thread that stops here leaves no lower run out.
-                if chunk >= chunks || chunk * per_chunk * campaign > lowest.load(Ordering::Relaxed)
+                if chunk >= chunks
+                    || chunk * per_chunk * campaign > lowest.load(Ordering::Relaxed)
+                    || stopped.load(Ordering::Relaxed)
                 {
                     return failures;
                 }
@@ -159,6 +202,10 @@ impl Game {
                 'chunk: for player in first..end {
                     let start = player * campaign;
                     for number in start..start + campaign {
+                        if observer.stopped() {
+                            stopped.store(true, Ordering::Relaxed);
+                            return failures;
+                        }
                         if number > lowest.load(Ordering::Relaxed) {
                             break 'chunk;
                         }
@@ -178,7 +225,7 @@ impl Game {
                 // After a failure the results are not wanted.
                 if lowest.load(Ordering::Relaxed) == u64::MAX {
                     tree.add(chunk, result, &merge);
-                    progress((end - first) * campaign);
+                    observer.progress((end - first) * campaign);
                 }
             }
         };
@@ -192,8 +239,12 @@ impl Game {
                 .collect()
         });
 
+        // Once stopped, a lower run may have failed unseen.
+        if stopped.into_inner() {
+            return Err(SimulateError::Stopped);
+        }
         if let Some(first) = failures.into_iter().min_by_key(|failure| failure.run) {
-            return Err(first);
+            return Err(SimulateError::Failed(first));
         }
         Ok(tree.finish(init(), &merge))
     }

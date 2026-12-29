@@ -29,7 +29,7 @@ use indexmap::{IndexMap, IndexSet};
 pub(crate) use self::random::Dice;
 pub use self::run::{Record, Run, Snapshot};
 pub(crate) use self::run::{env, problem};
-pub use self::simulate::{Failure, Plan};
+pub use self::simulate::{Failure, Observer, Plan, SimulateError};
 pub use self::solve::{End, Solution, Unsolved};
 pub use self::trace::{Counters, Entry, Odds, Step, Trace, Value, What};
 use crate::formula::{Compiled, CompiledCall, ItemId, State};
@@ -454,6 +454,29 @@ impl Game {
     /// The names of the policies, in file order.
     pub fn policies(&self) -> impl Iterator<Item = &str> {
         self.policies.keys().map(String::as_str)
+    }
+
+    /// The policies called `names`, or all of them if there are no names. A
+    /// project without any has one, which is no policy. The error says which
+    /// name is unknown.
+    pub fn choose_policies(&self, names: &[String]) -> Result<Vec<Option<PolicyId>>, String> {
+        let known: Vec<&str> = self.policies().collect();
+        if names.is_empty() {
+            let all: Vec<_> = known.iter().map(|name| self.policy(name)).collect();
+            return Ok(if all.is_empty() { vec![None] } else { all });
+        }
+        let find = |name: &String| {
+            let unknown = || {
+                if known.is_empty() {
+                    format!("no policy called '{name}': the project has none")
+                } else {
+                    let known = known.join(", ");
+                    format!("no policy called '{name}'; the project has: {known}")
+                }
+            };
+            self.policy(name).map(Some).ok_or_else(unknown)
+        };
+        names.iter().map(find).collect()
     }
 
     pub(crate) fn item(&self, item: ItemId) -> &Item {

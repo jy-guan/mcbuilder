@@ -5,7 +5,7 @@ a small graph of events. The tool simulates it many times, then shows the result
 as an explorable probability tree and as aggregate statistics.
 
 Status: **milestone 1 is done (steps 0 to 9). Milestone 2, the aggregate view, is
-in progress: step 10 is next.**
+in progress: step 10 is done.**
 
 ## Principles
 
@@ -25,7 +25,7 @@ in progress: step 10 is next.**
 ```
 crates/engine     config model, expressions, simulation, exact solver; no file or network I/O
 crates/cli        `mcb` binary: validate, run, exact, trace
-crates/server     local HTTP API; reads and writes project files   (milestone 2)
+crates/server     local HTTP API; reads files through the CLI
 web/              Vite + React + TypeScript + Mantine + React Flow (milestone 2)
 examples/         tower, coinflip, shop, target, dice, balatro (the last two include a Rust module crate)
 projects/         gitignored; optional home for private projects

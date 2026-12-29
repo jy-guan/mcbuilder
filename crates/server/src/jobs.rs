@@ -1,0 +1,237 @@
+//! Simulations that run while requests are answered.
+
+use std::any::Any;
+use std::collections::VecDeque;
+use std::panic::{self, AssertUnwindSafe};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
+use std::time::Instant;
+
+use mcbuilder_engine::Game;
+use mcbuilder_engine::report::Report;
+use mcbuilder_engine::runtime::{Observer, Plan, PolicyId};
+use serde::{Deserialize, Serialize};
+use tokio::sync::watch;
+
+/// How many jobs are remembered.
+const KEPT: usize = 20;
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Kind {
+    Run,
+}
+
+/// What a job was asked to do, with everything filled in.
+#[derive(Debug, Serialize)]
+pub(crate) struct Settings {
+    pub kind: Kind,
+    pub policies: Vec<String>,
+    pub seed: u64,
+    pub campaign: u64,
+    /// Of each policy, in whole campaigns.
+    pub runs: u64,
+}
+
+/// A job that is ready to start.
+pub(crate) struct Work {
+    pub fingerprint: String,
+    pub settings: Settings,
+    /// Runs over all policies.
+    pub total: u64,
+    pub game: Game,
+    pub plan: Plan,
+    pub policies: Vec<Option<PolicyId>>,
+}
+
+/// The jobs, newest first. Only the newest can be running.
+#[derive(Default)]
+pub(crate) struct Jobs {
+    list: Mutex<List>,
+}
+
+#[derive(Default)]
+struct List {
+    last_id: u64,
+    jobs: VecDeque<Arc<Job>>,
+}
+
+impl Jobs {
+    // Nothing that can panic is done while it is locked.
+    fn lock(&self) -> MutexGuard<'_, List> {
+        self.list.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Starts a job, unless one is running.
+    pub fn start(&self, work: Work) -> Option<Arc<Job>> {
+        let job = {
+            let mut list = self.lock();
+            if list.jobs.front().is_some_and(|job| job.is_running()) {
+                return None;
+            }
+            list.last_id += 1;
+            let job = Arc::new(Job {
+                id: list.last_id,
+                fingerprint: work.fingerprint,
+                settings: work.settings,
+                total: work.total,
+                started: Instant::now(),
+                done: AtomicU64::new(0),
+                cancelled: AtomicBool::new(false),
+                end: watch::Sender::new(None),
+            });
+            list.jobs.push_front(Arc::clone(&job));
+            list.jobs.truncate(KEPT);
+            job
+        };
+        let worker = Arc::clone(&job);
+        let spawned = thread::Builder::new()
+            .name("job".to_string())
+            .spawn(move || worker.work(&work.game, &work.plan, &work.policies));
+        if let Err(error) = spawned {
+            job.finish(Outcome::Failed(format!("cannot start a thread: {error}")));
+        }
+        Some(job)
+    }
+
+    pub fn find(&self, id: u64) -> Option<Arc<Job>> {
+        self.lock().jobs.iter().find(|job| job.id == id).cloned()
+    }
+
+    pub fn all(&self) -> Vec<Arc<Job>> {
+        self.lock().jobs.iter().cloned().collect()
+    }
+}
+
+pub(crate) struct Job {
+    id: u64,
+    fingerprint: String,
+    settings: Settings,
+    total: u64,
+    started: Instant,
+    /// Runs so far.
+    done: AtomicU64,
+    /// Whether it has been asked to stop.
+    cancelled: AtomicBool,
+    /// `None` while it is running.
+    end: watch::Sender<Option<End>>,
+}
+
+struct End {
+    seconds: f64,
+    outcome: Outcome,
+}
+
+enum Outcome {
+    Done(Box<Report>),
+    Failed(String),
+    Cancelled,
+}
+
+impl Observer for &Job {
+    fn progress(&self, runs: u64) {
+        self.done.fetch_add(runs, Ordering::Relaxed);
+    }
+
+    fn stopped(&self) -> bool {
+        self.cancelled.load(Ordering::Relaxed)
+    }
+}
+
+/// A job as it is sent.
+#[derive(Serialize)]
+struct View<'a> {
+    id: u64,
+    fingerprint: &'a str,
+    request: &'a Settings,
+    state: &'static str,
+    done: u64,
+    total: u64,
+    seconds: f64,
+    message: Option<&'a str>,
+    /// Left out of lists.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    report: Option<Option<&'a Report>>,
+}
+
+impl Job {
+    fn is_running(&self) -> bool {
+        self.end.borrow().is_none()
+    }
+
+    fn work(&self, game: &Game, plan: &Plan, policies: &[Option<PolicyId>]) {
+        // Custom modules may panic. Nothing that was being worked on is used
+        // again, so it does not matter what state a panic left it in.
+        let report = panic::catch_unwind(AssertUnwindSafe(|| {
+            game.report_policies(plan, policies, self)
+        }));
+        self.finish(match report {
+            Ok(Ok(report)) => Outcome::Done(Box::new(report)),
+            Ok(Err(error)) => Outcome::Failed(error.to_string()),
+            Err(payload) => {
+                let message = panic_message(&*payload);
+                Outcome::Failed(format!("the simulation panicked: {message}"))
+            }
+        });
+    }
+
+    fn finish(&self, outcome: Outcome) {
+        self.end.send_modify(|end| {
+            // The results of a cancelled job are lost, even if it got them all.
+            let outcome = if self.cancelled.load(Ordering::Relaxed) {
+                Outcome::Cancelled
+            } else {
+                outcome
+            };
+            let seconds = self.started.elapsed().as_secs_f64();
+            *end = Some(End { seconds, outcome });
+        });
+    }
+
+    /// Stops the job if it is running, and waits until it has.
+    pub async fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+        let mut end = self.end.subscribe();
+        // It cannot fail, since this holds the sender.
+        let _ = end.wait_for(Option::is_some).await;
+    }
+
+    /// The job as it is now, in JSON.
+    pub fn json(&self, with_report: bool) -> String {
+        let end = self.end.borrow();
+        let mut view = View {
+            id: self.id,
+            fingerprint: &self.fingerprint,
+            request: &self.settings,
+            state: "running",
+            done: self.done.load(Ordering::Relaxed),
+            total: self.total,
+            seconds: self.started.elapsed().as_secs_f64(),
+            message: None,
+            report: with_report.then_some(None),
+        };
+        if let Some(end) = &*end {
+            view.seconds = end.seconds;
+            view.state = match &end.outcome {
+                Outcome::Done(report) => {
+                    view.report = with_report.then_some(Some(report));
+                    "done"
+                }
+                Outcome::Failed(message) => {
+                    view.message = Some(message);
+                    "failed"
+                }
+                Outcome::Cancelled => "cancelled",
+            };
+        }
+        serde_json::to_string(&view).expect("plain data")
+    }
+}
+
+/// What a panic said, if it said it in words.
+pub(crate) fn panic_message(payload: &(dyn Any + Send)) -> &str {
+    let literal = payload.downcast_ref::<&str>().copied();
+    let formatted = payload.downcast_ref::<String>().map(String::as_str);
+    literal.or(formatted).unwrap_or("for an unknown reason")
+}

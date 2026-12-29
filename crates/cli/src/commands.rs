@@ -2,27 +2,65 @@
 
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::num::NonZeroUsize;
+use std::path::{Path, PathBuf};
+use std::thread;
 
 use mcbuilder_engine::model::Project;
 use mcbuilder_engine::{Error, Loaded, Registry, SchemaFile, load};
 
-use crate::output::{complain, say};
+use crate::output::{complain, print, say};
 use crate::settings::{self, Mode};
 
 /// Schema folder, relative to the project.
 const SCHEMAS: &str = ".mcb/schema";
 
 pub(crate) fn load_project(registry: &Registry, folder: &Path) -> Loaded {
-    load(registry, |file| {
-        let path = folder.join(file);
-        // Reading a pipe or device could block for ever.
-        let metadata = fs::metadata(&path).map_err(|e| e.to_string())?;
-        if !metadata.is_file() {
-            return Err("not a file".to_string());
-        }
-        fs::read_to_string(path).map_err(|e| e.to_string())
-    })
+    load(registry, |file| read_file(folder, file))
+}
+
+fn read_file(folder: &Path, file: &str) -> Result<String, String> {
+    let path = folder.join(file);
+    // Reading a pipe or device could block for ever.
+    let metadata = fs::metadata(&path).map_err(|e| e.to_string())?;
+    if !metadata.is_file() {
+        return Err("not a file".to_string());
+    }
+    fs::read_to_string(path).map_err(|e| e.to_string())
+}
+
+/// Serves the project until the process is stopped, so it returns only if the
+/// server could not start.
+pub(crate) fn serve(
+    registry: Registry,
+    folder: PathBuf,
+    port: u16,
+    threads: Option<NonZeroUsize>,
+) -> bool {
+    // Its contents may be wrong, as they are shown until they are fixed.
+    if !folder.join("game.yaml").is_file() {
+        let folder = folder.display();
+        complain!("error: there is no project in {folder}: it has no game.yaml");
+        return false;
+    }
+    let read = move |file: &str| read_file(&folder, file);
+    let listening = |address| {
+        let line = format!("Listening on http://{address}\n");
+        // Whoever started it may be waiting to read this.
+        print(&line);
+    };
+    let served = mcbuilder_server::serve(registry, read, port, threads_or_all(threads), listening);
+    if let Err(error) = &served {
+        complain!("error: cannot serve on port {port}: {error}");
+    }
+    served.is_ok()
+}
+
+/// The threads asked for, or one for each processor.
+pub(crate) fn threads_or_all(threads: Option<NonZeroUsize>) -> NonZeroUsize {
+    threads
+        .or_else(|| thread::available_parallelism().ok())
+        .unwrap_or(NonZeroUsize::MIN)
 }
 
 /// Returns whether the command succeeded, as [`schema`] does.

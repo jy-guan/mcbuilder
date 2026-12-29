@@ -1,0 +1,507 @@
+//! The requests of `docs/SERVER.md`, made over TCP to a server whose files are
+//! held in memory.
+
+use std::collections::BTreeMap;
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpStream};
+use std::num::NonZeroUsize;
+use std::sync::{Arc, Mutex, mpsc};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use mcbuilder_engine::Registry;
+use mcbuilder_engine::module::{ChanceCall, Input, Module, Use};
+use serde_json::{Value, json};
+
+/// Long enough for anything here on a slow machine.
+const PATIENCE: Duration = Duration::from_secs(120);
+
+/// More runs than will ever be finished.
+const ENDLESS: u64 = 1 << 50;
+
+const GAME: &str = "version: 1
+name: Toss
+start: main
+include: { state: state.yaml, graphs: main.yaml, policies: policies.yaml, metrics: metrics.yaml }
+";
+
+const TOSS: &str = "id: main
+entry: a
+nodes:
+  a:
+    type: chance
+    outcomes:
+      heads: { weight: 1, next: won }
+      tails: { weight: 1, next: lost }
+  won: { type: end, outcome: win }
+  lost: { type: end, outcome: loss }
+";
+
+const PANICKING: &str = "id: main
+entry: a
+nodes:
+  a:
+    type: chance
+    module: boom
+    outcomes:
+      heads: { next: won }
+  won: { type: end, outcome: win }
+";
+
+const FAILING: &str = "id: main
+entry: a
+nodes:
+  a: { type: end, do: [{ set: x, to: \"1 / x\" }] }
+";
+
+struct Boom;
+
+impl Module for Boom {
+    fn inputs(&self) -> Vec<Input> {
+        Vec::new()
+    }
+
+    fn uses(&self) -> Vec<Use> {
+        vec![Use::Chance]
+    }
+
+    fn chance(&self, _: &mut ChanceCall) -> Result<(), String> {
+        panic!("the module gave up");
+    }
+}
+
+type Files = Arc<Mutex<BTreeMap<&'static str, String>>>;
+
+struct Server {
+    address: SocketAddr,
+    files: Files,
+}
+
+struct Answer {
+    status: u16,
+    headers: String,
+    body: String,
+}
+
+impl Answer {
+    #[track_caller]
+    fn json(&self) -> Value {
+        assert!(
+            self.headers.contains("content-type: application/json"),
+            "{}",
+            self.headers
+        );
+        serde_json::from_str(&self.body).unwrap()
+    }
+}
+
+fn start() -> Server {
+    let files: Files = Arc::default();
+    for (name, content) in [
+        ("game.yaml", GAME),
+        (
+            "state.yaml",
+            "variables:\n  x: { type: number, start: 0 }\n",
+        ),
+        ("main.yaml", TOSS),
+        (
+            "policies.yaml",
+            "one: { type: random }\ntwo: { type: random }\n",
+        ),
+        ("metrics.yaml", "left: { value: \"x\", at: run_end }\n"),
+    ] {
+        files.lock().unwrap().insert(name, content.to_string());
+    }
+    let mut registry = Registry::default();
+    registry.register_module("boom", Boom);
+    let held = Arc::clone(&files);
+    let read = move |file: &str| {
+        let files = held.lock().unwrap();
+        files.get(file).cloned().ok_or("not found".to_string())
+    };
+    let (send, receive) = mpsc::channel();
+    thread::spawn(move || {
+        let threads = NonZeroUsize::new(2).unwrap();
+        mcbuilder_server::serve(registry, read, 0, threads, |address| {
+            send.send(address).unwrap();
+        })
+        .unwrap();
+    });
+    let address = receive.recv_timeout(PATIENCE).unwrap();
+    Server { address, files }
+}
+
+impl Server {
+    fn set(&self, file: &'static str, content: &str) {
+        self.files.lock().unwrap().insert(file, content.to_string());
+    }
+
+    /// Sends exactly these headers, besides what frames the message.
+    fn send(&self, method: &str, path: &str, headers: &[(&str, &str)], body: &str) -> Answer {
+        let mut request = format!("{method} {path} HTTP/1.1\r\nConnection: close\r\n");
+        for (name, value) in headers {
+            request += &format!("{name}: {value}\r\n");
+        }
+        if !body.is_empty() {
+            request += &format!("Content-Length: {}\r\n", body.len());
+        }
+        request += "\r\n";
+        request += body;
+        let mut stream = TcpStream::connect(self.address).unwrap();
+        stream.set_read_timeout(Some(PATIENCE)).unwrap();
+        stream.write_all(request.as_bytes()).unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        let (headers, body) = answer.split_once("\r\n\r\n").unwrap();
+        Answer {
+            status: headers.split(' ').nth(1).unwrap().parse().unwrap(),
+            headers: headers.to_ascii_lowercase(),
+            body: body.to_string(),
+        }
+    }
+
+    fn host(&self) -> String {
+        format!("127.0.0.1:{}", self.address.port())
+    }
+
+    fn get(&self, path: &str) -> Answer {
+        self.send("GET", path, &[("Host", &self.host())], "")
+    }
+
+    fn delete(&self, path: &str) -> Answer {
+        self.send("DELETE", path, &[("Host", &self.host())], "")
+    }
+
+    fn post(&self, body: &str) -> Answer {
+        let host = self.host();
+        let headers = [("Host", &*host), ("Content-Type", "application/json")];
+        self.send("POST", "/api/jobs", &headers, body)
+    }
+
+    #[track_caller]
+    fn started(&self, request: Value) -> Value {
+        let answer = self.post(&request.to_string());
+        assert_eq!(answer.status, 201, "{}", answer.body);
+        answer.json()
+    }
+
+    #[track_caller]
+    fn job(&self, id: &Value) -> Value {
+        let answer = self.get(&format!("/api/jobs/{id}"));
+        assert_eq!(answer.status, 200, "{}", answer.body);
+        answer.json()
+    }
+
+    /// Asks after a job until `done` is true of it.
+    #[track_caller]
+    fn wait(&self, id: &Value, done: impl Fn(&Value) -> bool) -> Value {
+        let began = Instant::now();
+        loop {
+            let job = self.job(id);
+            if done(&job) {
+                return job;
+            }
+            assert!(began.elapsed() < PATIENCE, "{job}");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[track_caller]
+    fn finished(&self, request: Value) -> Value {
+        let id = self.started(request)["id"].clone();
+        self.wait(&id, |job| job["state"] != "running")
+    }
+}
+
+/// An error of the given status, in the shape that all errors have.
+#[track_caller]
+fn refused(answer: &Answer, status: u16) -> Value {
+    assert_eq!(answer.status, status, "{}", answer.body);
+    assert!(answer.headers.contains("cache-control: no-store"));
+    let error = answer.json();
+    assert!(!error["message"].as_str().unwrap().is_empty());
+    error
+}
+
+#[test]
+fn shows_the_project_and_its_mistakes() {
+    let server = start();
+    let answer = server.get("/api/project");
+    assert_eq!(answer.status, 200);
+    assert!(answer.headers.contains("cache-control: no-store"));
+    let good = answer.json();
+    let fingerprint = good["fingerprint"].as_str().unwrap();
+    assert_eq!(fingerprint.len(), 16);
+    assert_eq!(
+        good,
+        json!({
+            "fingerprint": fingerprint,
+            "name": "Toss",
+            "errors": [],
+            "policies": ["one", "two"],
+            "metrics": [{ "metric": "left", "at": "run_end" }],
+        })
+    );
+    assert_eq!(server.get("/api/project").json(), good);
+
+    server.set("main.yaml", &TOSS.replace("next: won", "next: wom"));
+    let answer = server.get("/api/project");
+    assert_eq!(answer.status, 200);
+    let broken = answer.json();
+    assert_ne!(broken["fingerprint"], good["fingerprint"]);
+    assert_eq!(broken["policies"], json!([]));
+    assert_eq!(broken["metrics"], json!([]));
+    let error = &broken["errors"][0];
+    assert_eq!(error["file"], "main.yaml");
+    assert!(error["path"].as_str().unwrap().contains("next"), "{error}");
+    assert!(error["line"].is_u64(), "{error}");
+    assert!(error["message"].as_str().unwrap().contains("wom"));
+    let post = refused(&server.post(r#"{"kind":"run"}"#), 422);
+    assert_eq!(post["errors"], broken["errors"]);
+
+    // A file that cannot be read is a mistake too, and counts.
+    server.files.lock().unwrap().remove("main.yaml");
+    let missing = server.get("/api/project").json();
+    assert_ne!(missing["fingerprint"], broken["fingerprint"]);
+    assert_eq!(missing["errors"][0]["line"], Value::Null);
+
+    server.set("main.yaml", TOSS);
+    assert_eq!(server.get("/api/project").json(), good);
+    server.set("main.yaml", &TOSS.replace("weight: 1", "weight: 2"));
+    let changed = server.get("/api/project").json();
+    assert_eq!(changed["errors"], json!([]));
+    assert_ne!(changed["fingerprint"], good["fingerprint"]);
+}
+
+#[test]
+fn runs_a_job_and_fills_in_its_request() {
+    let server = start();
+    let fingerprint = server.get("/api/project").json()["fingerprint"].clone();
+    let job = server.started(json!({ "kind": "run" }));
+    let request = json!({
+        "kind": "run", "policies": ["one", "two"], "seed": 1, "campaign": 1, "runs": 100_000
+    });
+    assert_eq!(job["request"], request);
+    assert_eq!(job["total"], 200_000);
+    assert_eq!(job["fingerprint"], fingerprint);
+    let job = server.wait(&job["id"], |job| job["state"] != "running");
+    assert_eq!(job["state"], "done", "{job}");
+    assert_eq!(job["done"], 200_000);
+    assert_eq!(job["message"], Value::Null);
+    assert!(job["seconds"].as_f64().unwrap() > 0.0);
+    assert_eq!(job["report"]["project"], "Toss");
+    assert_eq!(job["report"]["runs"], 100_000);
+    assert_eq!(job["report"]["policies"].as_array().unwrap().len(), 2);
+    // It has ended, so cancelling changes nothing.
+    let answer = server.delete(&format!("/api/jobs/{}", job["id"]));
+    assert_eq!((answer.status, answer.json()), (200, job));
+
+    let rounded = server.finished(json!({
+        "kind": "run", "policies": ["two"], "seed": 9_007_199_254_740_991_u64,
+        "campaign": 4, "runs": 10
+    }));
+    assert_eq!(rounded["request"]["runs"], 12);
+    assert_eq!(rounded["total"], 12);
+    assert_eq!(rounded["report"]["runs"], 12);
+}
+
+#[test]
+fn only_one_job_runs_and_it_can_be_cancelled() {
+    let server = start();
+    let endless = json!({ "kind": "run", "runs": ENDLESS }).to_string();
+    let answers: Vec<Answer> = thread::scope(|scope| {
+        let both = [(); 2].map(|()| scope.spawn(|| server.post(&endless)));
+        both.into_iter().map(|post| post.join().unwrap()).collect()
+    });
+    let mut statuses: Vec<u16> = answers.iter().map(|answer| answer.status).collect();
+    statuses.sort_unstable();
+    assert_eq!(statuses, [201, 409]);
+    let started = answers.iter().find(|answer| answer.status == 201).unwrap();
+    let id = started.json()["id"].clone();
+    refused(answers.iter().find(|a| a.status == 409).unwrap(), 409);
+
+    let job = server.wait(&id, |job| job["done"] != 0);
+    assert_eq!(job["state"], "running");
+    assert_eq!(job["report"], Value::Null);
+    assert_eq!(job["total"], 2 * ENDLESS);
+    refused(&server.post(&endless), 409);
+
+    let began = Instant::now();
+    let answer = server.delete(&format!("/api/jobs/{id}"));
+    assert!(began.elapsed() < Duration::from_secs(1));
+    assert_eq!(answer.status, 200);
+    let cancelled = answer.json();
+    assert_eq!(cancelled["state"], "cancelled");
+    assert_eq!(cancelled["report"], Value::Null);
+    assert_eq!(server.job(&id), cancelled);
+
+    let next = server.finished(json!({ "kind": "run", "runs": 10 }));
+    assert_eq!(next["state"], "done");
+
+    // Within one campaign, which is longer than will ever be finished.
+    let long = server.started(json!({ "kind": "run", "campaign": ENDLESS, "runs": 1 }));
+    let answer = server.delete(&format!("/api/jobs/{}", long["id"]));
+    assert_eq!(answer.json()["state"], "cancelled");
+}
+
+#[test]
+fn a_failed_run_is_named_with_its_policy() {
+    let server = start();
+    server.set("main.yaml", FAILING);
+    let job = server.finished(json!({ "kind": "run", "policies": ["two"] }));
+    assert_eq!(job["state"], "failed", "{job}");
+    assert_eq!(
+        job["message"],
+        "run 0 under policy 'two' failed: main.yaml: nodes.a.do[0].to: division by zero (line 4)"
+    );
+    assert_eq!(job["report"], Value::Null);
+}
+
+#[test]
+fn a_panic_fails_the_job_and_not_the_server() {
+    let server = start();
+    server.set("main.yaml", PANICKING);
+    for _ in 0..2 {
+        let job = server.finished(json!({ "kind": "run", "runs": 5000 }));
+        assert_eq!(job["state"], "failed", "{job}");
+        assert_eq!(
+            job["message"],
+            "the simulation panicked: the module gave up"
+        );
+    }
+    server.set("main.yaml", TOSS);
+    let job = server.finished(json!({ "kind": "run", "runs": 10 }));
+    assert_eq!(job["state"], "done");
+}
+
+#[test]
+fn keeps_the_last_twenty_jobs() {
+    let server = start();
+    assert_eq!(server.get("/api/jobs").json(), json!([]));
+    for _ in 0..22 {
+        server.finished(json!({ "kind": "run", "runs": 1 }));
+    }
+    let list = server.get("/api/jobs").json();
+    let jobs = list.as_array().unwrap();
+    let ids: Vec<u64> = jobs.iter().map(|job| job["id"].as_u64().unwrap()).collect();
+    assert_eq!(ids, (3..=22).rev().collect::<Vec<_>>());
+    assert!(jobs.iter().all(|job| job.get("report").is_none()));
+    assert!(jobs.iter().all(|job| job["state"] == "done"));
+    refused(&server.get("/api/jobs/2"), 404);
+    assert!(server.job(&json!(3))["report"].is_object());
+}
+
+#[test]
+fn refuses_other_pages() {
+    let server = start();
+    let host = server.host();
+    let port = server.address.port();
+    let local = format!("localhost:{port}");
+    let own = format!("http://{host}");
+    let body = r#"{"kind":"run","runs":1}"#;
+    let json = ("Content-Type", "application/json; charset=utf-8");
+    // Every kind of request, so that none slips through.
+    let requests = [
+        ("GET", "/", ""),
+        ("GET", "/api/project", ""),
+        ("GET", "/api/jobs", ""),
+        ("POST", "/api/jobs", body),
+        ("GET", "/api/jobs/1", ""),
+        ("DELETE", "/api/jobs/1", ""),
+        ("GET", "/nowhere", ""),
+        ("PUT", "/api/project", ""),
+    ];
+    let wrong_port = format!("127.0.0.1:{}", port.wrapping_add(1));
+    let foreign = format!("example.com:{port}");
+    let other_name = format!("http://{local}");
+    let secure = format!("https://{host}");
+    let refusals: &[&[(&str, &str)]] = &[
+        &[],
+        &[("Host", &foreign)],
+        &[("Host", &wrong_port)],
+        &[("Host", "127.0.0.1")],
+        &[("Host", &host), ("Host", &foreign)],
+        &[("Host", &host), ("Origin", "http://example.com")],
+        &[("Host", &host), ("Origin", "null")],
+        &[("Host", &host), ("Origin", &other_name)],
+        &[("Host", &host), ("Origin", &secure)],
+        &[("Host", &host), ("Origin", &own), ("Origin", "null")],
+    ];
+    for (method, path, body) in requests {
+        for headers in refusals {
+            let headers = [*headers, &[json]].concat();
+            refused(&server.send(method, path, &headers, body), 403);
+        }
+        for kind in ["text/plain", "application/x-www-form-urlencoded", ""] {
+            let headers = [("Host", &*host), ("Content-Type", kind)];
+            refused(&server.send(method, path, &headers, "{}"), 415);
+        }
+        refused(&server.send(method, path, &[("Host", &host)], "{}"), 415);
+    }
+    // Nothing that was refused did anything.
+    assert_eq!(server.get("/api/jobs").json(), json!([]));
+
+    for host in [&host, &local] {
+        let origin = format!("http://{host}");
+        let headers = [("Host", &**host), ("Origin", &*origin), json];
+        let answer = server.send("GET", "/api/project", &headers, "");
+        assert_eq!(answer.status, 200);
+    }
+    let headers = [("Host", &*host), ("Origin", &*own), json];
+    let answer = server.send("POST", "/api/jobs", &headers, body);
+    assert_eq!(answer.status, 201, "{}", answer.body);
+}
+
+#[test]
+fn every_error_has_the_same_shape() {
+    let server = start();
+    for path in ["/nowhere", "/api", "/api/jobs/", "/api/project/x"] {
+        refused(&server.get(path), 404);
+    }
+    for id in ["1", "x", "-1", "%ff", "99999999999999999999"] {
+        refused(&server.get(&format!("/api/jobs/{id}")), 404);
+        refused(&server.delete(&format!("/api/jobs/{id}")), 404);
+    }
+    refused(&server.delete("/api/project"), 405);
+    refused(&server.delete("/api/jobs"), 405);
+    let host = server.host();
+    refused(
+        &server.send("PUT", "/api/jobs/1", &[("Host", &host)], ""),
+        405,
+    );
+    let max = u64::MAX;
+    for body in [
+        "",
+        "{",
+        "nonsense",
+        "[]",
+        r#"["run"]"#,
+        "{}",
+        r#"{"kind":"walk"}"#,
+        r#"{"kind":"run","extra":1}"#,
+        r#"{"kind":"run","runs":"many"}"#,
+        r#"{"kind":"run","runs":1.5}"#,
+        r#"{"kind":"run","runs":0}"#,
+        r#"{"kind":"run","campaign":0}"#,
+        r#"{"kind":"run","seed":-1}"#,
+        r#"{"kind":"run","seed":9007199254740992}"#,
+        r#"{"kind":"run","policies":"one"}"#,
+        r#"{"kind":"run","policies":null}"#,
+        r#"{"kind":"run","policies":["three"]}"#,
+        r#"{"kind":"run"} {}"#,
+        // Too many runs: once rounded up, and once over both policies.
+        &format!(r#"{{"kind":"run","runs":{max},"campaign":2}}"#),
+        &format!(r#"{{"kind":"run","runs":{max}}}"#),
+    ] {
+        let error = refused(&server.post(body), 422);
+        assert!(error.get("errors").is_none(), "{body}");
+    }
+    // One byte too many, all of which is read, so the connection is not reset.
+    refused(&server.post(&" ".repeat((2 << 20) + 1)), 413);
+    assert_eq!(server.get("/api/jobs").json(), json!([]));
+
+    let note = server.get("/");
+    assert_eq!(note.status, 200);
+    assert!(note.headers.contains("content-type: text/plain"));
+    assert!(note.body.contains("not built yet"));
+}

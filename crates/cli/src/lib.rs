@@ -95,6 +95,17 @@ enum Command {
         #[arg(long, default_value_t = 0, value_name = "N")]
         run: u64,
     },
+    /// Serve a project to the web app, until stopped.
+    Serve {
+        /// The project folder, which holds game.yaml.
+        project: PathBuf,
+        /// The port on 127.0.0.1; 0 for any free one.
+        #[arg(long, default_value_t = 8420, value_name = "N")]
+        port: u16,
+        /// Threads for each job; one for each processor if left out.
+        #[arg(long, value_name = "N")]
+        threads: Option<NonZeroUsize>,
+    },
 }
 
 /// [`run_with`] the built-in modules only.
@@ -153,6 +164,11 @@ pub fn run_with(registry: Registry) {
             };
             results::trace(&registry, &project, &options)
         }
+        Command::Serve {
+            project,
+            port,
+            threads,
+        } => commands::serve(registry, project, port, threads),
     };
     if !succeeded {
         std::process::exit(1);

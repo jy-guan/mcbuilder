@@ -51,6 +51,15 @@ cargo run --release -p mcbuilder-cli -- trace examples/tower --policy big_spende
 [Running a project and reading the results](docs/RESULTS.md) describes the options, the
 statistics and the JSON.
 
+## Serving a project
+
+```sh
+cargo run --release -p mcbuilder-cli -- serve examples/tower
+```
+
+`mcb serve <project>` starts a local server with the same results as `mcb run`, for the web
+app that is not built yet. [The local server](docs/SERVER.md) describes its requests.
+
 ## Checking a project
 
 ```sh

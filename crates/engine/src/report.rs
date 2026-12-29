@@ -11,7 +11,10 @@ use serde::Serialize;
 use self::stats::{Clusters, Dist, Moments, effective, key, normal, value_of, wilson};
 use crate::error::Error;
 pub use crate::runtime::Value;
-use crate::runtime::{Failure, Game, NodeId, Plan, PolicyId, Record, Run, Unsolved, env, problem};
+use crate::runtime::{
+    Failure, Game, NodeId, Observer, Plan, PolicyId, Record, Run, SimulateError, Unsolved, env,
+    problem,
+};
 
 /// The most groups a metric may have.
 const GROUPS: usize = 1000;
@@ -230,6 +233,8 @@ pub enum ReportError {
     Groups(Error),
     /// The runs are too many to number.
     TooManyRuns,
+    /// The observer asked to stop.
+    Stopped,
 }
 
 impl fmt::Display for ReportError {
@@ -238,11 +243,51 @@ impl fmt::Display for ReportError {
             Self::Failed(failure) => failure.fmt(f),
             Self::Groups(error) => error.fmt(f),
             Self::TooManyRuns => f.write_str("there are too many runs to number"),
+            Self::Stopped => SimulateError::Stopped.fmt(f),
         }
     }
 }
 
 impl std::error::Error for ReportError {}
+
+/// Why there is no report of several policies.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PolicyError {
+    /// The policy being simulated.
+    pub policy: Option<PolicyId>,
+    /// Its name.
+    pub name: Option<String>,
+    pub error: ReportError,
+}
+
+/// A failed run is named along with its policy.
+impl fmt::Display for PolicyError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let ReportError::Failed(failure) = &self.error else {
+            return self.error.fmt(f);
+        };
+        write!(f, "run {}", failure.run)?;
+        if let Some(name) = &self.name {
+            write!(f, " under policy '{name}'")?;
+        }
+        write!(f, " failed: {}", failure.error)
+    }
+}
+
+impl std::error::Error for PolicyError {}
+
+/// Lends an observer to one of several simulations.
+struct Lent<'a, O>(&'a O);
+
+impl<O: Observer> Observer for Lent<'_, O> {
+    fn progress(&self, runs: u64) {
+        self.0.progress(runs);
+    }
+
+    fn stopped(&self) -> bool {
+        self.0.stopped()
+    }
+}
 
 /// Why there is no exact report.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -636,11 +681,7 @@ fn metric_report<S>(
 impl Game {
     /// Simulates a plan and reports its statistics; see [`Game::simulate`].
     /// The report holds the one policy of the plan.
-    pub fn report(
-        &self,
-        plan: &Plan,
-        progress: impl Fn(u64) + Sync,
-    ) -> Result<Report, ReportError> {
+    pub fn report(&self, plan: &Plan, observer: impl Observer) -> Result<Report, ReportError> {
         let runs = plan.runs().ok_or(ReportError::TooManyRuns)?;
         let campaign = plan.campaign.get();
         let layout = Layout::new(self);
@@ -650,9 +691,12 @@ impl Game {
                 || Tally::new(self, &layout),
                 |tally, run| tally.add(&layout, run, campaign),
                 Tally::merge,
-                progress,
+                observer,
             )
-            .map_err(ReportError::Failed)?;
+            .map_err(|error| match error {
+                SimulateError::Failed(failure) => ReportError::Failed(failure),
+                SimulateError::Stopped => ReportError::Stopped,
+            })?;
         let players = plan.players;
         let share = |index: usize| {
             let seen = &tally.seen[index];
@@ -711,6 +755,39 @@ impl Game {
             campaign,
             policies: vec![policy],
         })
+    }
+
+    /// One report of several policies, each simulated as [`Game::report`] does
+    /// with `plan`, whose own policy is not used. The observer's progress adds
+    /// up over all of them.
+    pub fn report_policies(
+        &self,
+        plan: &Plan,
+        policies: &[Option<PolicyId>],
+        observer: impl Observer,
+    ) -> Result<Report, Box<PolicyError>> {
+        let failed = |policy: Option<PolicyId>, error| {
+            Box::new(PolicyError {
+                policy,
+                name: policy.map(|id| self.policy_name(id).to_string()),
+                error,
+            })
+        };
+        let runs = plan.runs();
+        let mut all = Report {
+            project: self.name.clone(),
+            seed: plan.seed,
+            runs: runs.ok_or_else(|| failed(None, ReportError::TooManyRuns))?,
+            campaign: plan.campaign.get(),
+            policies: Vec::with_capacity(policies.len()),
+        };
+        for &policy in policies {
+            let plan = Plan { policy, ..*plan };
+            let report = self.report(&plan, Lent(&observer));
+            let report = report.map_err(|error| failed(policy, error))?;
+            all.policies.extend(report.policies);
+        }
+        Ok(all)
     }
 
     /// The exact chances under one policy, for the first run of a new player;
