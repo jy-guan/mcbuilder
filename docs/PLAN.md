@@ -4,8 +4,8 @@ mcbuilder is a general tool for modelling games of chance and choice. You author
 a small graph of events. The tool simulates it many times, then shows the results
 as an explorable probability tree and as aggregate statistics.
 
-Status: **milestone 1 is done (steps 0 to 9). Milestone 2, the aggregate view, is
-in progress: steps 10 to 14 are done.**
+Status: **milestones 1 and 2 are done (steps 0 to 15). Milestone 3, the tree view, is
+planned: steps 16 to 20.**
 
 ## Principles
 
@@ -26,7 +26,7 @@ in progress: steps 10 to 14 are done.**
 crates/engine     config model, expressions, simulation, exact solver; no file or network I/O
 crates/cli        `mcb` binary: validate, run, exact, trace
 crates/server     local HTTP API; reads files through the CLI
-web/              Vite + React + TypeScript + Mantine + React Flow (milestone 2)
+web/              Vite + React + TypeScript + Mantine; React Flow for the graph canvas (milestone 4)
 examples/         tower, coinflip, shop, target, dice, balatro (the last two include a Rust module crate)
 projects/         gitignored; optional home for private projects
 ```
@@ -520,7 +520,7 @@ blinds. The other four policies never sell and keep the order bought; their resu
 | Statistics | All in the engine | One implementation, usable from the CLI and checked by tests |
 | Built files | Embedded if `web/dist` exists when Rust is built; otherwise `serve` explains how to build them | Working on the engine never needs Node |
 
-React Flow is not needed until the tree view.
+React Flow is not needed until the graph canvas of milestone 4: the tree is drawn as an outline.
 
 ### Steps
 
@@ -539,10 +539,112 @@ add a command and its page together.
 **Not in milestone 2:** the tree, editing, saved results, before/after comparison, pass/fail
 limits, combos of three or more, and use over a network.
 
+## Milestone 3: tree view
+
+The pages so far say how often runs end each way. The tree says how they got there: the graph
+unrolled under one or more policies, opened a branch at a time. It is never built whole.
+
+### What the tree is made of
+
+- **A run is a path of steps.** Each node with more than one way out adds a step: the outcome
+  of a `chance` node, the option of a `choice`, the item or pass of a `pick`, the items of a
+  `draw` (as a set, whatever their order), the case of a `check`, and the outcome of a `call`.
+  Effects add none, even when a module rolls dice inside one: that randomness shows in the
+  steps that follow, as with `balatro`'s shuffle.
+- **A node of the tree is the runs that share a path so far.** Its children are the different
+  next steps those runs took. Where all of them take the same step, nothing branches: the step
+  is written on the line, so a chain of certain steps takes one line.
+- **Subgraphs start folded.** A `call` is then one step, named by the outcome its subgraph
+  ended with, and nothing inside it is a step. Any subgraph can be unfolded, which puts its
+  steps in place. Folded, `balatro`'s tree is one line per blind, beaten or lost; with `shop`
+  unfolded, it shows what was bought.
+- **The runs at a node can be in different states.** After a folded shop or a shuffled deck,
+  runs that share a path hold different things. A node's numbers are then over all its runs.
+- **Several players in one tree.** Any number of policies can be chosen. Each plays the same
+  run numbers with the same seed, and their paths are merged by the names of their steps, so a
+  line belongs to every policy that took it. Each line shows every chosen policy's numbers, and
+  "not taken" for a policy none of whose runs got there. That shows where players of different
+  skill part ways, and what it is worth to each of them.
+- **One run, from the start.** The tree of a campaign, or of a graph between runs, comes later.
+
+### Numbers on every node
+
+| Number | How it is worked out |
+|---|---|
+| Chance of this step | Its runs out of its parent's, with an interval and the count: "62% (61–63), 6,210 of 10,000" |
+| Chance of getting here | Its runs out of all of them, the same way |
+| What follows | The share of each outcome and the mean of each `run_end` metric over its runs, with intervals; the `progress` signal first |
+| State here | Each variable's value if all runs agree, else its mean and range; for each collection, which items are held, in how many runs |
+
+Every number is given for each chosen policy. The differences between two policies, with
+intervals, are worked out in the engine, as on the Overview. The runs are those of `mcb run`
+with the same seed and number of runs, so the tree's ends add up to its results exactly. More runs make a rare branch more certain. They are added to the whole
+tree, so that every count stays a share of the same runs.
+
+**Exact where it can be.** Where all the runs at a node are in one state, the chances of its
+children are worked out exactly, following every way to the next step as `mcb exact` does.
+Children that no run took are listed too, with their chance and no runs. A chance of getting
+here is exact if every step before it is. What follows is exact where the solver finishes
+within a limit of states. A module that rolls its own dice, or too many states, leaves the
+chances sampled, and the node says why.
+
+### Finding the way
+
+- **N others.** Children are in order of chance, taking for each the highest among the chosen
+  policies. The most likely are shown until they hold 90% of the parent's runs for every
+  policy, eight at most; the rest are one line, "12 others, 4%", which opens
+  into the full list.
+- **Search by name** finds steps whose node, outcome, option or item matches, such as
+  `the_duo`. **Search by formula** finds the first step at which it is true, such as
+  `gold >= 20 and ante <= 3`. Either plays every run once, then opens the paths to what it
+  found, most likely first, with the share of each policy's runs that found it.
+- **Pinned paths.** A pinned node stays open while others close, and pinned nodes can be shown
+  side by side. Pins are kept in the page's address, by name, so they survive a reload and an
+  edit. A pin whose path no longer occurs says so.
+- **What if.** At a choice the policy settles, the options it did not take are listed, greyed.
+  Opening one plays the node's runs again with that option taken there, and each policy
+  choosing from then on. The rest of each run keeps its own random numbers as far as it can, so the
+  difference from the policy's own choice is not drowned by luck. Chance outcomes cannot be
+  forced: that would be choosing your luck.
+
+### Command and page
+
+`mcb tree <project>` prints the tree, opened to a depth (default 3), as text or JSON. It takes
+`--policy` once or more (every policy if left out), `--runs` (default 10,000), `--seed`,
+`--open` with a path of steps, `--unfold` with a graph, `--depth`, and later `--search`,
+`--find` and a path that ends in an option the policy did not take.
+
+The **Tree** page sits beside the other four, with the same settings row and out-of-date marks.
+Policies are chosen with a multi-select, the first one by default. The tree is an outline on
+the left, like a file explorer. Each line has a bar for each chosen policy, in that policy's
+colour, which stays the same while others are added or removed, and its chance and count beside
+it, with a legend above; the chosen node's numbers on the right; search
+and pins above. Opening a node of `balatro` at 10,000 runs should take under half a second.
+
+### How it works
+
+- Each run's end and `run_end` metrics are kept, which for 10,000 runs of `balatro` is under a
+  megabyte for each policy. A tree of several policies costs each of them what a tree of one does.
+- A node keeps the numbers of its runs. A run is fixed by its seed and number, so opening a node
+  plays its runs again from the start up to their next step. The snapshots taken there are kept,
+  within a memory limit, so that opening the children carries on from them instead.
+- Exact chances use the solver's way of following every outcome and merging equal states.
+- The server keeps the trees of the current settings in memory, like its other results.
+
+### Steps
+
+| # | Step | Done when |
+|---|---|---|
+| 16 | `mcb tree`: steps, branches and chains, folding, "N others", counts and intervals, what follows, state here, for one policy or several | On every example, the ends add up to `mcb run`'s exactly; on `tower`, each branch's interval holds the exact chance about as often as it should; folded, `balatro`'s chain of blinds gives the same distribution of `blinds_beaten` as `mcb run`; with several policies, each one's numbers equal its tree alone, and its lines are found in the merged tree; the time to open a `balatro` node, with one policy and with all six, is recorded here |
+| 17 | The Tree page: outline, numbers, choosing policies, unfolding, more runs | It shows the numbers of `mcb tree --json`; adding or removing a policy keeps the others' colours; a browser test opens three levels and unfolds a subgraph; light and dark both work |
+| 18 | Exact where the runs share a state | On `tower` and `coinflip`, every chance in the first levels equals a separate Python calculation, and what follows equals the solver's from each node's state; a module with dice stays sampled and says so |
+| 19 | Search and pinned paths, in the command and the page | A formula search finds the same share as a metric that records the same thing; a name search finds a planted item at its known chance; pins survive a reload and an edit, and a lost pin says so |
+| 20 | What if, in the command and the page | On `tower`, at a node with one state, a forced option's numbers equal the solver's from that moment; forcing the option the policy takes anyway gives the node's own numbers exactly |
+
+**Not in milestone 3:** trees of campaigns, grouping runs by a formula, and editing.
+
 ## Later milestones
 
-3. **Tree view:** lazy expansion from snapshots, "N others" grouping, search,
-   pinned paths, and sample counts on every probability.
 4. **Editing:** graph canvas, item and event forms, save to files, before/after
    comparison. Node positions live in a separate layout file.
 5. **Balance targets:** pass/fail rules, then possibly automatic tuning.
