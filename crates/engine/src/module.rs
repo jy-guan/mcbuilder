@@ -319,6 +319,8 @@ pub(crate) struct Session<'a> {
     pub visit: (u64, u64, u64, u32),
     /// The first thing the module asked for that could not be done.
     pub problem: Option<String>,
+    /// What the module says about its work, kept only if the run is traced.
+    pub notes: Option<Vec<String>>,
 }
 
 impl Session<'_> {
@@ -328,6 +330,12 @@ impl Session<'_> {
 
     fn fail(&mut self, problem: String) {
         self.problem.get_or_insert(problem);
+    }
+
+    fn note(&mut self, text: impl FnOnce() -> String) {
+        if let Some(notes) = &mut self.notes {
+            notes.push(text());
+        }
     }
 }
 
@@ -352,6 +360,13 @@ impl EffectCall<'_> {
     /// A project whose module asks for one cannot be solved, only simulated.
     pub fn random(&mut self) -> f64 {
         self.session.random()
+    }
+
+    /// Says something about the module's work, such as the cards it dealt. It
+    /// is shown in a trace, before the effects the module queued, and changes
+    /// nothing. `text` is only called if the run is traced.
+    pub fn note(&mut self, text: impl FnOnce() -> String) {
+        self.session.note(text);
     }
 
     /// Queues replacing a variable.
@@ -411,6 +426,13 @@ impl<'a> ChanceCall<'a> {
     /// A project whose module asks for one cannot be solved, only simulated.
     pub fn random(&mut self) -> f64 {
         self.session.random()
+    }
+
+    /// Says something about the module's work, such as the dice it rolled. It
+    /// is shown in a trace, before the outcome, and changes nothing. `text` is
+    /// only called if the run is traced.
+    pub fn note(&mut self, text: impl FnOnce() -> String) {
+        self.session.note(text);
     }
 
     /// The node's outcomes, in the order declared.

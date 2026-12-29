@@ -116,6 +116,8 @@ pub enum What {
     Ability { item: String, ability: String },
     /// A stack of a status reacts.
     Status { status: String },
+    /// What a module says about its own work.
+    Note { module: String, text: String },
     /// A variable changed.
     Change {
         variable: String,
@@ -369,6 +371,16 @@ impl Run<'_> {
         self.log_changes();
         if let Some(log) = &mut self.log {
             log.last.stacks.retain(|stack| !stack.ended);
+        }
+    }
+
+    /// What a module said, before any change it goes on to make.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn log_notes(&mut self, module: &str, notes: Vec<String>) {
+        for text in notes {
+            let module = module.to_string();
+            self.log_push(What::Note { module, text });
         }
     }
 

@@ -5,7 +5,7 @@ simplified model for testing mcbuilder, not a clone. It uses facts and rules onl
 described in our own words.
 
 ```sh
-cargo run --release -p mcbuilder-cli -- run examples/balatro
+cargo run --release -p mcbuilder-example-balatro -- run examples/balatro
 ```
 
 ## What is modelled
@@ -13,9 +13,25 @@ cargo run --release -p mcbuilder-cli -- run examples/balatro
 - Eight antes of three blinds, with rewards, money for unused hands, and interest.
 - A two-slot shop with rerolls, five joker slots and planet upgrades.
 - 16 jokers and all nine planets.
+- Real dealing from one 52-card deck each round, with hands and discards.
 
-Playing the cards is **not** modelled yet. Each hand is picked at random with invented
-weights (see `graphs/round.yaml`), so how often a run wins says nothing about the real game.
+## How the cards are played
+
+The poker is a Rust module in `src/`, so the standard `mcb` cannot load this project. A
+round starts with 8 cards. At each turn the policy either plays or discards:
+
+- **Play** the highest kind of hand held. Only the cards making it score. If they are fewer
+  than five, the lowest other cards are played along, to draw new ones.
+- **Dig for a kind** keeps the largest group of equal ranks and the second, if there is
+  one. A four is kept alone. Without a pair it keeps the highest card.
+- **Dig for a flush** keeps the five highest cards of the suit held most.
+- **Dig for a straight** keeps one card of each rank in the run of five ranks held most.
+
+A discard throws away the lowest cards that are not kept, up to five. Cards played or
+discarded stay out until the round ends.
+
+The win rate is close to nothing. It reflects simple policies and the parts left out, so it
+says little about the real game.
 
 ## What is left out
 
@@ -23,6 +39,8 @@ weights (see `graphs/round.yaml`), so how often a run wins says nothing about th
   tags, editions, seals, and boss effects beyond the score requirement.
 - Selling jokers, and the choice of deck and stake. It assumes the Red Deck, White Stake
   and everything unlocked.
+- Choosing cards singly. The player always plays the highest kind held, even if the jokers
+  favour another.
 - The 16 jokers stand in for all 150, so each is seen far more often than in the real game.
 - The run ends on beating the boss of ante 8, so that blind's $8 reward is never paid.
 
@@ -39,6 +57,14 @@ weights (see `graphs/round.yaml`), so how often a run wins says nothing about th
 | Interest | $1 per $5 held, at most $5 | <https://balatrowiki.org/w/Money> |
 | Starting money | $4 | <https://balatrowiki.org/w/Money> |
 | Interest is on money held before the cash-out | INFERRED: Golden Joker's money does not count that round, although it is paid in the same cash-out | <https://balatrowiki.org/w/Interest> |
+| Cards held | 8 | <https://balatrowiki.org/w/Hand_Size> |
+| Cards played or discarded at once | Up to 5 | <https://balatrowiki.org/w/Poker_Hands>, <https://balatrowiki.org/w/Discards> |
+| Only the cards making the hand score | Others may be played along | <https://balatrowiki.org/w/Poker_Hands> |
+| The higher kind of hand takes precedence | | <https://balatrowiki.org/w/Poker_Hands> |
+| An ace is high or low in a straight, never both | | <https://balatrowiki.org/w/Poker_Hands> |
+| Which hands contain a pair | | <https://balatrowiki.org/w/Jolly_Joker> |
+| A straight flush is a straight and a flush to jokers | INFERRED | |
+| Cards used stay out until the round ends | INFERRED | |
 | Hands each round | 4 | <https://balatrowiki.org/w/Hands> |
 | Discards each round | 3, and 1 more for the Red Deck | <https://balatrowiki.org/w/Discards>, <https://balatrowiki.org/w/Decks> |
 | Joker slots | 5 | <https://balatrowiki.org/w/Jokers> |

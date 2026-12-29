@@ -651,6 +651,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "mcbuilder-example-balatro"
+version = "0.1.0"
+dependencies = [
+ "jsonschema",
+ "mcbuilder-cli",
+ "mcbuilder-engine",
+ "serde-saphyr",
+ "serde_json",
+]
+
+[[package]]
 name = "mcbuilder-example-dice"
 version = "0.1.0"
 dependencies = [

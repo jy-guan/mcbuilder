@@ -263,6 +263,7 @@ impl<'g> Run<'g> {
     ) -> Result<(), Error> {
         let values = self.arguments(rule, item)?;
         let node = self.snapshot.node.0;
+        let traced = self.log.is_some();
         let mut call = EffectCall {
             session: session(
                 self.game,
@@ -272,11 +273,15 @@ impl<'g> Run<'g> {
                 rule,
                 &values,
                 item,
+                traced,
             ),
             queued: Vec::new(),
         };
         let done = rule.module.effects(&mut call);
         let (queued, wrong) = (call.queued, call.session.problem);
+        if let Some(notes) = call.session.notes {
+            self.log_notes(&rule.name, notes);
+        }
         self.finished(rule, done, wrong)?;
         for effect in queued {
             match effect {
@@ -307,6 +312,7 @@ impl<'g> Run<'g> {
         self.weights.clear();
         self.weights.resize(chance.outcomes.len(), 0.0);
         let node = self.snapshot.node.0;
+        let traced = self.log.is_some();
         let mut call = ChanceCall {
             session: session(
                 self.game,
@@ -316,12 +322,16 @@ impl<'g> Run<'g> {
                 rule,
                 &values,
                 None,
+                traced,
             ),
             outcomes: &chance.names,
             weights: &mut self.weights,
         };
         let done = rule.module.chance(&mut call);
         let wrong = call.session.problem;
+        if let Some(notes) = call.session.notes {
+            self.log_notes(&rule.name, notes);
+        }
         self.values = values;
         self.finished(rule, done, wrong)?;
         let total: f64 = self.weights.iter().sum();
@@ -354,6 +364,7 @@ impl<'g> Run<'g> {
 }
 
 /// What a call that may roll is given, at node `node`.
+#[allow(clippy::too_many_arguments)]
 fn session<'a>(
     game: &'a Game,
     snapshot: &'a Snapshot,
@@ -362,6 +373,7 @@ fn session<'a>(
     rule: &'a CompiledCall,
     values: &'a [f64],
     item: Option<ItemId>,
+    traced: bool,
 ) -> Session<'a> {
     // The solver keeps no visit counts, and rolls nothing.
     let visit = snapshot.visits.get(node).map_or(0, |count| count - 1);
@@ -382,6 +394,7 @@ fn session<'a>(
         ),
         dice,
         problem: None,
+        notes: traced.then(Vec::new),
     }
 }
 

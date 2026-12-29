@@ -1,76 +1,45 @@
 id: round
-entry: play
+entry: shuffle
 nodes:
-  play:
-    type: chance
+  shuffle:
+    type: effect
+    do: [{ module: poker_shuffle }]
+    next: deal
+  deal:
+    type: effect
+    do: [{ module: poker_deal, with: { size: hand_size } }]
+    next: act
+  act:
+    type: choice
     note: >-
-      A stand-in until real dealing is modelled: it picks the hand played. The weights are
-      INVENTED and say nothing about the real odds.
-    outcomes:
-      high_card:
-        note: An ace.
-        weight: 20
+      Play the best hand held, or discard to draw towards a better one: more cards of a rank,
+      of a suit or in a row.
+    options:
+      play: { next: play_hand }
+      dig_kind:
+        if: "discards_left > 0"
         do:
-          - { set: hand, to: "'high_card'" }
-          - { set: has_pair, to: false }
-          - { set: has_straight, to: false }
-          - { set: has_flush, to: false }
-          - { set: card_chips, to: 11 }
-          - { set: aces, to: 1 }
-      pair:
-        note: Two aces.
-        weight: 35
+          - { add: discards_left, by: -1 }
+          - { module: poker_discard, with: { aim: "'kind'" } }
+        next: deal
+      dig_flush:
+        if: "discards_left > 0"
         do:
-          - { set: hand, to: "'pair'" }
-          - { set: has_pair, to: true }
-          - { set: has_straight, to: false }
-          - { set: has_flush, to: false }
-          - { set: card_chips, to: 22 }
-          - { set: aces, to: 2 }
-      two_pair:
-        note: K K 7 7.
-        weight: 20
+          - { add: discards_left, by: -1 }
+          - { module: poker_discard, with: { aim: "'flush'" } }
+        next: deal
+      dig_straight:
+        if: "discards_left > 0"
         do:
-          - { set: hand, to: "'two_pair'" }
-          - { set: has_pair, to: true }
-          - { set: has_straight, to: false }
-          - { set: has_flush, to: false }
-          - { set: card_chips, to: 34 }
-          - { set: aces, to: 0 }
-      three:
-        note: 8 8 8.
-        weight: 8
-        do:
-          - { set: hand, to: "'three'" }
-          - { set: has_pair, to: true }
-          - { set: has_straight, to: false }
-          - { set: has_flush, to: false }
-          - { set: card_chips, to: 24 }
-          - { set: aces, to: 0 }
-      straight:
-        note: 10 to ace.
-        weight: 7
-        do:
-          - { set: hand, to: "'straight'" }
-          - { set: has_pair, to: false }
-          - { set: has_straight, to: true }
-          - { set: has_flush, to: false }
-          - { set: card_chips, to: 51 }
-          - { set: aces, to: 1 }
-      flush:
-        note: A K 9 6 3 of one suit.
-        weight: 10
-        do:
-          - { set: hand, to: "'flush'" }
-          - { set: has_pair, to: false }
-          - { set: has_straight, to: false }
-          - { set: has_flush, to: true }
-          - { set: card_chips, to: 39 }
-          - { set: aces, to: 1 }
+          - { add: discards_left, by: -1 }
+          - { module: poker_discard, with: { aim: "'straight'" } }
+        next: deal
+  play_hand:
+    type: effect
+    do: [{ module: poker_play }]
     next: score_hand
   score_hand:
     type: effect
-    note: The stand-in uses one discard for each hand, after the hand is scored.
     do:
       - { add: hands_left, by: -1 }
       - { set: chips, to: "hand_chips[hand]" }
@@ -80,13 +49,12 @@ nodes:
       - { emit: cards_scored }
       - { emit: jokers_scored }
       - { add: score, by: "floor(chips * mult)" }
-      - { set: discards_left, to: "max(0, discards_left - 1)" }
     next: result
   result:
     type: check
     cases:
       - { if: "score >= target", next: beaten }
       - { if: "hands_left == 0", next: lost }
-    else: play
+    else: deal
   beaten: { type: end, outcome: beaten }
   lost: { type: end, outcome: lost }

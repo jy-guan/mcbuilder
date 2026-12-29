@@ -2,13 +2,18 @@
 
 mod common;
 
+use std::num::NonZeroU64;
 use std::num::NonZeroUsize;
 use std::panic::{self, AssertUnwindSafe};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use mcbuilder_engine::formula::{Parameter, Returns};
 use mcbuilder_engine::model::Scalar;
-use mcbuilder_engine::module::{Call, Cause, EffectCall, Input, Module, StackView, Use};
-use mcbuilder_engine::runtime::{Game, Snapshot, Solution, Unsolved};
+use mcbuilder_engine::module::{
+    Call, Cause, ChanceCall, EffectCall, Input, Module, StackView, Use,
+};
+use mcbuilder_engine::runtime::{Game, Snapshot, Solution, Trace, Unsolved, What};
 use mcbuilder_engine::{Error, Registry};
 
 use crate::common::{Small, agrees, chain, close, finish, held, left, number};
@@ -750,4 +755,117 @@ t: { expires: { after: 1, event: tock }, modifiers: [] }
     close(solution.chance(|_| true), 1.0);
     assert!(solution.ends.len() > 6, "{}", solution.ends.len());
     agrees(&game, None, &solution);
+}
+
+/// A chance module that leaves a note, and fails if `fail` is true.
+struct Noted(Arc<AtomicUsize>);
+
+impl Module for Noted {
+    fn inputs(&self) -> Vec<Input> {
+        vec![Input::required("fail", Parameter::Boolean)]
+    }
+
+    fn uses(&self) -> Vec<Use> {
+        vec![Use::Chance]
+    }
+
+    fn chance(&self, call: &mut ChanceCall) -> Result<(), String> {
+        call.note(|| {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            "weighed".to_string()
+        });
+        call.weigh("yes", 1.0);
+        match call.boolean("fail") {
+            Some(true) => Err("no".to_string()),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// An effect module `m` that notes twice around queuing an effect, and a
+/// chance module `c`. The number counts how often a note was written.
+fn noting(fail: bool) -> (Registry, Arc<AtomicUsize>) {
+    let written = Arc::new(AtomicUsize::new(0));
+    let count = written.clone();
+    let mut registry = with(Vec::new(), move |call| {
+        call.note(|| {
+            count.fetch_add(1, Ordering::Relaxed);
+            "first".to_string()
+        });
+        call.add("x", 1.0);
+        call.note(|| {
+            count.fetch_add(1, Ordering::Relaxed);
+            "second".to_string()
+        });
+        match fail {
+            true => Err("no".to_string()),
+            false => Ok(()),
+        }
+    });
+    registry.register_module("c", Noted(written.clone()));
+    (registry, written)
+}
+
+fn traced(game: &Game) -> Trace {
+    game.trace(None, 1, 0, NonZeroU64::MIN)
+}
+
+/// The notes, changes and outcomes of a trace, in order.
+fn told(trace: &Trace) -> Vec<String> {
+    let entries = trace.steps.iter().flat_map(|step| &step.events);
+    entries
+        .map(|entry| match &entry.what {
+            What::Note { module, text } => format!("{module}: {text}"),
+            What::Change { variable, .. } => variable.clone(),
+            What::Chance { picked, .. } => picked.clone(),
+            other => format!("{other:?}"),
+        })
+        .collect()
+}
+
+#[test]
+fn notes_come_before_what_the_module_does() {
+    let (registry, written) = noting(false);
+    let nodes = "  a: { type: effect, do: [{ module: m }], next: b }
+  b: { type: chance, module: c, with: { fail: false }, outcomes: { yes: { next: z } } }
+  z: { type: end }
+";
+    let game = small("", nodes).build_with(&registry);
+    let plain = finish(&game, 1, 0);
+    assert_eq!(written.load(Ordering::Relaxed), 0);
+
+    let trace = traced(&game);
+    assert_eq!(written.load(Ordering::Relaxed), 3);
+    assert_eq!(
+        told(&trace),
+        ["m: first", "m: second", "x", "c: weighed", "yes"]
+    );
+    let json = serde_json::to_value(&trace).unwrap();
+    assert_eq!(
+        json["steps"][0]["events"][0],
+        serde_json::json!({ "depth": 0, "type": "note", "module": "m", "text": "first" })
+    );
+    assert_eq!(number(&game, plain.state(), "x"), 8.0);
+    let mut run = game.start(None, 1, 0);
+    run.finish().unwrap();
+    assert_eq!(run.snapshot().state(), plain.state());
+}
+
+#[test]
+fn notes_of_a_module_that_fails_are_kept() {
+    for nodes in [
+        "  a: { type: effect, do: [{ module: m }], next: z }\n  z: { type: end }\n",
+        "  a: { type: chance, module: c, with: { fail: true }, outcomes: { yes: { next: z } } }\n  z: { type: end }\n",
+    ] {
+        let (registry, _) = noting(true);
+        let game = small("", nodes).build_with(&registry);
+        let trace = traced(&game);
+        assert!(trace.error.is_some());
+        let told = told(&trace);
+        assert!(
+            told[0].ends_with("first") || told[0] == "c: weighed",
+            "{told:?}"
+        );
+        assert!(told.iter().all(|line| line.contains(": ")), "{told:?}");
+    }
 }

@@ -3,14 +3,15 @@
 //! Most tests swap the `run` graph for a short one that hands out chosen items,
 //! sets the state and then calls the real graphs.
 
+#[path = "../../../crates/engine/tests/common/mod.rs"]
 mod common;
 
 use std::num::{NonZeroU64, NonZeroUsize};
 
 use mcbuilder_engine::runtime::{Game, PolicyId, Snapshot, Value, What};
-use mcbuilder_engine::{Registry, load};
+use mcbuilder_engine::{Loaded, Registry, load};
 
-use crate::common::{build, held, number, simulate};
+use crate::common::{held, number, simulate};
 
 const PLANETS: [&str; 9] = [
     "pluto", "mercury", "uranus", "venus", "saturn", "jupiter", "earth", "mars", "neptune",
@@ -30,7 +31,7 @@ const UNCOMMON: [&str; 4] = ["to_the_moon", "rocket", "bull", "constellation"];
 const RARE: [&str; 3] = ["the_duo", "the_tribe", "the_order"];
 
 fn read(file: &str) -> String {
-    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/balatro");
+    let root = env!("CARGO_MANIFEST_DIR");
     std::fs::read_to_string(format!("{root}/{file}"))
         .unwrap()
         .replace("\r\n", "\n")
@@ -38,8 +39,15 @@ fn read(file: &str) -> String {
 
 /// The project with each file passed through `edit`.
 fn edited(edit: impl Fn(&str, String) -> String) -> Game {
-    let loaded = load(&Registry::default(), |file| Ok(edit(file, read(file))));
-    build(&loaded.into_project().unwrap())
+    build(load(&mcbuilder_example_balatro::registry(), |file| {
+        Ok(edit(file, read(file)))
+    }))
+}
+
+/// The game of a project that uses the example's modules.
+fn build(loaded: Loaded) -> Game {
+    let registry = mcbuilder_example_balatro::registry();
+    Game::new(&loaded.into_project().unwrap(), &registry).unwrap()
 }
 
 #[track_caller]
@@ -74,6 +82,17 @@ enum Step<'a> {
     CashOut,
 }
 
+/// The policies without their scores for the round's choice, which the short
+/// runs leave out.
+fn without_round(policies: &str) -> String {
+    let mut inside = false;
+    let lines = policies.lines().filter(|line| {
+        inside = *line == "    round.act:" || inside && line.starts_with("      ");
+        !inside
+    });
+    lines.map(|line| format!("{line}\n")).collect()
+}
+
 /// The project running these steps. The shop starts at `buy` if `stocked` is
 /// false, so that the offers are the ones the steps gave. `tester` is the pick
 /// score and the reroll score of a policy of that name.
@@ -83,17 +102,17 @@ fn scripted(steps: &[Step], stocked: bool, tester: (&str, &str)) -> Game {
     let to = real.find("  visit_shop:\n").unwrap();
     let cash_out = &real[from + "  cash_out:\n".len()..to];
 
-    // The round without its first node, which would pick another hand.
+    // The round without the nodes that deal and play cards.
     let round = read("graphs/round.yaml");
-    let from = round.find("  play:\n").unwrap();
+    let from = round.find("  shuffle:\n").unwrap();
     let to = round.find("  score_hand:\n").unwrap();
     let round = format!("{}{}", &round[..from], &round[to..]);
     let round = replace(
         &round,
-        "id: round\nentry: play",
+        "id: round\nentry: shuffle",
         "id: score_only\nentry: score_hand",
     );
-    let score_only = replace(&round, "else: play", "else: lost");
+    let score_only = replace(&round, "else: deal", "else: lost");
 
     let mut run = "id: run\nentry: n0\nnodes:\n".to_string();
     for (i, step) in steps.iter().enumerate() {
@@ -119,15 +138,11 @@ fn scripted(steps: &[Step], stocked: bool, tester: (&str, &str)) -> Game {
 
     // Only the graphs that are called are wanted.
     let mut graphs = vec!["graphs/run.yaml", "graphs/shop.yaml"];
-    for step in steps {
-        match step {
-            Step::Call("round") => graphs.push("graphs/round.yaml"),
-            Step::Call("score_only") => graphs.push("graphs/score_only.yaml"),
-            _ => {}
-        }
+    if steps.iter().any(|s| matches!(s, Step::Call("score_only"))) {
+        graphs.push("graphs/score_only.yaml");
     }
     let calls_shop = steps.iter().any(|s| matches!(s, Step::Call("shop")));
-    let loaded = load(&Registry::default(), |file| {
+    let loaded = load(&mcbuilder_example_balatro::registry(), |file| {
         Ok(match file {
             "game.yaml" => replace(
                 &read(file),
@@ -148,14 +163,14 @@ fn scripted(steps: &[Step], stocked: bool, tester: (&str, &str)) -> Game {
                 "{}\ntester:\n  type: weighted\n  scores:\n    \
                  shop.buy: {{ pick: \"{}\", pass: \"0\" }}\n    \
                  shop.reroll_or_leave: {{ reroll: \"{}\", leave: \"0\" }}\n",
-                read(file),
+                without_round(&read(file)),
                 tester.0,
                 tester.1
             ),
             _ => read(file),
         })
     });
-    build(&loaded.into_project().unwrap())
+    build(loaded)
 }
 
 #[track_caller]
@@ -171,8 +186,7 @@ const BUYER: (&str, &str) = ("1", "-1");
 /// The score of one hand with these items, held in this order. `setup` comes
 /// after the hand's cards.
 fn score(owned: &[&str], hand: &str, setup: &str) -> f64 {
-    // The cards are those of the round's stand-in; the last three hands have
-    // none there.
+    // Chips and aces of cards that make such a hand; none for the last three.
     let (card_chips, aces) = match hand {
         "high_card" => (11, 1),
         "pair" => (22, 2),
@@ -236,33 +250,6 @@ fn every_blind_has_its_target() {
         .map(|&n| Value::Number(f64::from(n)))
         .collect();
     assert_eq!(targets, expected);
-}
-
-#[test]
-fn the_stand_in_plays_each_hand_with_its_cards() {
-    // One hand, against a target nothing reaches.
-    let game = scripted(
-        &[
-            Step::Do("{ set: hands_left, to: 1 }, { set: target, to: 1000000 }"),
-            Step::Call("round"),
-        ],
-        true,
-        BUYER,
-    );
-    let start = game.start(None, 0, 0).into_snapshot();
-    let solution = game.solve(start, 1000).unwrap();
-    // (base chips + card chips) x base mult, and the invented weight.
-    for (score, weight) in [
-        (16.0, 20.0),  // (5 + 11) x 1
-        (64.0, 35.0),  // (10 + 22) x 2
-        (108.0, 20.0), // (20 + 34) x 2
-        (162.0, 8.0),  // (30 + 24) x 3
-        (324.0, 7.0),  // (30 + 51) x 4
-        (296.0, 10.0), // (35 + 39) x 4
-    ] {
-        let chance = solution.chance(|end| number(&game, &end.state, "score") == score);
-        assert!((chance - weight / 100.0).abs() < 1e-12, "{score}: {chance}");
-    }
 }
 
 #[test]
@@ -540,7 +527,14 @@ fn planets_can_be_bought_with_every_joker_slot_full() {
 fn every_policy_plays_and_never_holds_more_than_five_jokers() {
     let game = edited(|_, text| text);
     let policies: Vec<&str> = game.policies().collect();
-    assert_eq!(policies, ["random", "spender", "saver", "pair_builder"]);
+    let all = [
+        "random",
+        "spender",
+        "saver",
+        "pair_builder",
+        "flush_builder",
+    ];
+    assert_eq!(policies, all);
     for policy in policies {
         let most = simulate(
             &game,
@@ -558,5 +552,28 @@ fn every_policy_plays_and_never_holds_more_than_five_jokers() {
         )
         .unwrap();
         assert_eq!(most, 5, "{policy}");
+    }
+}
+
+#[test]
+fn the_built_in_modules_are_not_enough() {
+    let loaded = load(&Registry::default(), |file| Ok(read(file)));
+    let errors = loaded.into_project().unwrap_err();
+    assert!(errors[0].message.starts_with("no module called 'poker_"));
+}
+
+#[test]
+fn the_project_passes_its_own_schemas() {
+    let registry = mcbuilder_example_balatro::registry();
+    let loaded = load(&registry, |file| Ok(read(file)));
+    for schema in loaded.schemas().unwrap() {
+        let parsed: serde_json::Value = serde_json::from_str(&schema.content).unwrap();
+        let validator = jsonschema::draft7::new(&parsed).unwrap();
+        for file in &schema.applies_to {
+            let options = serde_saphyr::options! { strict_booleans: true };
+            let instance: serde_json::Value =
+                serde_saphyr::from_str_with_options(&read(file), options).unwrap();
+            assert!(validator.is_valid(&instance), "{file}");
+        }
     }
 }

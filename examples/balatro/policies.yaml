@@ -4,6 +4,11 @@ spender:
   type: weighted
   note: Buys the dearest thing it can afford, and rerolls whenever it can.
   scores:
+    round.act:
+      play: "if(hand_rank[hand] >= 4, 10, 1)"
+      dig_kind: "2"
+      dig_flush: "if(suited >= 3, suited, 0)"
+      dig_straight: "if(in_a_row == 4, 3.5, 0)"
     shop.buy: { pick: "item.cost", pass: "0" }
     shop.reroll_or_leave: { reroll: "1", leave: "0" }
 
@@ -11,6 +16,11 @@ saver:
   type: weighted
   note: Buys its first two jokers, then spends only what leaves $25, to keep earning interest.
   scores:
+    round.act:
+      play: "if(hand_rank[hand] >= 4, 10, 1)"
+      dig_kind: "2"
+      dig_flush: "if(suited >= 3, suited, 0)"
+      dig_straight: "if(in_a_row == 4, 3.5, 0)"
     shop.buy:
       pick: "if(tagged(item, 'joker') and count(owned, 'joker') < 2, 2, if(gold - item.cost >= 25, 1, -1))"
       pass: "0"
@@ -22,7 +32,28 @@ pair_builder:
     Wants pair jokers and mercury. Takes other jokers only while it holds fewer than three,
     and no other planets. Rerolls while $10 would remain.
   scores:
+    round.act:
+      play: "if(hand_rank[hand] >= 3, 10, 1)"
+      dig_kind: "2"
+      dig_flush: "0"
+      dig_straight: "0"
     shop.buy:
       pick: "if(tagged(item, 'pair'), 2, if(tagged(item, 'joker') and count(owned, 'joker') < 3, 1, -1))"
+      pass: "0"
+    shop.reroll_or_leave: { reroll: "if(gold - reroll_cost >= 10, 1, -1)", leave: "0" }
+
+flush_builder:
+  type: weighted
+  note: >-
+    Wants flush jokers and jupiter, and discards towards a flush. Takes other jokers only while
+    it holds fewer than three, and no other planets. Rerolls while $10 would remain.
+  scores:
+    round.act:
+      play: "if(hand_rank[hand] >= 5, 10, 1)"
+      dig_kind: "0"
+      dig_flush: "2"
+      dig_straight: "0"
+    shop.buy:
+      pick: "if(tagged(item, 'flush'), 2, if(tagged(item, 'joker') and count(owned, 'joker') < 3, 1, -1))"
       pass: "0"
     shop.reroll_or_leave: { reroll: "if(gold - reroll_cost >= 10, 1, -1)", leave: "0" }

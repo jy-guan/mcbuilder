@@ -462,6 +462,7 @@ fn entry(what: &What) -> String {
         What::Item { item } => format!("item {item}"),
         What::Ability { item, ability } => format!("item {item} uses {ability}"),
         What::Status { status } => format!("status {status}"),
+        What::Note { module, text } => format!("{module}: {text}"),
         What::Change { variable, from, to } => {
             format!("{variable}: {} -> {}", group(from), group(to))
         }
@@ -561,5 +562,14 @@ mod tests {
         }
         assert_eq!(count(100_000), "100,000");
         assert_eq!(share(0.11283, 0.1109, 0.1148), "11.28% [11.09, 11.48]");
+    }
+
+    #[test]
+    fn shows_a_note_after_the_name_of_its_module() {
+        let note = What::Note {
+            module: "poker_deal".to_string(),
+            text: "dealt K♠".to_string(),
+        };
+        assert_eq!(entry(&note), "poker_deal: dealt K♠");
     }
 }

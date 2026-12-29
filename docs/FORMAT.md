@@ -258,6 +258,8 @@ a project can add its own. Both kinds are used in the same way:
   that needs random numbers, such as to deal cards, can roll them and then give a weight to
   one outcome only.
 - Only `do` and `chance` modules may use randomness, and only from the engine.
+- A `do` or `chance` module can leave notes, such as the cards it dealt. They are shown in a
+  [trace](RESULTS.md) and change nothing else.
 
 ### `table`: odds for each target
 

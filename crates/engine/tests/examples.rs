@@ -1,5 +1,6 @@
-//! The example projects, loaded from disk. `examples/dice` needs its own
-//! module, so it is tested in its own crate.
+//! The example projects, loaded from disk. `examples/dice` and
+//! `examples/balatro` need their own modules, so each is tested in its own
+//! crate.
 
 mod common;
 
@@ -11,7 +12,7 @@ use serde_json::Value;
 
 use crate::common::{build, close, example};
 
-const EXAMPLES: [&str; 6] = ["coinflip", "tower", "shop", "target", "deck", "balatro"];
+const EXAMPLES: [&str; 5] = ["coinflip", "tower", "shop", "target", "deck"];
 
 fn game(name: &str) -> Game {
     build(&example(name).into_project().unwrap())
@@ -23,8 +24,11 @@ fn every_example_is_valid_and_can_be_built() {
         assert_eq!(example(name).errors(), [], "{name}");
         game(name);
     }
-    let errors = example("dice").into_project().unwrap_err();
-    assert!(errors[0].message.starts_with("no module called 'best_die'"));
+    for (name, module) in [("dice", "best_die"), ("balatro", "poker_")] {
+        let errors = example(name).into_project().unwrap_err();
+        let expected = format!("no module called '{module}");
+        assert!(errors[0].message.starts_with(&expected), "{errors:#?}");
+    }
 }
 
 #[test]

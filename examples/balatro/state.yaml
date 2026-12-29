@@ -21,6 +21,12 @@ variables:
   rare_seen: { type: boolean, start: false }
   bought: { type: text, values: [joker, planet], start: joker, note: "The kind last bought." }
 
+  hand_size: { type: number, start: 8 }
+  deck: { type: number, start: 0, note: "A 52-card set as one number, used by the poker modules." }
+  held: { type: number, start: 0, note: "A 52-card set as one number, used by the poker modules." }
+  suited: { type: number, start: 0, note: "The most cards of one suit held." }
+  in_a_row: { type: number, start: 0, note: "The most ranks held that fit in one straight." }
+
   hand:
     type: text
     values: [high_card, pair, two_pair, three, straight, flush, full_house, four, straight_flush]
@@ -40,6 +46,9 @@ collections:
     note: Jokers held and planets used, in the order bought. Jokers score in this order.
 
 tables:
+  hand_rank:
+    { high_card: 0, pair: 1, two_pair: 2, three: 3, straight: 4, flush: 5, full_house: 6,
+      four: 7, straight_flush: 8 }
   blind_base: { 1: 300, 2: 800, 3: 2000, 4: 5000, 5: 11000, 6: 20000, 7: 35000, 8: 50000 }
   blind_scale: { small: 1, big: 1.5, boss: 2 }
   blind_reward: { small: 3, big: 4, boss: 5 }

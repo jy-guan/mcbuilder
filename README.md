@@ -25,11 +25,12 @@ A project is a folder with a `game.yaml`; [the format](docs/FORMAT.md) describes
 | [shop](examples/shop) | Buying drawn items, small enough to solve and to check by hand |
 | [target](examples/target) | Aiming with a random spread, using the built-in `spatial` module |
 | [deck](examples/deck) | A deck of cards that grows: abilities, starting items and drawing from a pile |
-| [balatro](examples/balatro) | A larger game: an unofficial, simplified model of Balatro's money and shop |
+| [balatro](examples/balatro) | A larger game: an unofficial, simplified model of Balatro, with its poker as a Rust module |
 | [dice](examples/dice) | Adding your own module in Rust, in a small crate of its own |
 
-`dice` needs its own module, so it is run with its own program:
-`cargo run -p mcbuilder-example-dice -- run examples/dice`.
+`dice` and `balatro` need their own modules, so each is run with its own program:
+`cargo run -p mcbuilder-example-dice -- run examples/dice`, and
+`cargo run --release -p mcbuilder-example-balatro -- run examples/balatro`.
 
 ## Running a project
 

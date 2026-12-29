@@ -4,7 +4,7 @@ mcbuilder is a general tool for modelling games of chance and choice. You author
 a small graph of events. The tool simulates it many times, then shows the results
 as an explorable probability tree and as aggregate statistics.
 
-Status: **milestone 1 in progress. Steps 0 to 8 are done, with 8a and 8b; step 9 is next.**
+Status: **milestone 1 is done (steps 0 to 9). Milestone 2, the aggregate view, is next.**
 
 ## Principles
 
@@ -232,14 +232,15 @@ One commit per step, made only when its check passes.
 | 8 | Balatro example: economy and shop | Checks in the next section pass |
 | 8a | Items with abilities, collections that start with items, drawing from a collection and moving all of one | A `deck` example matches a separate simulation; the solver agrees with hand calculations on piles with copies |
 | 8b | Counters that belong to each copy of an item | A charm that acts on every third attack; Balatro's growing jokers use counters and give the same results as before |
-| 9 | Balatro example: poker module and full runs | Checks in the next section pass; speed is measured and recorded here |
+| 9 | Balatro example: poker module and full runs | Checks in the next section pass; speed is measured (below) |
 
 **Policies in milestone 1:** `random`, and `weighted`, which picks the option with
 the highest score from a project-supplied expression. Greedy and synergy-seeking
 players are both `weighted` configs. Lookahead by simulation comes later.
 
 **Speed goal:** 100,000 simplified Balatro runs in under 10 seconds on a laptop.
-This is a goal, not an estimate; step 9 measures it.
+**Met:** they take about 1 second on 10 threads, and 3.5 to 5.3 seconds on one, depending
+on the policy. That is about 100,000 runs a second, with 17 to 22 hands played in each run.
 
 **Not in milestone 1:** server, UI, combo ranking, balance targets, plugins.
 
@@ -277,11 +278,17 @@ depend on the cards played.
 [The example's README](../examples/balatro/README.md) gives the source of every value, and
 marks the few that are inferred or simplified. Most come from one community wiki.
 
-**Step 8** plays invented hands in place of real dealing, so its win rate, about 0, means
-nothing yet. Every figure it reports for money, shops and progress agrees with a separate
-Python simulation of the same rules, under all four policies. It runs about 0.6 million
-runs a second on 10 threads. It needed one addition to the format: `keep`, which lets a draw add to a
-collection, as when refilling a hand or stocking a shop slot by slot.
+**Steps 8 and 9** needed two additions to the engine, both general: `keep`, which lets a
+draw add to a collection, and notes, with which a module says in a trace what it did. The
+cards themselves are two number variables, each a set of 52 bits, so the engine knows
+nothing of them.
+
+Money, shops, progress and the mix of hands played agree with a separate Python simulation
+of the same rules, under all five policies.
+
+**Hardly any run wins:** at most 3 in 100,000, by the random player. The other
+policies mostly end at antes 3 to 5. They never swap out a joker, never choose a hand to suit their jokers, and do
+without the parts left out above. Finding out which of these matters is a use for the tool.
 
 **Win rate is reported, but is not a check.** It depends on the policy and on the
 parts left out, so it will not match real players' win rates.
@@ -295,7 +302,7 @@ text, and a README note that the example is unofficial.
    distributions, policy comparison and the "is it enticing" signals. Combos are
    ranked by *injection*: grant items A, B, both or neither at a fixed point, and
    measure what the pair adds beyond the two separate effects. Every pair of 150 items
-   at 10,000 runs each is 112 million runs, over an hour at the speed above. So screen
+   at 10,000 runs each is 112 million runs, about 20 minutes at the speed above. So screen
    all pairs with few runs, then spend more only on the promising ones.
 3. **Tree view:** lazy expansion from snapshots, "N others" grouping, search,
    pinned paths, and sample counts on every probability.
@@ -311,4 +318,4 @@ text, and a README note that the example is unofficial.
 | The config language grows into a programming language | New operations need two unrelated examples that use them |
 | Weak policies make good items look bad | Always compare several policies; add lookahead if needed |
 | Custom modules put off designers who don't write Rust | Keep common rules in config; add useful general modules to the built-in set |
-| Simulation is too slow for combo ranking | Measure at step 9, before building the ranking |
+| Simulation is too slow for combo ranking | Measured at step 9: about 100,000 Balatro runs a second. Screen pairs with few runs first |

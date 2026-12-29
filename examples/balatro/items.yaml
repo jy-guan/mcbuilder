@@ -166,7 +166,7 @@ saturn:
       do: [{ add: chips, by: 30 }, { add: mult, by: 3 }]
 
 jupiter:
-  tags: [planet]
+  tags: [planet, flush]
   attrs: { kind: planet, cost: 3 }
   modifiers:
     - event: hand_levels

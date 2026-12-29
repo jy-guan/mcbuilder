@@ -126,3 +126,6 @@ Where items have counters, `start_counters`, `from_counters`, `to_counters` and 
 `counters` give those of each item in the list beside them. A change to a counter is an event
 of type `counter`, which names the `collection`, the copy's `index` in it, counted from 0, the
 `item`, the `counter` and its value `from` and `to`.
+
+What a module says about its own work is an event of type `note`, with the `module` and the
+`text`. It comes before the changes the module makes.
