@@ -15,8 +15,15 @@ import {
 
 interface Shown {
   text: string;
+  /** The mark it is about. */
+  mark: Element;
   x: number;
   y: number;
+}
+
+function about(mark: Element, text: string): Shown {
+  const at = mark.getBoundingClientRect();
+  return { text, mark, x: at.left + at.width / 2, y: at.top };
 }
 
 const Context = createContext<(tip: Shown | null) => void>(() => {});
@@ -28,11 +35,14 @@ export function TipProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (tip === null) return;
     const hide = () => setTip(null);
+    // Focusing a mark can itself scroll it into view, so its tooltip goes along.
+    const scrolled = () =>
+      tip.mark === document.activeElement ? setTip(about(tip.mark, tip.text)) : hide();
     const key = (event: KeyboardEvent) => event.key === 'Escape' && hide();
-    window.addEventListener('scroll', hide, true);
+    window.addEventListener('scroll', scrolled, true);
     window.addEventListener('keydown', key);
     return () => {
-      window.removeEventListener('scroll', hide, true);
+      window.removeEventListener('scroll', scrolled, true);
       window.removeEventListener('keydown', key);
     };
   }, [tip]);
@@ -64,10 +74,7 @@ export function useTip() {
   const show = useContext(Context);
   return useMemo(
     () => (text: string) => {
-      const on = (event: SyntheticEvent<Element>) => {
-        const at = event.currentTarget.getBoundingClientRect();
-        show({ text, x: at.left + at.width / 2, y: at.top });
-      };
+      const on = (event: SyntheticEvent<Element>) => show(about(event.currentTarget, text));
       const off = () => show(null);
       return { onPointerEnter: on, onPointerLeave: off, onFocus: on, onBlur: off };
     },
