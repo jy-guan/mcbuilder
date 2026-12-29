@@ -4,7 +4,8 @@ mcbuilder is a general tool for modelling games of chance and choice. You author
 a small graph of events. The tool simulates it many times, then shows the results
 as an explorable probability tree and as aggregate statistics.
 
-Status: **milestone 1 is done (steps 0 to 9). Milestone 2, the aggregate view, is next.**
+Status: **milestone 1 is done (steps 0 to 9). Milestone 2, the aggregate view, is
+in progress: step 10 is next.**
 
 ## Principles
 
@@ -142,8 +143,6 @@ strongly related, 95% intervals held the true value for 94 to 95% of 1,000 seeds
 
 To revisit:
 
-- Milestone 2: runs between wins, not only until the first, and how often each option is
-  taken at a choice.
 - `mcb exact examples/tower` needs `--most 20000000` for the `random` policy, and about
   1.7 GB of memory. The default of 5 million states is enough for the other two.
 - Milestone 4: a module cannot check its own fixed numbers when a project is loaded, so
@@ -296,14 +295,124 @@ parts left out, so it will not match real players' win rates.
 Use facts and rules only, described in our own words: no game art, code or card
 text, and a README note that the example is unofficial.
 
+## Milestone 2: aggregate view
+
+`mcb serve <project>` starts a local server and prints an
+address. The page shows what `mcb run` reports, plus three new things: the enticement
+signals, a test of each choice, and a ranking of combos. All three are also CLI commands or
+part of `run`, so the app adds no calculation of its own.
+
+### Pages
+
+| Page | Shows |
+|---|---|
+| Overview | Outcomes and end nodes for each policy, with intervals; the signals; the differences between policies |
+| Metrics | One metric at a time: distribution, quantiles, split by group or outcome, policies side by side |
+| Choices | For each choice node, how often each option was available and taken, and the option test |
+| Combos | The ranked pairs, with their single effects, and how often normal runs hold both |
+
+Runs, campaign length, seed and policies are set at the top of every page. Editing stays in
+your editor: the page reads the files again before each job, shows config errors by
+file and field, and marks results as out of date once a file has changed. Results are kept in
+memory only. Comparing before and after an edit remains in milestone 4.
+
+### Signals
+
+The engine cannot know which metric means "how far you got", so the project says. An optional
+`signals` block in `game.yaml` names an outcome and metrics that already exist:
+
+```yaml
+signals:
+  win: win                  # the outcome that counts as success
+  progress: floor_reached   # a run_end metric: how far the run got
+  margin: final_margin      # a run_end metric: below 0 is a loss
+  near: 3                   # a loss by 3 or less is a near miss
+  power: fight_margin       # an event metric whose `by` is the level
+```
+
+Every field is optional; a signal without its field is left out, and the page says which field
+would add it.
+
+| Signal | How it is worked out |
+|---|---|
+| Loss margin | The distribution of `margin` in runs that did not win, and the share that were near misses |
+| Wall | For each value of `progress`, the share of runs reaching it that ended there without winning |
+| Runs until the first win, and between wins | As now, plus the wait after each win. Waits cut off by the end of the campaign count as "longer than this", not as missing |
+| Gap between policies | Each pair's difference in win rate and mean `progress`, with an interval |
+| Power by level | `power` for each group |
+| Options, combos | From the two tests below |
+
+Signals are shown beside the question they answer, **without a good or bad verdict**. Limits
+that pass or fail belong to milestone 5.
+
+### Is a choice real?
+
+How often an option is taken, and how runs that took it did, does not show that the option is
+good: strong runs may simply take it more. So `mcb options` tests it directly:
+
+1. Play normal runs, and pick one visit to each choice node at random from each run that
+   reaches it.
+2. From that moment, try every available option, then let the policy finish the run.
+3. Report what each option gives on average, compared with what the policy would have chosen,
+   and how often each option came out best.
+
+Every option continues with the same random numbers, which makes the differences less noisy.
+"Best" in a single continuation is partly luck, so the averages are the main result. At a
+`pick` node the options are the items and passing. Results depend on how well the policy plays
+afterwards, so they are always shown per policy.
+
+### Combos
+
+`mcb combos` ranks pairs by *injection*. For items A and B it plays the same runs four times,
+granting A, B, both or neither, and reports `both - A - B + neither`: what the pair adds
+beyond the two separate effects.
+
+- **What is measured:** win rate or the mean of any `run_end` metric. Balatro needs
+  `blinds_beaten`, because almost no run wins.
+- **Where:** a `combos` block in `game.yaml` gives the collection that receives the items,
+  a tag to limit which are tried, and optionally the node at which they are granted. The
+  default is the start of the run.
+- **Two stages:** screen every pair with few runs, then measure the best again with many
+  runs and a different seed. Only the second numbers are reported, because the top of a
+  noisy ranking is flattered by luck. Intervals allow for the number of pairs confirmed.
+- **How often it happens:** the share of normal runs that hold both items at once.
+- **Limits:** granted items take up slots and raise no "bought" event, and a weak combo can
+  be missed by the screening. The report states the smallest effect that screening would
+  probably have found. Only pairs are tried, including those that hurt each other.
+
+### Technical choices
+
+| Part | Choice | Reason |
+|---|---|---|
+| Server | `axum`, in `crates/server`, started by the shared CLI entry point | Projects with their own modules get `serve` with no extra code |
+| Access | Listens on 127.0.0.1 only, and rejects requests from other sites | A web page you visit must not be able to reach it |
+| Long jobs | One at a time, with a progress bar and a cancel button; the page asks for progress | A job already uses every core. The engine needs a way to stop early |
+| Types | TypeScript types generated from the Rust ones with `ts-rs`; CI fails if they are stale | The two sides cannot drift apart |
+| Charts | Mantine Charts | Matches the rest of the interface |
+| Statistics | All in the engine | One implementation, usable from the CLI and checked by tests |
+| Built files | Embedded if `web/dist` exists when Rust is built; otherwise `serve` explains how to build them | Working on the engine never needs Node |
+
+React Flow is not needed until the tree view.
+
+### Steps
+
+| # | Step | Done when |
+|---|---|---|
+| 10 | Server: `mcb serve`, project details, jobs with progress and cancel | The served report equals `mcb run --json` for the same seed; cancelling stops within a second; requests with a foreign `Host` or `Origin` are refused; a broken config gives its errors and recovers once fixed |
+| 11 | Web app: Overview and Metrics, built files embedded, CI for the web code | `tower` and `balatro` show the same numbers as the CLI; a browser test loads the page, runs a job and reads a result; light and dark both work |
+| 12 | Signals, in the engine, the CLI and Overview | `tower` matches the exact solver where it applies, and a separate simulation elsewhere; the wait between wins matches a coin's known distribution, short campaigns included |
+| 13 | Choices: option counts and `mcb options` | A small game with a known best option gives the calculated difference; on `tower`, options match the exact solver's values from the same moments; `mcb run` is no more than 3% slower |
+| 14 | Combos: `mcb combos` and its page | `tower` pairs match exact values from the solver; in a made-up game with one planted combo among items that do nothing together, it ranks first and the intervals of the others hold 0 about as often as they should; `balatro` finishes and its time is recorded here |
+| 15 | Try it on a real question: why does hardly any Balatro run win? | The answer is recorded here, with what was awkward to use |
+
+Steps 10 and 11 come first so that there is something to look at early. The later steps each
+add a command and its page together.
+
+**Not in milestone 2:** the tree, editing, saved results, before/after comparison, pass/fail
+limits, combos of three or more, and use over a network.
+
 ## Later milestones
 
-2. **Aggregate view:** server and web app. Win rate, end reasons, score
-   distributions, policy comparison and the "is it enticing" signals. Combos are
-   ranked by *injection*: grant items A, B, both or neither at a fixed point, and
-   measure what the pair adds beyond the two separate effects. Every pair of 150 items
-   at 10,000 runs each is 112 million runs, about 20 minutes at the speed above. So screen
-   all pairs with few runs, then spend more only on the promising ones.
 3. **Tree view:** lazy expansion from snapshots, "N others" grouping, search,
    pinned paths, and sample counts on every probability.
 4. **Editing:** graph canvas, item and event forms, save to files, before/after
