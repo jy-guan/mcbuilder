@@ -11,7 +11,9 @@ use indexmap::IndexMap;
 use serde::{Serialize, Serializer};
 
 use super::run::{Record, Run};
-use super::{Action, Draw, Formula, Game, Kind, NodeId, Pick, PolicyId, Spot};
+use super::{
+    Action, Draw, EXAMPLE, Formula, Game, Granting, Kind, NodeId, Pick, PolicyId, Spot, Ungiven,
+};
 use crate::error::Error;
 use crate::formula::{ItemId, State, Type};
 
@@ -40,6 +42,10 @@ pub struct Trace {
     /// Why the run failed. The steps lead up to it.
     #[serde(serialize_with = "message")]
     pub error: Option<Error>,
+    /// The items asked for that the run never got. JSON has no `grant` event
+    /// then.
+    #[serde(skip)]
+    pub ungiven: Option<Ungiven>,
 }
 
 fn message<S: Serializer>(error: &Option<Error>, serializer: S) -> Result<S::Ok, S::Error> {
@@ -89,6 +95,9 @@ pub struct Entry {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum What {
+    /// Items given for free, as `mcb combos` gives them, before anything else
+    /// of the step.
+    Grant { items: Vec<String>, to: String },
     /// The outcome of a `chance` node.
     Chance { options: Vec<Odds>, picked: String },
     /// The decision at a `choice` node.
@@ -386,6 +395,23 @@ impl Run<'_> {
         }
     }
 
+    /// Items just given, which are not logged again as a change.
+    #[cold]
+    #[inline(never)]
+    fn log_grant(&mut self, into: usize, items: &[ItemId]) {
+        let game = self.game;
+        let state = &self.snapshot.state;
+        let Some(log) = &mut self.log else { return };
+        log.push(What::Grant {
+            items: names(game, items),
+            to: game.collections[into].clone(),
+        });
+        log.last.collections[into].clone_from(&state.collections[into]);
+        if state.stride > 0 {
+            log.last.counters[into].clone_from(&state.counters[into]);
+        }
+    }
+
     #[cold]
     #[inline(never)]
     pub(super) fn log_record(&mut self, record: Record) {
@@ -572,11 +598,52 @@ impl Game {
         run: u64,
         campaign: NonZeroU64,
     ) -> Trace {
+        self.explain(policy, seed, run, campaign, None)
+    }
+
+    /// Explains run number `run`, of a new player, that is given these items as
+    /// [`Game::combos_report`] gives them: when it begins, or before the first
+    /// visit to the node of `combos` at which there is room. Room is needed for
+    /// as many as are given, and at a node for two at least. The error says why
+    /// the items cannot be given at all.
+    pub fn trace_granting(
+        &self,
+        policy: Option<PolicyId>,
+        seed: u64,
+        run: u64,
+        items: &[String],
+    ) -> Result<Trace, String> {
+        let Some(granting) = &self.combos else {
+            return Err(format!(
+                "to give items, the project needs a `combos` block in game.yaml, such as:\n\
+                 {EXAMPLE}"
+            ));
+        };
+        let mut given = Vec::with_capacity(items.len());
+        for name in items {
+            let found = self.items.iter().position(|item| item.name == *name);
+            let found = found.ok_or_else(|| format!("no item called '{name}'"))?;
+            given.push(ItemId(found));
+        }
+        // In the order of the items file, as `combos` gives them.
+        given.sort_unstable_by_key(|item| item.0);
+        let campaign = NonZeroU64::MIN;
+        Ok(self.explain(policy, seed, run, campaign, Some((granting, given))))
+    }
+
+    fn explain(
+        &self,
+        policy: Option<PolicyId>,
+        seed: u64,
+        run: u64,
+        campaign: NonZeroU64,
+        mut grant: Option<(&Granting, Vec<ItemId>)>,
+    ) -> Trace {
         let first = run - run % campaign;
         let mut traced = self.start(policy, seed, first);
         for number in first..run {
             if traced.finish().is_err() {
-                return self.trace(policy, seed, number, campaign);
+                return self.explain(policy, seed, number, campaign, grant);
             }
             traced.carry_on(seed, number + 1);
         }
@@ -604,6 +671,18 @@ impl Game {
         let mut steps = Vec::new();
         let mut error = None;
         while let Some(node) = traced.snapshot.position() {
+            if let Some((granting, items)) = &grant {
+                // At a node, as for `combos`: one item only where two fit.
+                let room = match granting.at {
+                    Some(_) => items.len().max(2),
+                    None => items.len(),
+                };
+                if traced.is_due(granting, room) {
+                    traced.give(granting.into, items);
+                    traced.log_grant(granting.into, items);
+                    grant = None;
+                }
+            }
             let done = traced.step();
             traced.log_changes();
             let log = traced.log.as_mut().expect("set above");
@@ -632,6 +711,14 @@ impl Game {
             end: end.map(|end| self.name(end).1.to_string()),
             outcome: end.and_then(|end| self.outcome(end)).map(str::to_string),
             error,
+            ungiven: grant.map(|(granting, items)| Ungiven {
+                items: names(self, &items),
+                into: self.collections[granting.into].clone(),
+                at: granting.at.map(|at| {
+                    let (graph, node) = self.name(at);
+                    format!("{graph}.{node}")
+                }),
+            }),
         }
     }
 }

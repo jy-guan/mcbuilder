@@ -15,6 +15,7 @@
 mod build;
 mod choices;
 mod events;
+mod grants;
 mod moments;
 mod random;
 mod run;
@@ -27,6 +28,8 @@ use std::sync::Arc;
 
 use indexmap::{IndexMap, IndexSet};
 
+pub use self::grants::Ungiven;
+pub(crate) use self::grants::{EXAMPLE, Granting, Grants, screening_seed};
 pub(crate) use self::moments::{Moments, Tried};
 pub(crate) use self::random::Dice;
 pub use self::run::{Record, Run, Snapshot};
@@ -96,6 +99,7 @@ pub struct Game {
     /// The same for collections.
     lasting_collections: Vec<bool>,
     pub(crate) signals: Option<Signals>,
+    pub(crate) combos: Option<Granting>,
 }
 
 /// The `signals` of `game.yaml`, resolved.
@@ -429,6 +433,14 @@ impl Game {
             .enumerate()
             .filter(ends)
             .map(|(id, _)| NodeId(id))
+    }
+
+    pub(crate) fn collection_name(&self, index: usize) -> &str {
+        &self.collections[index]
+    }
+
+    pub(crate) fn item_count(&self) -> usize {
+        self.items.len()
     }
 
     pub(crate) fn node_count(&self) -> usize {

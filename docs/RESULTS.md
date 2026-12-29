@@ -6,6 +6,7 @@
 | `mcb exact <project>` | Work out the exact chances, if the project is small enough |
 | `mcb trace <project>` | Explain a single run, step by step |
 | `mcb options <project>` | Try every option at the choices of many runs, to see what each is worth |
+| `mcb combos <project>` | Give players every pair of items, to see which work together |
 
 A project with its own Rust modules is run with its own program instead of `mcb`.
 
@@ -13,14 +14,18 @@ A project with its own Rust modules is run with its own program instead of `mcb`
 
 | Option | Commands | Meaning |
 |---|---|---|
-| `--policy NAME` | all | Which player to follow. `run`, `options` and `exact` accept it several times, and use every policy if it is left out. `trace` needs it if there are several |
+| `--policy NAME` | all | Which player to follow. `run`, `options`, `combos` and `exact` accept it several times, and use every policy if it is left out. `trace` needs it if there are several |
 | `--json` | all | Print JSON instead of text |
-| `--seed N` | `run`, `options`, `trace` | Default 1. The same seed gives the same results, on any number of threads |
+| `--seed N` | `run`, `options`, `combos`, `trace` | Default 1. The same seed gives the same results, on any number of threads |
 | `--campaign N` | `run`, `options`, `trace` | Runs per player, default 1. See [campaigns](#campaigns) |
-| `--runs N` | `run`, `options` | Runs per policy, default 100000, or 10000 for `options`, which plays many more to try the options. Rounded up to whole campaigns |
-| `--threads N` | `run`, `options` | Default: one for each processor |
+| `--runs N` | `run`, `options`, `combos` | Runs per policy, default 100000, or 10000 for `options`, which plays many more to try the options. Rounded up to whole campaigns. For `combos`, the runs with which each reported pair is measured, default 20000 |
+| `--screen N` | `combos` | Runs with which every pair is tried first, default 2000 |
+| `--top N` | `combos` | How many pairs to measure and report, default 10 |
+| `--measure NAME` | `combos` | What to compare, in place of the `measure` in `game.yaml` |
+| `--threads N` | `run`, `options`, `combos` | Default: one for each processor |
 | `--most N` | `exact` | The most states to follow, default 5000000. More need more time and memory |
 | `--run N` | `trace` | Which run to explain, counting from 0. Default 0 |
+| `--grant A,B` | `trace` | Give the run these items, one or more, as `combos` does |
 
 Results go to standard output. Progress and errors go to standard error, and a command that
 fails exits with status 1. If a run fails, no statistics are given: the error names the run,
@@ -150,6 +155,54 @@ Some details:
 - Each interval is right 95% of the time by itself, so among 40 options that do nothing, about two will
   seem to do something.
 
+### Which items work together
+
+`mcb combos` needs a [`combos` block](FORMAT.md#combos). For items A and B it plays the same runs four times:
+with A, with B, with both and with neither. The items are free, and everything else goes on as usual.
+The **combo** is `both - A - B + neither`: what the pair adds beyond the sum of what each adds alone. It is
+0 if they do nothing for each other, and below 0 if they get in each other's way.
+
+It works in two stages, because the top of a noisy ranking is mostly luck:
+
+1. **Screening** tries every pair with few runs, and keeps those with the highest combos and those with the
+   lowest: half of `--top` each, and one more of the highest if it is odd. If there are no more pairs than
+   `--top`, there is no screening.
+2. **Measuring** plays those pairs again, with more runs and other random numbers. Only these results
+   are reported, from the highest combo to the lowest.
+
+For each pair:
+
+- **Combo**, and what A, B and **both** add to a run with neither.
+- **Held**: the share of normal runs, with nothing given, that held both at once at the end of
+  some step. A strong combo that is hardly ever held is one that players don't get to see.
+
+And for each policy:
+
+- **Normal**: the measure in runs with neither. They are the runs that `mcb run` plays with the same seed.
+- **Could miss**: the smallest combo above 0, and the smallest below 0, that screening would have kept with a
+  chance of about 90%, or about 80% if `--top` is only 2 or 3. Weaker ones may be missing from the list. A larger `--top` or `--screen` finds more.
+
+How to read it:
+
+- A combo is measured on the scale of the measure. If each item alone nearly always wins, both cannot win
+  twice as often, so the combo is below 0 though nothing is wrong between them. The same happens to a
+  metric with a highest value. The columns for each alone and for both show it.
+- The results depend on the policy. One that never makes use of a pair shows no combo.
+
+Some details:
+
+- An item is given as a new copy, with its counters at their starting values. It takes up room like
+  any other, may keep the item from being offered again, and raises no event, so what a game does when an
+  item is bought does not happen.
+- With `at`, every number but `held` is over the runs that got the items. Whether a run does is decided
+  before it gets any, so it is the same for all four. The rest are counted in `granted`.
+- Each run is a new player's first; there are no campaigns.
+- Only pairs of different items are tried: not two copies of one, nor three items.
+- If a run fails, there is no report. The error gives the `mcb trace` command that shows it, with the
+  items it was given.
+- Trying every pair of 150 items takes 11,000 times as long as `mcb run` with as many runs. Limit them
+  with `tag`, or lower `--screen`.
+
 ### How accurate it is
 
 - **Intervals** are 95% confidence intervals. They cover sampling error only, not whether
@@ -162,6 +215,10 @@ Some details:
   those of the two policies, so it is not empty when neither won a run.
 - In a test of options, the same holds for an option and the policy's own choice, which share their
   moments and random numbers. For `win` it is Newcombe's interval again.
+- For combos, every run is compared with itself, played with other items. The intervals of the combos allow for
+  the number of pairs reported: 95% of the time, all of those of a policy are right at once. The others
+  are right 95% of the time each. For `win` they are widened a little, as in a Wilson interval, so that they are
+  not empty when no run was won.
 - **Quantiles:** the quantile for 0.05 is the smallest value that at least 5% of the
   recordings do not exceed. They are exact while a metric, or group, has at most 1,024
   different values. Beyond that they are within 0.4% of the true value.
@@ -289,6 +346,35 @@ policies:
               - { mean: 3.5, low: 3.48, high: 3.52, difference: { difference: 0.1, low: 0.08, high: 0.12 }, highest: 0.31 }
 ```
 
+`combos` prints:
+
+```yaml
+project: Tower
+seed: 1
+runs: 20000
+screen: 2000              # 0 if there was no screening
+top: 10
+measure: { measure: win, of: outcome, type: boolean }   # as for `options`
+into: owned
+at: null                  # the node, or null for the start of a run
+items: [whetstone, lucky_coin, light_boots, loaded_dice, glass_blade]   # those tried
+tried: 10                 # pairs
+policies:
+  - policy: combo_seeker
+    granted: 20000        # runs that got the items, when measuring
+    normal: { mean: 0.033, low: 0.031, high: 0.036 }   # null if none did
+    could_miss: { above: 0.02, below: -0.03 }   # null without screening, or if no pair made a difference in it;
+                          # `below` is null if `top` is 1
+    pairs:                # the highest combo first; empty if no run got the items when screening
+      - items: [loaded_dice, glass_blade]     # in file order
+        combo: { difference: 0.31, low: 0.3, high: 0.32 }   # null, as are the next two, if `granted` is 0
+        both: { difference: 0.45, low: 0.44, high: 0.46 }   # from neither
+        alone:                                              # from neither, in the order of `items`
+          - { difference: 0.1, low: 0.09, high: 0.11 }
+          - { difference: 0.04, low: 0.03, high: 0.05 }
+        held: { runs: 900, share: 0.045, low: 0.042, high: 0.048 }   # of all runs
+```
+
 `exact` prints the same shape as `run` without `seed`, `runs`, `campaign`, `signals`, `gaps`, `first`,
 `choices`, `low`, `high`, `count` and `bins`. In place of each count of runs is only its `share`, and every group of a metric has
 the `share` of runs that it covers. Each policy also has `states`, the number followed, and
@@ -304,6 +390,9 @@ Where items have counters, `start_counters`, `from_counters`, `to_counters` and 
 `counters` give those of each item in the list beside them. A change to a counter is an event
 of type `counter`, which names the `collection`, the copy's `index` in it, counted from 0, the
 `item`, the `counter` and its value `from` and `to`.
+
+Items given with `--grant` are an event of type `grant`, with the `items` and the collection in `to`. It is
+the first event of the step that they are given before.
 
 What a module says about its own work is an event of type `note`, with the `module` and the
 `text`. It comes before the changes the module makes.

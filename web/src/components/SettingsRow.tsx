@@ -1,4 +1,4 @@
-import { Button, MultiSelect, Progress, TextInput } from '@mantine/core';
+import { Button, MultiSelect, NativeSelect, Progress, TextInput } from '@mantine/core';
 import type { ReactNode } from 'react';
 import type { Job, JobKind } from '../api/types.ts';
 import * as format from '../lib/format.ts';
@@ -13,12 +13,21 @@ interface Props {
   /** Those of the project; empty if it has none. */
   policies: string[];
   chosen: string[];
+  /** What combos can be ranked by, and the one chosen. */
+  measures: string[];
+  measure: string;
   onChoose: (policies: string[]) => void;
   canRun: boolean;
   onRun: () => void;
   /** Shown in place of the button while a job runs. */
   running: ReactNode;
 }
+
+const BUTTON: Record<JobKind, string> = {
+  run: 'Run',
+  options: 'Test the options',
+  combos: 'Rank the combos',
+};
 
 export function SettingsRow(props: Props) {
   const { form, kind, errors, onChange, policies, chosen } = props;
@@ -41,7 +50,16 @@ export function SettingsRow(props: Props) {
       }}
     >
       {field(runsField(kind), 'Runs')}
-      {field('campaign', 'Runs per player')}
+      {kind !== 'combos' && field('campaign', 'Runs per player')}
+      {kind === 'combos' && (
+        <NativeSelect
+          className="setting"
+          label="Measure"
+          value={props.measure}
+          data={props.measures}
+          onChange={(event) => onChange({ ...form, measure: event.currentTarget.value })}
+        />
+      )}
       {field('seed', 'Seed')}
       {(policies.length > 0 || chosen.length > 0) && (
         <MultiSelect
@@ -56,7 +74,7 @@ export function SettingsRow(props: Props) {
       )}
       {props.running ?? (
         <Button type="submit" className="run" disabled={!props.canRun}>
-          {kind === 'options' ? 'Test the options' : 'Run'}
+          {BUTTON[kind]}
         </Button>
       )}
     </form>

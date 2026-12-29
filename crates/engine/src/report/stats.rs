@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 /// The normal quantile for a 95% interval.
-const Z: f64 = 1.959963984540054;
+pub(super) const Z: f64 = 1.959963984540054;
 
 /// Above this many different values, a [`Dist`] groups them.
 const EXACT: usize = 1024;
@@ -149,6 +149,92 @@ impl Clusters {
 pub(super) fn normal(mean: f64, variance: f64) -> (f64, f64) {
     let half = Z * variance.sqrt();
     (mean - half, mean + half)
+}
+
+/// The mean of what was summed over `n` runs, each compared with itself, and
+/// its interval of `z` standard errors. `sum` and `squares` add up the values
+/// and their squares.
+///
+/// Without an interval if one run says nothing of the spread. Where the values
+/// compared are shares (`boolean`), the variance is widened as in a Wilson
+/// interval, so that the interval is never empty.
+pub(super) fn contrast(
+    sum: f64,
+    squares: f64,
+    n: u64,
+    z: f64,
+    boolean: bool,
+) -> (f64, Option<(f64, f64)>) {
+    let mean = sum / n as f64;
+    let variance = if boolean {
+        Some(((squares + z * z) / n as f64 - mean * mean) / n as f64)
+    } else {
+        standard_error(sum, squares, n).map(|error| error * error)
+    };
+    let bounds = variance.map(|variance| {
+        let half = z * variance.sqrt();
+        (mean - half, mean + half)
+    });
+    (mean, bounds)
+}
+
+/// The standard error of the mean of `n` values, from their sum and the sum of
+/// their squares.
+pub(super) fn standard_error(sum: f64, squares: f64, n: u64) -> Option<f64> {
+    let count = n as f64;
+    let mean = sum / count;
+    // Rounding can leave a little less than nothing.
+    let spread = (squares / count - mean * mean).max(0.0);
+    (n > 1).then(|| (spread / (count - 1.0)).sqrt())
+}
+
+/// The value that a standard normal variable is below with chance `p`, between
+/// 0 and 1, by Acklam's approximation, which is within 2 parts in a billion.
+pub(super) fn normal_quantile(p: f64) -> f64 {
+    const A: [f64; 6] = [
+        -3.969683028665376e+01,
+        2.209460984245205e+02,
+        -2.759285104469687e+02,
+        1.383_577_518_672_69e2,
+        -3.066479806614716e+01,
+        2.506628277459239e+00,
+    ];
+    const B: [f64; 5] = [
+        -5.447609879822406e+01,
+        1.615858368580409e+02,
+        -1.556989798598866e+02,
+        6.680131188771972e+01,
+        -1.328068155288572e+01,
+    ];
+    const C: [f64; 6] = [
+        -7.784894002430293e-03,
+        -3.223964580411365e-01,
+        -2.400758277161838e+00,
+        -2.549732539343734e+00,
+        4.374664141464968e+00,
+        2.938163982698783e+00,
+    ];
+    const D: [f64; 4] = [
+        7.784695709041462e-03,
+        3.224671290700398e-01,
+        2.445134137142996e+00,
+        3.754408661907416e+00,
+    ];
+    let horner = |x: f64, of: &[f64]| of.iter().fold(0.0, |sum, &term| sum * x + term);
+    // The lower tail; the upper one mirrors it.
+    let tail = |p: f64| {
+        let q = (-2.0 * p.ln()).sqrt();
+        horner(q, &C) / (horner(q, &D) * q + 1.0)
+    };
+    if p < 0.02425 {
+        tail(p)
+    } else if p > 1.0 - 0.02425 {
+        -tail(1.0 - p)
+    } else {
+        let q = p - 0.5;
+        let r = q * q;
+        horner(r, &A) * q / (horner(r, &B) * r + 1.0)
+    }
 }
 
 /// The Wilson interval of a share `p` of `n`.
@@ -417,6 +503,39 @@ mod tests {
             near(found.1, high, 5e-5);
         }
         assert_eq!(wilson(1.0, 7.0).1, 1.0);
+    }
+
+    #[test]
+    fn normal_quantiles_of_published_tables() {
+        for (p, z) in [
+            (0.5, 0.0),
+            (0.9, 1.2815515655),
+            (0.975, 1.9599639845),
+            (0.995, 2.5758293035),
+            (0.9975, 2.8070337683),
+            (0.999, 3.0902323062),
+            (0.9995, 3.2905267315),
+            (0.999999, 4.7534243088),
+        ] {
+            near(normal_quantile(p), z, 1e-8);
+            near(normal_quantile(1.0 - p), -z, 1e-8);
+        }
+    }
+
+    #[test]
+    fn contrasts_by_hand() {
+        // 1, 1, 0, -1 has mean 1/4 and squared differences 11/4.
+        let (mean, bounds) = contrast(1.0, 3.0, 4, 2.0, false);
+        let half = 2.0 * (11.0 / 4.0 / 3.0 / 4.0_f64).sqrt();
+        assert_eq!(mean, 0.25);
+        let (low, high) = bounds.unwrap();
+        near(low, 0.25 - half, 1e-12);
+        near(high, 0.25 + half, 1e-12);
+        assert_eq!(contrast(1.0, 1.0, 1, 2.0, false), (1.0, None));
+        // A share widened: (0 + 4) / 10 / 10 where nothing differed.
+        let (mean, bounds) = contrast(0.0, 0.0, 10, 2.0, true);
+        assert_eq!(mean, 0.0);
+        near(bounds.unwrap().1, 2.0 * 0.04_f64.sqrt(), 1e-12);
     }
 
     #[test]

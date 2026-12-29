@@ -2,13 +2,14 @@ import { appendFileSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import type { OptionsReport, Report } from '../src/api/types.ts';
+import type { CombosReport, OptionsReport, Report } from '../src/api/types.ts';
 import * as format from '../src/lib/format.ts';
 import {
   example,
   MCB,
   MCB_BALATRO,
   printed,
+  printedCombos,
   printedOptions,
   serve,
   type Server,
@@ -520,3 +521,116 @@ test('shows what its own program prints for the options of balatro', async ({ pa
   await point.focus();
   await expect(page.getByRole('tooltip')).toContainText('saver');
 });
+
+async function rank_combos(page: Page, settings: { runs: number; seed?: number; measure?: string }) {
+  await page.getByLabel('Runs', { exact: true }).fill(`${settings.runs}`);
+  await page.getByLabel('Seed').fill(`${settings.seed ?? 1}`);
+  if (settings.measure !== undefined) {
+    await page.getByLabel('Measure').selectOption(settings.measure);
+  }
+  await page.getByRole('button', { name: 'Rank the combos' }).click();
+}
+
+/** Compares every number on the Combos page with a report. */
+async function showsCombos(page: Page, report: CombosReport) {
+  const { measure, type } = report.measure;
+  const boolean = type === 'boolean';
+  const scale = boolean ? 100 : 1;
+  await expect(
+    page.getByRole('heading', { level: 2, name: `Pairs of items by ${measure}` }),
+  ).toBeVisible();
+  const counts = `${format.count(report.items.length)} items tried, ${format.count(report.tried)} pairs`;
+  await expect(page.getByText(counts)).toBeVisible();
+  for (const policy of report.policies) {
+    const normal = policy.normal!;
+    let line = `Normal ${measure} ${format.mean(normal.mean, normal.low, normal.high, boolean)}`;
+    if (policy.granted < report.runs) line += `. ${format.count(policy.granted)} runs got the items`;
+    line += '.';
+    const miss = policy.could_miss;
+    if (miss !== null) {
+      line += ` Screening could miss combos up to ${signed(miss.above * scale)}`;
+      if (miss.below !== null) line += `, and down to ${signed(miss.below * scale)}`;
+      if (boolean) line += ' points';
+      line += '.';
+    }
+    await expect(page.getByText(line, { exact: true }).first()).toBeVisible();
+    if (report.screen > 0) {
+      const high = Math.ceil(report.top / 2);
+      const ends = `the ${high} highest and ${report.top - high} lowest measured again.`;
+      await expect(page.getByText(ends)).toBeVisible();
+    }
+    await holds(
+      page,
+      `Pairs, ${policy.policy}`,
+      policy.pairs.map((pair) => [
+        pair.items.join(' + '),
+        format.difference(pair.combo!, scale),
+        '',
+        signed(pair.alone![0].difference * scale),
+        signed(pair.alone![1].difference * scale),
+        signed(pair.both!.difference * scale),
+        format.percent(pair.held.share),
+      ]),
+    );
+  }
+}
+
+test('shows what mcb combos prints for tower, and keeps all three results', async ({ page }) => {
+  await open(page, example('tower'));
+  await run(page, { runs: 700, seed: 5 });
+  await expect(result(page)).toContainText('700 runs of each policy, seed 5');
+  await pages(page).getByText('Choices').click();
+  await expect(page.getByLabel('Runs', { exact: true })).toHaveValue('10000');
+  await test_options(page, { runs: 300, seed: 6 });
+  await expect(result(page)).toContainText('300 runs of each policy, seed 6');
+
+  await pages(page).getByText('Combos').click();
+  await expect(page.getByText(/No combos have been ranked yet/)).toBeVisible();
+  await expect(page.getByLabel('Runs', { exact: true })).toHaveValue('20000');
+  await expect(page.getByLabel('Runs per player')).toHaveCount(0);
+  await expect(page.getByLabel('Measure')).toHaveValue('win');
+  await rank_combos(page, { runs: 800, seed: 7 });
+  await expect(result(page)).toContainText('800 runs of each policy, seed 7');
+  const won = printedCombos(example('tower'), { runs: 800, seed: 7 });
+  await showsCombos(page, won);
+
+  // Choosing another measure changes nothing until the combos are ranked again.
+  await page.getByLabel('Measure').selectOption('floor_reached');
+  await showsCombos(page, won);
+  await rank_combos(page, { runs: 500, seed: 8, measure: 'floor_reached' });
+  await expect(result(page)).toContainText('500 runs of each policy, seed 8');
+  const climbed = printedCombos(example('tower'), { runs: 500, seed: 8, measure: 'floor_reached' });
+  await showsCombos(page, climbed);
+
+  await page.reload();
+  await expect(result(page)).toContainText('500 runs');
+  await expect(page.getByLabel('Measure')).toHaveValue('floor_reached');
+  await expect(page.getByLabel('Runs', { exact: true })).toHaveValue('500');
+  await showsCombos(page, climbed);
+  await pages(page).getByText('Choices').click();
+  await expect(result(page)).toContainText('300 runs');
+  await expect(page.getByLabel('Runs per player')).toHaveValue('1');
+  await pages(page).getByText('Overview').click();
+  await expect(result(page)).toContainText('700 runs');
+  await showsOutcomes(page, printed(example('tower'), { runs: 700, seed: 5, campaign: 1 }));
+});
+
+test('shows what its own program prints for the combos of balatro', async ({ page }) => {
+  // Every pair of jokers is screened, by the server and again by the command.
+  test.slow();
+  await open(page, example('balatro'), MCB_BALATRO, '#/combos?policy=random');
+  await expect(page.getByLabel('Measure')).toHaveValue('blinds_beaten');
+  await rank_combos(page, { runs: 100, seed: 3 });
+  await expect(result(page)).toContainText('seed 3', { timeout: 90_000 });
+  const settings = { runs: 100, seed: 3, policies: ['random'] };
+  await showsCombos(page, printedCombos(example('balatro'), settings, MCB_BALATRO));
+
+  await page.setViewportSize({ width: 380, height: 800 });
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  expect(overflow).toBe(0);
+  await page.getByRole('table', { name: 'Pairs, random' }).getByRole('img').last().focus();
+  await expect(page.getByRole('tooltip')).toContainText('random: combo');
+});
+

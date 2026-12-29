@@ -17,3 +17,5 @@ signals:
   margin: final_margin
   near: 3
   power: fight_margin
+combos:
+  into: owned

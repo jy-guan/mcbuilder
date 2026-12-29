@@ -240,6 +240,7 @@ fn shows_the_project_and_its_mistakes() {
             "errors": [],
             "policies": ["one", "two"],
             "metrics": [{ "metric": "left", "at": "run_end" }],
+            "combos": null,
         })
     );
     assert_eq!(server.get("/api/project").json(), good);
@@ -351,6 +352,85 @@ fn a_job_tries_the_options_and_can_be_cancelled() {
     let error = refused(&server.post(r#"{"kind":"options"}"#), 422);
     let message = error["message"].as_str().unwrap();
     assert!(message.contains("nothing to measure"), "{message}");
+}
+
+/// Gives the project three items, and a `combos` block.
+fn with_combos(server: &Server) {
+    let include = "items: items.yaml, graphs: main.yaml";
+    let game = GAME.replace("graphs: main.yaml", include);
+    server.set(
+        "game.yaml",
+        &format!("{game}combos: {{ into: owned }}\nsignals: {{ win: win }}\n"),
+    );
+    server.set(
+        "state.yaml",
+        "variables:\n  x: { type: number, start: 0 }\ncollections:\n  owned: {}\n",
+    );
+    server.set("items.yaml", "a: {}\nb: {}\nc: {}\n");
+}
+
+#[test]
+fn a_job_ranks_the_combos() {
+    let server = start();
+    let refused_for = |request: Value, message: &str| {
+        let error = refused(&server.post(&request.to_string()), 422);
+        let found = error["message"].as_str().unwrap();
+        assert!(found.contains(message), "{found}");
+    };
+    refused_for(json!({ "kind": "combos" }), "no `combos` block");
+
+    with_combos(&server);
+    let overview = server.get("/api/project").json();
+    assert_eq!(
+        overview["combos"],
+        json!({ "measure": "win", "measures": ["win", "left"] })
+    );
+    refused_for(json!({ "kind": "combos", "campaign": 2 }), "only be 1");
+    refused_for(
+        json!({ "kind": "combos", "measure": "gold" }),
+        "no measure called 'gold'",
+    );
+    refused_for(
+        json!({ "kind": "combos", "runs": u64::MAX / 2 }),
+        "too many runs",
+    );
+
+    let job = server.finished(json!({ "kind": "combos", "policies": ["one"] }));
+    assert_eq!(job["state"], "done", "{job}");
+    let request = json!({
+        "kind": "combos", "policies": ["one"], "seed": 1, "campaign": 1, "runs": 20_000,
+        "screen": 2000, "top": 10, "measure": "win"
+    });
+    assert_eq!(job["request"], request);
+    // Three items, three pairs, with no screening: 7 runs for each asked for.
+    assert_eq!(
+        (&job["total"], &job["done"]),
+        (&140_000.into(), &140_000.into())
+    );
+    let report = &job["report"];
+    assert_eq!(
+        (&report["screen"], &report["into"]),
+        (&0.into(), &"owned".into())
+    );
+    assert_eq!(report["policies"][0]["pairs"].as_array().unwrap().len(), 3);
+
+    let job = server.finished(json!({
+        "kind": "combos", "runs": 100, "screen": 50, "top": 1, "measure": "left"
+    }));
+    assert_eq!(job["request"]["measure"], "left");
+    // 50 of 7 in screening, then 100 of 4, for each of two policies.
+    assert_eq!((&job["total"], &job["done"]), (&1500.into(), &1500.into()));
+    assert_eq!(job["report"]["screen"], 50);
+
+    let id = server.started(json!({ "kind": "combos", "runs": ENDLESS / 8 }))["id"].clone();
+    server.wait(&id, |job| job["done"] != 0);
+    let answer = server.delete(&format!("/api/jobs/{id}"));
+    assert_eq!(answer.json()["state"], "cancelled");
+
+    // Other kinds have none of the three.
+    let job = server.finished(json!({ "kind": "run", "runs": 10, "screen": 5 }));
+    let keys: Vec<&String> = job["request"].as_object().unwrap().keys().collect();
+    assert_eq!(keys.len(), 5, "{keys:?}");
 }
 
 #[test]

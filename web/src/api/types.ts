@@ -95,6 +95,98 @@ open: number,
 options: Array<OptionCount>, };
 
 /**
+ * What a pair of items did.
+ */
+export type Combo = { 
+/**
+ * In file order.
+ */
+items: [string, string], 
+/**
+ * `both - A - B + neither`; `None`, as are `both` and `alone`, if no run
+ * got the items.
+ */
+combo: Difference | null, 
+/**
+ * From a run with neither.
+ */
+both: Difference | null, 
+/**
+ * From a run with neither, in the order of `items`.
+ */
+alone: [Difference, Difference] | null, held: Held, };
+
+/**
+ * The pairs of one policy.
+ */
+export type CombosPolicy = { policy: string | null, 
+/**
+ * Runs that got the items, when measuring.
+ */
+granted: number, 
+/**
+ * The measure in those runs with neither item; `None` if there were none.
+ */
+normal: Mean | null, 
+/**
+ * `None` without screening, or if no pair left out made a difference in
+ * it.
+ */
+could_miss: CouldMiss | null, 
+/**
+ * The highest combo first; empty if no run got the items in screening.
+ */
+pairs: Array<Combo>, };
+
+/**
+ * Which pairs of items add the most to each other, or the least.
+ */
+export type CombosReport = { 
+/**
+ * The project's name, if it has one.
+ */
+project: string | null, seed: number, 
+/**
+ * Runs of each policy with which the reported pairs are measured.
+ */
+runs: number, 
+/**
+ * Runs with which every pair was tried first; 0 without screening.
+ */
+screen: number, top: number, measure: Measure, 
+/**
+ * The collection that receives the items.
+ */
+into: string, 
+/**
+ * The node they are given before, or `None` for the start of a run.
+ */
+at: string | null, 
+/**
+ * The items tried, in file order.
+ */
+items: Array<string>, 
+/**
+ * The number of pairs of them.
+ */
+tried: number, policies: Array<CombosPolicy>, };
+
+/**
+ * The smallest combos that screening would probably have kept: weaker ones
+ * may be missing from the pairs.
+ */
+export type CouldMiss = { 
+/**
+ * The smallest above 0.
+ */
+above: number, 
+/**
+ * The smallest below 0; `None` if `top` is 1, which keeps none of the
+ * lowest.
+ */
+below: number | null, };
+
+/**
  * A difference with its 95% interval.
  */
 export type Difference = { difference: number, 
@@ -150,6 +242,15 @@ progress: Difference | null, };
 export type GroupValue = number | boolean | string;
 
 /**
+ * How often normal runs held both items at once.
+ */
+export type Held = { runs: number, 
+/**
+ * Of all the runs.
+ */
+share: number, low: number, high: number, };
+
+/**
  * A job as it is sent.
  */
 export type Job = { id: number, fingerprint: string, request: JobSettings, state: "running" | "done" | "failed" | "cancelled", done: number, total: number, seconds: number, message: string | null, 
@@ -158,12 +259,12 @@ export type Job = { id: number, fingerprint: string, request: JobSettings, state
  */
 report?: JobReport | null, };
 
-export type JobKind = "run" | "options";
+export type JobKind = "run" | "options" | "combos";
 
 /**
  * The report of a job, as its kind has it.
  */
-export type JobReport = Report | OptionsReport;
+export type JobReport = Report | OptionsReport | CombosReport;
 
 /**
  * The body of a request to start a job.
@@ -172,7 +273,11 @@ export type JobRequest = { kind: JobKind, policies?: Array<string>, seed?: numbe
 /**
  * The default is that of the command that `kind` names.
  */
-runs?: number, };
+runs?: number, 
+/**
+ * This and the next two are only for combos.
+ */
+screen?: number, top?: number, measure?: string, };
 
 /**
  * What a job was asked to do, with everything filled in.
@@ -181,7 +286,11 @@ export type JobSettings = { kind: JobKind, policies: Array<string>, seed: number
 /**
  * Of each policy, in whole campaigns.
  */
-runs: number, };
+runs: number, 
+/**
+ * This and the next two are only for combos.
+ */
+screen?: number, top?: number, measure?: string, };
 
 /**
  * The runs that did not end with `win`.
@@ -364,6 +473,19 @@ wall: Array<WallRow> | null,
  */
 waits: Waits | null, };
 
+/**
+ * What a job of combos can compare.
+ */
+export type ProjectCombos = { 
+/**
+ * The one used if a job names none.
+ */
+measure: string, 
+/**
+ * Those that can be used.
+ */
+measures: Array<string>, };
+
 export type ProjectMetric = { metric: string, at: string, };
 
 /**
@@ -387,7 +509,11 @@ line: number | null,
  */
 message: string, };
 
-export type ProjectOverview = { fingerprint: string, name: string | null, errors: Array<ProjectMistake>, policies: Array<string>, metrics: Array<ProjectMetric>, };
+export type ProjectOverview = { fingerprint: string, name: string | null, errors: Array<ProjectMistake>, policies: Array<string>, metrics: Array<ProjectMetric>, 
+/**
+ * `null` if the project has no `combos` block.
+ */
+combos: ProjectCombos | null, };
 
 /**
  * The values at 5%, 25%, 50%, 75% and 95%.

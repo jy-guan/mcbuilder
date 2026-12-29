@@ -84,6 +84,8 @@ describe('the settings', () => {
     expect(formOf({ last, run: last })).toEqual({
       runs: '50',
       optionRuns: '10000',
+      comboRuns: '20000',
+      measure: '',
       campaign: '2',
       seed: '3',
     });

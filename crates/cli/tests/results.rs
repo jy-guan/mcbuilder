@@ -577,3 +577,246 @@ nodes:
     assert!(found.contains("no choice nodes"), "{found}");
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn combos_ranks_every_pair_and_counts_neither_as_run_does() {
+    let arguments = ["combos", "--runs", "600", "--json"];
+    let found = json(&arguments, "tower");
+    assert_eq!(found["runs"], 600);
+    assert_eq!((&found["screen"], &found["top"]), (&0.into(), &10.into()));
+    assert_eq!(found["measure"]["measure"], "win");
+    assert_eq!(
+        (&found["into"], &found["at"]),
+        (&"owned".into(), &Value::Null)
+    );
+    assert_eq!(
+        (&found["tried"], found["items"].as_array().unwrap().len()),
+        (&10.into(), 5)
+    );
+    let run = json(&["run", "--runs", "600", "--json"], "tower");
+    for policy in 0..3 {
+        let [found, run] = [&found, &run].map(|r| &r["policies"][policy]);
+        assert_eq!(found["granted"], 600);
+        assert_eq!(found["pairs"].as_array().unwrap().len(), 10);
+        let outcomes = run["outcomes"].as_array().unwrap();
+        let win = outcomes.iter().find(|o| o["outcome"] == "win").unwrap();
+        assert_eq!(found["normal"]["mean"], win["share"]);
+    }
+    let one = json(&[&arguments[..], &["--threads", "1"]].concat(), "tower");
+    assert_eq!(one, found);
+
+    let fewer = [
+        "combos",
+        "--runs",
+        "50",
+        "--screen",
+        "40",
+        "--top",
+        "2",
+        "--measure",
+        "gold_left",
+        "--policy",
+        "random",
+        "--json",
+    ];
+    let found = json(&fewer, "tower");
+    assert_eq!((&found["screen"], &found["top"]), (&40.into(), &2.into()));
+    assert_eq!(found["measure"]["measure"], "gold_left");
+    assert_eq!(found["policies"][0]["pairs"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn combos_writes_a_table_for_each_policy() {
+    let output = mcb(&["combos", "--runs", "200"], "tower");
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    let found = text(&output.stdout);
+    for part in [
+        "Tower: pairs of items by win, 200 runs for each, seed 1",
+        "5 items tried, 10 pairs, given into owned when a run begins.",
+        "=== combo_seeker ===",
+        "Normal win ",
+        "A alone",
+        "loaded_dice + glass_blade",
+    ] {
+        assert!(found.contains(part), "no {part:?} in:\n{found}");
+    }
+    assert!(!found.contains("Screening"), "{found}");
+    let widest = found.lines().map(|line| line.chars().count()).max();
+    assert!(widest.unwrap() <= 100, "{found}");
+    let output = mcb(&["combos", "--runs", "20", "--top", "1"], "tower");
+    let found = text(&output.stdout);
+    let kept = "All were tried with 2,000 runs, and the highest measured again.";
+    assert!(found.contains(kept), "{found}");
+    assert!(
+        found.contains("Screening could miss combos up to +"),
+        "{found}"
+    );
+    assert!(!found.contains("down to"), "{found}");
+
+    let output = mcb(&["combos", "--runs", "20", "--top", "3"], "tower");
+    let found = text(&output.stdout);
+    assert!(
+        found.contains("the 2 highest and 1 lowest measured again."),
+        "{found}"
+    );
+    assert!(found.contains(", and down to -"), "{found}");
+    let widest = found.lines().map(|line| line.chars().count()).max();
+    assert!(widest.unwrap() <= 100, "{found}");
+
+    let output = mcb(&["combos"], "coinflip");
+    assert_eq!(output.status.code(), Some(1));
+    let found = text(&output.stderr);
+    assert!(found.contains("no `combos` block"), "{found}");
+    assert!(found.contains("combos:\n  into: owned"), "{found}");
+    let output = mcb(&["combos", "--measure", "gold"], "tower");
+    let found = text(&output.stderr);
+    assert!(found.contains("no measure called 'gold'"), "{found}");
+}
+
+/// A project of its own in a folder, with one item to fail with.
+fn combo_project(name: &str, items: &str, graph: &str) -> PathBuf {
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    fs::create_dir_all(&root).unwrap();
+    let game = "version: 1
+start: main
+include: { state: state.yaml, items: items.yaml, graphs: main.yaml }
+combos: { into: owned, measure: x }
+";
+    let game = game.replace(
+        "graphs: main.yaml",
+        "graphs: main.yaml, metrics: metrics.yaml",
+    );
+    let files = [
+        ("game.yaml", game.as_str()),
+        (
+            "state.yaml",
+            "variables:\n  x: { type: number, start: 0 }\ncollections:\n  owned: {}\n",
+        ),
+        ("items.yaml", items),
+        ("main.yaml", graph),
+        ("metrics.yaml", "x: { value: \"x\", at: run_end }\n"),
+    ];
+    for (name, content) in files {
+        fs::write(root.join(name), content).unwrap();
+    }
+    root
+}
+
+#[test]
+fn long_names_of_a_pair_take_a_line_of_their_own() {
+    let items = "an_item_with_a_very_long_name_which_is_the_first: {}
+an_item_with_a_very_long_name_which_is_the_other: {}
+";
+    let graph = "id: main\nentry: a\nnodes:\n  a: { type: end }\n";
+    let root = combo_project("long names", items, graph);
+    let output = Command::new(env!("CARGO_BIN_EXE_mcb"))
+        .args(["combos", "--runs", "10"])
+        .arg(&root)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    let found = text(&output.stdout);
+    let pair = "\nan_item_with_a_very_long_name_which_is_the_first + \
+                an_item_with_a_very_long_name_which_is_the_other\n";
+    assert!(found.contains(pair), "{found}");
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_failed_combo_gives_the_command_that_shows_it() {
+    let items = "a: {}\nb: {}\n";
+    let graph = "id: main
+entry: a
+nodes:
+  a: { type: effect, do: [{ set: x, to: \"1 / (2 - count(owned))\" }], next: b }
+  b: { type: end }
+";
+    let root = combo_project("a failing pair", items, graph);
+    let mcb = env!("CARGO_BIN_EXE_mcb");
+    let output = Command::new(mcb)
+        .args(["combos", "--runs", "10", "--seed", "5"])
+        .arg(&root)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let found = text(&output.stderr);
+    let message = "run 0 given 'a' and 'b' failed: ";
+    assert!(found.contains(message), "{found}");
+    let command = found.lines().last().unwrap().trim();
+    assert!(
+        command.ends_with(" --seed 5 --run 0 --campaign 1 --grant a,b"),
+        "{found}"
+    );
+    // The command as it is, but for the program and folder, which it quotes.
+    let arguments: Vec<&str> = command.split(" --").skip(1).collect();
+    let arguments = arguments.iter().flat_map(|part| {
+        format!("--{part}")
+            .split(' ')
+            .map(String::from)
+            .collect::<Vec<_>>()
+    });
+    let traced = Command::new(mcb)
+        .arg("trace")
+        .arg(&root)
+        .args(arguments)
+        .output()
+        .unwrap();
+    assert!(traced.status.success(), "{}", text(&traced.stderr));
+    let traced = text(&traced.stdout);
+    assert!(traced.contains("given a, b in owned"), "{traced}");
+    assert!(traced.contains("Failed: "), "{traced}");
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn trace_gives_a_run_the_items_asked_for() {
+    let arguments = [
+        "trace",
+        "--policy",
+        "combo_seeker",
+        "--grant",
+        "glass_blade,loaded_dice",
+    ];
+    let output = mcb(&arguments, "tower");
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    let found = text(&output.stdout);
+    let given = "1. climb.fight\n   given loaded_dice, glass_blade in owned\n";
+    assert!(found.contains(given), "{found}");
+    let found = json(&[&arguments[..], &["--json"]].concat(), "tower");
+    let event = &found["steps"][0]["events"][0];
+    assert_eq!(event["type"], "grant");
+    assert_eq!(event["to"], "owned");
+    assert_eq!(
+        event["items"],
+        serde_json::json!(["loaded_dice", "glass_blade"])
+    );
+
+    // Three fit, and four do not.
+    let four = "loaded_dice,glass_blade,whetstone,lucky_coin";
+    let output = mcb(&["trace", "--policy", "random", "--grant", four], "tower");
+    let found = text(&output.stdout);
+    let never = "The run was never given whetstone, lucky_coin, loaded_dice, glass_blade: \
+                 'owned' had no room for them when it began.";
+    assert!(found.contains(never), "{found}");
+
+    for (arguments, project, message) in [
+        (&["--grant", "sword"][..], "tower", "no item called 'sword'"),
+        (
+            &["--grant", "whetstone", "--campaign", "2"],
+            "tower",
+            "only be given without campaigns",
+        ),
+        (&["--grant", "a"], "coinflip", "needs a `combos` block"),
+    ] {
+        let policy: &[&str] = if project == "tower" {
+            &["--policy", "random"]
+        } else {
+            &[]
+        };
+        let output = mcb(&[&["trace"], arguments, policy].concat(), project);
+        assert_eq!(output.status.code(), Some(1), "{arguments:?}");
+        let found = text(&output.stderr);
+        assert!(found.contains(message), "{found}");
+    }
+}

@@ -4,15 +4,25 @@ import type { JobKind, JobRequest, JobSettings } from '../api/types.ts';
 export interface Form {
   runs: string;
   optionRuns: string;
+  comboRuns: string;
+  /** What combos are ranked by; empty for the project's own. */
+  measure: string;
   campaign: string;
   seed: string;
 }
 
-export const DEFAULTS: Form = { runs: '100000', optionRuns: '10000', campaign: '1', seed: '1' };
+export const DEFAULTS: Form = {
+  runs: '100000',
+  optionRuns: '10000',
+  comboRuns: '20000',
+  measure: '',
+  campaign: '1',
+  seed: '1',
+};
 
 /** The field that holds the runs of a kind of job. */
-export function runsField(kind: JobKind): 'runs' | 'optionRuns' {
-  return kind === 'options' ? 'optionRuns' : 'runs';
+export function runsField(kind: JobKind): 'runs' | 'optionRuns' | 'comboRuns' {
+  return kind === 'options' ? 'optionRuns' : kind === 'combos' ? 'comboRuns' : 'runs';
 }
 
 /** What was last asked for: by any job, and by the newest of each kind. */
@@ -20,13 +30,18 @@ export interface Found {
   last: JobSettings;
   run?: JobSettings;
   options?: JobSettings;
+  combos?: JobSettings;
 }
 
-export function formOf({ last, run, options }: Found): Form {
+export function formOf({ last, run, options, combos }: Found): Form {
+  // Combos have no campaigns, so theirs says nothing of the others'.
+  const campaigns = last.kind === 'combos' ? (run ?? options) : last;
   return {
     runs: run ? String(run.runs) : DEFAULTS.runs,
     optionRuns: options ? String(options.runs) : DEFAULTS.optionRuns,
-    campaign: String(last.campaign),
+    comboRuns: combos ? String(combos.runs) : DEFAULTS.comboRuns,
+    measure: combos?.measure ?? DEFAULTS.measure,
+    campaign: String(campaigns?.campaign ?? 1),
     seed: String(last.seed),
   };
 }
@@ -45,7 +60,13 @@ export interface Checked {
   request: JobRequest | null;
 }
 
-export function check(form: Form, policies: string[], kind: JobKind = 'run'): Checked {
+/** `measure` is the one combos are ranked by. */
+export function check(
+  form: Form,
+  policies: string[],
+  kind: JobKind = 'run',
+  measure?: string,
+): Checked {
   const errors: Checked['errors'] = {};
   const read = (field: keyof Form, least: number) => {
     const value = whole(form[field]);
@@ -57,10 +78,12 @@ export function check(form: Form, policies: string[], kind: JobKind = 'run'): Ch
   };
   // Only the field that is shown can be wrong.
   const runs = read(runsField(kind), 1);
-  const campaign = read('campaign', 1);
+  const campaign = kind === 'combos' ? 1 : read('campaign', 1);
   const seed = read('seed', 0);
   const ok = Object.keys(errors).length === 0;
-  return { errors, request: ok ? { kind, policies, seed, campaign, runs } : null };
+  const request: JobRequest = { kind, policies, seed, campaign, runs };
+  if (kind === 'combos' && measure !== undefined) request.measure = measure;
+  return { errors, request: ok ? request : null };
 }
 
 /** The policies to show as chosen for a job's: none if it had them all. */

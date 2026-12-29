@@ -1,8 +1,9 @@
 //! Results for a person to read.
 
 use mcbuilder_engine::report::{
-    ChoiceReport, Difference, ExactReport, ExactSummary, Measure, MetricReport, OptionsReport,
-    Quantiles, Report, Signals, Summary, TestedChoice, ValueShare, Waits,
+    ChoiceReport, Combo, CombosPolicy, CombosReport, Difference, ExactReport, ExactSummary,
+    Measure, MetricReport, OptionsReport, Quantiles, Report, Signals, Summary, TestedChoice,
+    ValueShare, Waits,
 };
 use mcbuilder_engine::runtime::{Counters, Odds, Trace, Value, What};
 
@@ -364,6 +365,154 @@ fn tested(out: &mut String, measures: &[Measure], shown: &[usize], choice: &Test
             }
             table.row(row);
         }
+    }
+    table.write(out);
+}
+
+/// A difference in a measure, in points for a share.
+fn apart(found: &Option<Difference>, boolean: bool) -> String {
+    let scale = if boolean { 100.0 } else { 1.0 };
+    found
+        .as_ref()
+        .map_or("-".to_string(), |found| difference(found, scale))
+}
+
+/// The same without its interval.
+fn point(found: Option<&Difference>, boolean: bool) -> String {
+    let scale = if boolean { 100.0 } else { 1.0 };
+    found.map_or("-".to_string(), |found| signed(found.difference * scale))
+}
+
+pub(crate) fn combos(report: &CombosReport) -> String {
+    let measure = &report.measure;
+    let boolean = measure.kind == "boolean";
+    let mut out = format!(
+        "{}: pairs of items by {}, {} runs for each, seed {}\n",
+        heading(&report.project),
+        measure.measure,
+        count(report.runs),
+        report.seed
+    );
+    let given = match &report.at {
+        Some(at) => format!("before {at}"),
+        None => "when a run begins".to_string(),
+    };
+    out.push_str(&format!(
+        "{} items tried, {} pairs, given into {} {given}.\n",
+        report.items.len(),
+        count(report.tried),
+        report.into
+    ));
+    if report.screen > 0 {
+        let kept = match report.top {
+            1 => "the highest".to_string(),
+            top => format!(
+                "the {} highest and {} lowest",
+                count(top.div_ceil(2)),
+                count(top / 2)
+            ),
+        };
+        out.push_str(&format!(
+            "All were tried with {} runs, and {kept} measured again.\n",
+            count(report.screen)
+        ));
+    }
+    let unit = if boolean { ", in points" } else { "" };
+    out.push_str(&format!(
+        "Combo is both - A - B + neither{unit}. Its 95% intervals hold for a policy's pairs at \
+         once.\nA, B and both are from a run with neither. Held: the share of normal runs that \
+         held both.\n"
+    ));
+    for policy in &report.policies {
+        out.push('\n');
+        if let Some(name) = &policy.policy {
+            out.push_str(&format!("=== {name} ===\n"));
+        }
+        combo_policy(&mut out, report, policy);
+    }
+    out
+}
+
+/// What the pairs of one policy did.
+fn combo_policy(out: &mut String, report: &CombosReport, policy: &CombosPolicy) {
+    let boolean = report.measure.kind == "boolean";
+    let normal = match &policy.normal {
+        Some(found) => {
+            let value = mean(Some(found.mean), boolean);
+            let bounds = match (found.low, found.high) {
+                (Some(low), Some(high)) => {
+                    let scale = if boolean { 100.0 } else { 1.0 };
+                    format!(" [{}, {}]", number(low * scale), number(high * scale))
+                }
+                _ => String::new(),
+            };
+            format!("Normal {} {value}{bounds}", report.measure.measure)
+        }
+        None => "No run got the items".to_string(),
+    };
+    let mut line = normal;
+    if policy.granted > 0 && policy.granted < report.runs {
+        line.push_str(&format!(". {} runs got the items", count(policy.granted)));
+    }
+    line.push('.');
+    if let Some(could_miss) = policy.could_miss {
+        let scale = if boolean { 100.0 } else { 1.0 };
+        let mut missed = format!(
+            "Screening could miss combos up to {}",
+            signed(could_miss.above * scale)
+        );
+        if let Some(below) = could_miss.below {
+            missed.push_str(&format!(", and down to {}", signed(below * scale)));
+        }
+        if boolean {
+            missed.push_str(" points");
+        }
+        missed.push('.');
+        // On a line of its own where both would make too long a one.
+        let fits = line.chars().count() + 1 + missed.chars().count() <= 100;
+        line.push(if fits { ' ' } else { '\n' });
+        line.push_str(&missed);
+    }
+    out.push_str(&line);
+    out.push('\n');
+    if policy.pairs.is_empty() {
+        return;
+    }
+    let mut table = Table::default();
+    table.row(cells(&[
+        "pair", "combo", "A alone", "B alone", "both", "held",
+    ]));
+    // Long names take a line of their own, so that the table stays narrow.
+    let name = |pair: &Combo| pair.items.join(" + ");
+    let numbers = |pair: &Combo| {
+        let alone = |side: usize| point(pair.alone.as_ref().map(|alone| &alone[side]), boolean);
+        [
+            apart(&pair.combo, boolean),
+            alone(0),
+            alone(1),
+            point(pair.both.as_ref(), boolean),
+            percent(pair.held.share),
+        ]
+    };
+    let widest = |of: &dyn Fn(&Combo) -> usize| policy.pairs.iter().map(of).max().unwrap_or(0);
+    let names = widest(&|pair| name(pair).chars().count());
+    // Each column is as wide as its widest cell, or its head, and two apart.
+    let heads = [5, 7, 7, 4, 4];
+    let values: usize = (0..5)
+        .map(|column| {
+            let cell = widest(&|pair| numbers(pair)[column].chars().count());
+            2 + cell.max(heads[column])
+        })
+        .sum();
+    let own_line = names + values > 100;
+    for pair in &policy.pairs {
+        let first = if own_line {
+            table.rows.push(Row::Line(name(pair)));
+            String::new()
+        } else {
+            name(pair)
+        };
+        table.row([first].into_iter().chain(numbers(pair)).collect());
     }
     table.write(out);
 }
@@ -739,6 +888,7 @@ fn entry(what: &What) -> String {
             let how = if *kept == 0 { " into" } else { ", adding to" };
             format!("draw{from}{how} {into}: {}", held(items, counters))
         }
+        What::Grant { items, to } => format!("given {} in {to}", items.join(", ")),
         What::Event { event } => format!("event {event}"),
         What::Item { item } => format!("item {item}"),
         What::Ability { item, ability } => format!("item {item} uses {ability}"),
@@ -806,6 +956,14 @@ pub(crate) fn trace(trace: &Trace) -> String {
         }
     }
     out.push('\n');
+    if let Some(ungiven) = &trace.ungiven {
+        let (items, into) = (ungiven.items.join(", "), &ungiven.into);
+        let why = match &ungiven.at {
+            None => format!("'{into}' had no room for them when it began"),
+            Some(at) => format!("it never visited {at} with room for them in '{into}'"),
+        };
+        out.push_str(&format!("The run was never given {items}: {why}.\n"));
+    }
     match (&trace.error, &trace.end) {
         (Some(error), _) => out.push_str(&format!("Failed: {error}\n")),
         (None, end) => {

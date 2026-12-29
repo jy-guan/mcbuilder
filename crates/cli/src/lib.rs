@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use clap::{Parser, Subcommand};
 use mcbuilder_engine::Registry;
 
-use crate::results::{RunOptions, TraceOptions};
+use crate::results::{CombosOptions, RunOptions, TraceOptions};
 
 /// Model games of chance and choice.
 #[derive(Parser)]
@@ -85,6 +85,36 @@ enum Command {
         #[arg(long, value_name = "N")]
         threads: Option<NonZeroUsize>,
     },
+    /// Give runs every pair of items, to see which work together.
+    Combos {
+        /// The project folder, which holds game.yaml.
+        project: PathBuf,
+        /// A policy to follow; may be repeated. All of them if left out.
+        #[arg(long = "policy", value_name = "NAME")]
+        policies: Vec<String>,
+        /// What to compare, in place of the `measure` of game.yaml: `win`, or
+        /// a metric recorded at run_end.
+        #[arg(long, value_name = "NAME")]
+        measure: Option<String>,
+        /// Runs with which every pair is tried first.
+        #[arg(long, default_value = "2000", value_name = "N")]
+        screen: NonZeroU64,
+        /// How many pairs to measure and report.
+        #[arg(long, default_value = "10", value_name = "N")]
+        top: NonZeroU64,
+        /// Runs with which each reported pair is measured, for each policy.
+        #[arg(long, default_value = "20000", value_name = "N")]
+        runs: NonZeroU64,
+        /// The same seed gives the same results.
+        #[arg(long, default_value_t = 1, value_name = "N")]
+        seed: u64,
+        /// Threads to use; one for each processor if left out.
+        #[arg(long, value_name = "N")]
+        threads: Option<NonZeroUsize>,
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// Work out the exact chances, if the project is small enough.
     Exact {
         /// The project folder, which holds game.yaml.
@@ -118,6 +148,10 @@ enum Command {
         /// Which run to explain, counting from 0.
         #[arg(long, default_value_t = 0, value_name = "N")]
         run: u64,
+        /// Items to give the run for free, as `combos` does; only without
+        /// campaigns.
+        #[arg(long, value_delimiter = ',', value_name = "A,B")]
+        grant: Vec<String>,
     },
     /// Serve a project to the web app, until stopped.
     Serve {
@@ -184,6 +218,29 @@ pub fn run_with(registry: Registry) {
             };
             results::options(&registry, &project, &options)
         }
+        Command::Combos {
+            project,
+            policies,
+            measure,
+            screen,
+            top,
+            runs,
+            seed,
+            threads,
+            json,
+        } => {
+            let options = CombosOptions {
+                policies,
+                measure,
+                screen,
+                top,
+                runs,
+                seed,
+                threads,
+                json,
+            };
+            results::combos(&registry, &project, &options)
+        }
         Command::Exact {
             project,
             policies,
@@ -197,6 +254,7 @@ pub fn run_with(registry: Registry) {
             seed,
             campaign,
             run,
+            grant,
         } => {
             let options = TraceOptions {
                 policy,
@@ -204,6 +262,7 @@ pub fn run_with(registry: Registry) {
                 seed,
                 campaign,
                 run,
+                grant,
             };
             results::trace(&registry, &project, &options)
         }

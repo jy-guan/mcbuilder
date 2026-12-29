@@ -92,6 +92,25 @@ pub struct Project {
     pub metrics: IndexMap<String, Metric>,
     /// Which outcome and metrics tell whether the game is enticing.
     pub signals: Option<Signals>,
+    /// Which items are tried in pairs.
+    pub combos: Option<Combos>,
+}
+
+/// The `combos` of `game.yaml`.
+#[derive(Debug)]
+pub struct Combos {
+    /// Where the block is.
+    pub origin: Origin,
+    /// The collection that receives the items; `None` only in a project with
+    /// errors.
+    pub into: Option<Ref>,
+    /// Only items with this tag are tried.
+    pub tag: Option<Ref>,
+    /// The node, as `graph.node`, before which they are given; `None` means
+    /// when a run begins.
+    pub at: Option<Ref>,
+    /// What to compare: `win`, or a metric recorded at `run_end`.
+    pub measure: Option<Ref>,
 }
 
 /// The `signals` of `game.yaml`. Each field may be left out.

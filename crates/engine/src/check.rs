@@ -8,8 +8,8 @@ use crate::error::{Error, suggestion};
 use crate::formula::{ItemId, Scope};
 use crate::load::{Broken, Kind};
 use crate::model::{
-    CallNext, Effect, Graph, Modifier, Node, NodeKind, Origin, Policy, Project, Ref, Scalar,
-    Scores, Value, VarType,
+    CallNext, Combos, Effect, Graph, Modifier, Node, NodeKind, Origin, Policy, Project, Ref,
+    Scalar, Scores, Value, VarType,
 };
 
 pub(crate) fn check(errors: &mut Vec<Error>, project: &Project, broken: &HashSet<Broken>) {
@@ -202,6 +202,116 @@ impl Check<'_> {
             }
         }
         self.signals();
+        self.combos();
+    }
+
+    /// The names of `combos`, and whether there is something to try.
+    fn combos(&mut self) {
+        let project = self.project;
+        let Some(combos) = &project.combos else {
+            return;
+        };
+        if let Some(into) = &combos.into {
+            self.collection(into);
+        }
+        if self.known(Kind::Items) {
+            self.combo_items(combos);
+        }
+        if let Some(at) = &combos.at {
+            if self.known(Kind::Graphs) {
+                let nodes: Vec<String> = graphs_with_ids(project)
+                    .flat_map(|(id, graph)| {
+                        graph.nodes.keys().map(move |node| format!("{id}.{node}"))
+                    })
+                    .collect();
+                self.resolve(at, "node", nodes.iter().map(String::as_str));
+            }
+        } else if let Some(into) = &combos.into {
+            self.combo_room(into);
+        }
+        self.combo_measure(combos);
+    }
+
+    /// Two items must be left to try.
+    fn combo_items(&mut self, combos: &Combos) {
+        let items = &self.project.items;
+        let count = match &combos.tag {
+            None => items.len(),
+            Some(tag) => {
+                let tags: IndexSet<&str> = items
+                    .values()
+                    .flat_map(|item| item.tags.iter().map(String::as_str))
+                    .collect();
+                if !tags.contains(tag.name.as_str()) {
+                    self.resolve(tag, "tag", tags.iter().copied());
+                    return;
+                }
+                let tagged = items.values().filter(|item| item.tags.contains(&tag.name));
+                tagged.count()
+            }
+        };
+        if count < 2 {
+            let origin = combos
+                .tag
+                .as_ref()
+                .map_or(&combos.origin, |tag| &tag.origin);
+            let message = format!("needs at least two items to try, and there are {count}");
+            self.error(origin, message);
+        }
+    }
+
+    /// Without `at`, two items must fit beside those held at the start.
+    fn combo_room(&mut self, into: &Ref) {
+        let Some(collection) = self.project.collections.get(&into.name) else {
+            return;
+        };
+        let Some(capacity) = collection.capacity else {
+            return;
+        };
+        let held = collection.start.iter();
+        let held = held.fold(0u32, |held, &(_, count)| held.saturating_add(count));
+        if capacity.saturating_sub(held) < 2 {
+            let name = &into.name;
+            let message = format!(
+                "'{name}' holds at most {capacity}, with {held} at the start, so two more do \
+                 not fit when a run begins; say where to give them with 'at'"
+            );
+            self.error(&into.origin, message);
+        }
+    }
+
+    fn combo_measure(&mut self, combos: &Combos) {
+        let project = self.project;
+        let signals = project.signals.as_ref();
+        let win = signals.is_some_and(|signals| signals.win.is_some());
+        let Some(measure) = &combos.measure else {
+            // Not `win`, which never means a metric of that name.
+            let progress = signals.and_then(|signals| signals.progress.as_ref());
+            if !win && progress.is_none_or(|progress| progress.name == "win") {
+                let message = "needs 'measure': 'signals' has neither 'win' nor 'progress'";
+                self.error(&combos.origin, message);
+            }
+            return;
+        };
+        let name = &measure.name;
+        if name == "win" {
+            if !win {
+                self.error(&measure.origin, "'win' needs 'signals' with 'win'");
+            }
+        } else if self.known(Kind::Metrics) {
+            match project.metrics.get(name) {
+                None => {
+                    let names = project.metrics.keys().map(String::as_str);
+                    self.resolve(measure, "metric", names);
+                }
+                Some(metric) if metric.at.as_ref().is_some_and(|at| at.name != "run_end") => {
+                    let message =
+                        format!("'measure' needs a metric at run_end, and '{name}' is not");
+                    self.error(&measure.origin, message);
+                }
+                Some(_) => {}
+            }
+        }
     }
 
     /// The names of `signals`. Their metrics' types are checked with the

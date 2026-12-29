@@ -17,3 +17,7 @@ signals:
   margin: margin_share
   near: 0.1
   power: ante_score
+combos:
+  into: owned
+  tag: joker
+  measure: blinds_beaten

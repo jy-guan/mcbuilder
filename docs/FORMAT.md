@@ -34,6 +34,7 @@ Text inside a formula takes single quotes: `"tagged(item, 'crit')"`.
 | `events` | Names of every event the project raises. `run_end` is built in, cannot be declared, and can only be used as a metric's `at` |
 | `limits` | Optional. `steps` per run (default 10000) and `event_depth` (default 10). Exceeding either is an error, and `event_depth` cannot be set above 100. Each node visited is one step, in called graphs too. An event raised by a node is 1 deep, and one raised by a reaction to it is 2 deep |
 | `signals` | Optional. Says which outcome and metrics tell whether the game is enticing; see below |
+| `combos` | Optional. Says which items `mcb combos` tries in pairs, and where they go; see below |
 
 ### Signals
 
@@ -53,6 +54,25 @@ signals:
 Every field is optional, and what needs a field that is left out is not reported. `progress` and
 `margin` are metrics recorded at `run_end` whose value is a number. `power` is any metric with a
 `by`. `near` is a number, 0 or more, and needs `margin`.
+
+### Combos
+
+`mcb combos` gives the player two items for free, and measures what they add together. It needs to know
+which items, and where to put them. [RESULTS.md](RESULTS.md#which-items-work-together) says how it works.
+
+```yaml
+combos:
+  into: owned               # the collection that receives the items
+  tag: joker                # try only items with this tag; all of them if left out
+  at: shop.stock            # graph.node: give them just before this node; when a run begins if left out
+  measure: blinds_beaten    # what to compare: `win`, or a metric recorded at run_end
+```
+
+- Only `into` is required. At least two items must be left to try.
+- With `at`, a run gets the items on its first visit to that node at which `into` has room for two
+  more. Without it, `into` must have room for two when a run begins, beside the items it starts with.
+- `measure: win` needs `signals` with `win`. If `measure` is left out it is `win`, or without that the
+  `progress` of the signals; with neither it is required. `win` never means a metric of that name.
 
 ## State file
 

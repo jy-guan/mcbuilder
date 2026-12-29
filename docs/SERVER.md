@@ -58,6 +58,9 @@ name: Tower                    # null if there is none, or if mistakes hide it
 errors: []                     # if there are any, the lists below are empty
 policies: [big_spender, combo_seeker, random]
 metrics: [{ metric: floor_reached, at: run_end }]
+combos:                        # null if the project has no `combos` block
+  measure: win                 # the one used if a job names none
+  measures: [win, floor_reached, gold_left, final_margin]   # those that can be used
 ```
 
 ### `POST /api/jobs`
@@ -65,14 +68,17 @@ metrics: [{ metric: floor_reached, at: run_end }]
 Starts a job and returns it, with status 201. Only `kind` is required:
 
 ```yaml
-kind: run            # or options
+kind: run            # or options, or combos
 policies: [random]   # all of them if left out or empty
 seed: 1              # up to 9007199254740991, the largest whole number a browser keeps exact
 campaign: 1
 runs: 100000
+screen: 2000         # this and the next two only for combos
+top: 10
+measure: win
 ```
 
-The defaults and the rounding of `runs` are those of the command that `kind` names. Status 422 means that
+Combos have no campaigns, so `campaign` can only be 1 for them. The defaults and the rounding of `runs` are those of the command that `kind` names. Status 422 means that
 the request or the project has a mistake, and 409 that another job is running: a job uses
 every core, so there is only one at a time.
 
@@ -83,7 +89,7 @@ id: 3
 fingerprint: 9f3c01d2a4b56e78   # of the files that the job used
 request: { kind: run, policies: [random], seed: 1, campaign: 1, runs: 100000 }  # as used, with `runs` rounded up
 state: running                  # running, done, failed or cancelled
-done: 20480                     # runs so far, over all policies; not those that try options
+done: 20480                     # runs so far, over all policies; not those that try options, but all that combos play
 total: 100000
 seconds: 0.02                   # so far, or in all
 message: null                   # why it failed; after a panic in a module, only what it said

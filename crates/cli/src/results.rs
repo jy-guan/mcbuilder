@@ -1,10 +1,12 @@
-//! The `run`, `options`, `exact` and `trace` commands.
+//! The `run`, `options`, `combos`, `exact` and `trace` commands.
 
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::Path;
 
 use mcbuilder_engine::Registry;
-use mcbuilder_engine::report::{ExactError, OptionsError, PolicyError, ReportError};
+use mcbuilder_engine::report::{
+    ComboRunError, ComboSettings, CombosError, ExactError, OptionsError, PolicyError, ReportError,
+};
 use mcbuilder_engine::runtime::{Game, Plan, PolicyId, Unsolved};
 use serde::Serialize;
 
@@ -69,6 +71,70 @@ pub(crate) fn options(registry: &Registry, folder: &Path, options: &RunOptions) 
             false
         }
     }
+}
+
+/// What `combos` was asked to do.
+pub(crate) struct CombosOptions {
+    pub policies: Vec<String>,
+    pub measure: Option<String>,
+    pub screen: NonZeroU64,
+    pub top: NonZeroU64,
+    pub runs: NonZeroU64,
+    pub seed: u64,
+    pub threads: Option<NonZeroUsize>,
+    pub json: bool,
+}
+
+pub(crate) fn combos(registry: &Registry, folder: &Path, options: &CombosOptions) -> bool {
+    let Some((game, policies)) = prepare(registry, folder, &options.policies) else {
+        return false;
+    };
+    let plan = Plan {
+        policy: None,
+        seed: options.seed,
+        players: options.runs.get(),
+        campaign: NonZeroU64::MIN,
+        threads: threads_or_all(options.threads),
+    };
+    let settings = ComboSettings {
+        screen: options.screen,
+        top: options.top,
+        measure: options.measure.clone(),
+    };
+    // What cannot be done is said by the report.
+    let work = game.combos_work(plan.players, settings.screen.get(), settings.top.get());
+    let total = work.map(|work| work.saturating_mul(policies.len() as u64));
+    let progress = Progress::new("runs", total);
+    let report = game.combos_report(&plan, &policies, &settings, |runs| progress.add(runs));
+    progress.finish();
+    match report {
+        Ok(report) => output(options.json, &report, || text::combos(&report)),
+        Err(CombosError::Run(error)) => {
+            complain!("error: {error}");
+            complain!("To see what happened:\n  {}", combo_command(folder, &error));
+            false
+        }
+        Err(error) => {
+            complain!("error: {error}");
+            false
+        }
+    }
+}
+
+/// The command that traces a run of `combos` with what it was given.
+fn combo_command(folder: &Path, error: &ComboRunError) -> String {
+    let plan = Plan {
+        policy: None,
+        seed: error.seed,
+        players: 1,
+        campaign: NonZeroU64::MIN,
+        threads: NonZeroUsize::MIN,
+    };
+    let mut command = trace_command(folder, &plan, error.name.as_deref(), error.run);
+    if !error.given.is_empty() {
+        command.push_str(&format!(" --grant {}", error.given.join(",")));
+    }
+    command
 }
 
 /// The plan of the runs asked for, and a progress bar for those of all the
@@ -170,6 +236,8 @@ pub(crate) struct TraceOptions {
     pub seed: u64,
     pub campaign: NonZeroU64,
     pub run: u64,
+    /// Items to give the run.
+    pub grant: Vec<String>,
 }
 
 pub(crate) fn trace(registry: &Registry, folder: &Path, options: &TraceOptions) -> bool {
@@ -182,7 +250,21 @@ pub(crate) fn trace(registry: &Registry, folder: &Path, options: &TraceOptions) 
         complain!("error: choose a policy with --policy: {}", names.join(", "));
         return false;
     };
-    let trace = game.trace(policy, options.seed, options.run, options.campaign);
+    let trace = if options.grant.is_empty() {
+        game.trace(policy, options.seed, options.run, options.campaign)
+    } else {
+        if options.campaign.get() > 1 {
+            complain!("error: items can only be given without campaigns: leave out --campaign");
+            return false;
+        }
+        match game.trace_granting(policy, options.seed, options.run, &options.grant) {
+            Ok(trace) => trace,
+            Err(message) => {
+                complain!("error: {message}");
+                return false;
+            }
+        }
+    };
     output(options.json, &trace, || text::trace(&trace))
 }
 

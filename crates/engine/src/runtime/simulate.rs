@@ -203,10 +203,26 @@ impl Game {
         merge: impl Fn(&mut T, T) + Sync,
         observer: impl Observer,
     ) -> Result<T, Option<(u64, E)>> {
+        self.simulate_in_chunks(plan, CHUNK, init, worker, play, merge, observer)
+    }
+
+    /// [`Game::simulate_with`], with chunks of about `chunk_runs` runs, for
+    /// runs that each take long. It must not depend on the number of threads.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn simulate_in_chunks<'g, T: Send, W, E: Send>(
+        &'g self,
+        plan: &Plan,
+        chunk_runs: u64,
+        init: impl Fn() -> T + Sync,
+        worker: impl Fn() -> W + Sync,
+        play: impl Fn(&mut W, &mut Run<'g>, &mut T) -> Result<(), Halt<E>> + Sync,
+        merge: impl Fn(&mut T, T) + Sync,
+        observer: impl Observer,
+    ) -> Result<T, Option<(u64, E)>> {
         let seed = plan.seed;
         let campaign = plan.campaign.get();
         let players = plan.players.min(u64::MAX / campaign);
-        let per_chunk = (CHUNK / campaign).max(1);
+        let per_chunk = (chunk_runs / campaign).max(1);
         let chunks = players.div_ceil(per_chunk);
         let next = AtomicU64::new(0);
         // The lowest failing run so far. Runs above it are not needed.

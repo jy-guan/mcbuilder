@@ -277,6 +277,47 @@ fn signals(project: &Project) -> Json {
     schema
 }
 
+fn combos(names: &Names, project: &Project) -> Json {
+    let tags: IndexSet<&str> = project
+        .items
+        .values()
+        .flat_map(|item| item.tags.iter().map(String::as_str))
+        .collect();
+    let tags: Vec<&str> = tags.into_iter().collect();
+    let nodes: Vec<String> = project
+        .graphs
+        .iter()
+        .filter(|(id, _)| valid_name(id))
+        .flat_map(|(id, graph)| {
+            let names = graph.nodes.keys().filter(|name| valid_name(name));
+            names.map(move |name| format!("{id}.{name}"))
+        })
+        .collect();
+    let nodes: Vec<&str> = nodes.iter().map(String::as_str).collect();
+    let signals = project.signals.as_ref();
+    let win = signals.is_some_and(|signals| signals.win.is_some());
+    let metrics = project
+        .metrics
+        .iter()
+        .filter(|(name, m)| *name != "win" && m.at.as_ref().is_some_and(|at| at.name == "run_end"))
+        .map(|(name, _)| name);
+    let measures: Vec<&str> = win
+        .then_some("win")
+        .into_iter()
+        .chain(usable(metrics))
+        .collect();
+    object(
+        json!({
+            "into": one_of(&names.collections, "The collection that receives the items."),
+            "tag": one_of(&tags, "Only items with this tag are tried."),
+            "at": one_of(&nodes, "Give the items before this node; when a run begins if left out."),
+            "measure": one_of(&measures, "What to compare."),
+        }),
+        &["into"],
+        "Which items `mcb combos` tries in pairs, and where they go.",
+    )
+}
+
 fn game(names: &Names, project: &Project) -> Json {
     let files = |description: &str| {
         json!({
@@ -316,6 +357,7 @@ fn game(names: &Names, project: &Project) -> Json {
                 "Exceeding a limit is an error.",
             ),
             "signals": signals(project),
+            "combos": combos(names, project),
         }),
         &["version", "start", "include"],
         "An mcbuilder project.",

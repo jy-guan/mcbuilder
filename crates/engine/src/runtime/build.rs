@@ -5,7 +5,7 @@ use indexmap::{IndexMap, IndexSet};
 use super::{
     Ability, Action, Change, Count, Draw, Effect, EndOutcome, Event, Formula, Game, Item, Kind,
     Metric, ModuleChance, Node, NodeId, Outcome, Pick, Policy, Reaction, Return, Scores, Signals,
-    Status, random,
+    Status, grants::Granting, random,
 };
 use crate::check::{Place, counter_problem, misplaced, outcomes};
 use crate::error::Error;
@@ -122,6 +122,7 @@ impl<'a> Builder<'a> {
         let policies = self.policies();
         let (metrics, end_metrics) = self.metrics(&mut events);
         let signals = self.signals(&metrics);
+        let combos = self.combos();
         let mut nodes = Vec::new();
         for (id, graph) in &project.graphs {
             for (name, node) in &graph.nodes {
@@ -192,6 +193,7 @@ impl<'a> Builder<'a> {
                 metrics,
                 end_metrics,
                 signals,
+                combos,
                 lasting_variables: project
                     .variables
                     .values()
@@ -430,6 +432,57 @@ impl<'a> Builder<'a> {
             }
         }
         (metrics, at_end)
+    }
+
+    /// The `combos` block, resolved.
+    fn combos(&mut self) -> Option<Granting> {
+        let project = self.project;
+        let combos = project.combos.as_ref()?;
+        let into = combos.into.as_ref().and_then(|into| {
+            let found = project.collections.get_index_of(&into.name);
+            if found.is_none() {
+                self.report(
+                    &into.origin,
+                    format!("no collection called '{}'", into.name),
+                );
+            }
+            found
+        });
+        let at = match &combos.at {
+            Some(at) => {
+                let found = at
+                    .name
+                    .split_once('.')
+                    .and_then(|(graph, node)| self.graphs.get(graph)?.nodes.get(node).copied());
+                if found.is_none() {
+                    self.report(&at.origin, format!("no node called '{}'", at.name));
+                }
+                Some(found?)
+            }
+            None => None,
+        };
+        let tag = combos.tag.as_ref();
+        let items: Vec<ItemId> = (project.items.values().enumerate())
+            .filter(|(_, item)| tag.is_none_or(|tag| item.tags.contains(&tag.name)))
+            .map(|(index, _)| ItemId(index))
+            .collect();
+        let signals = project.signals.as_ref();
+        let measure = match &combos.measure {
+            Some(measure) => Some(measure.name.clone()),
+            None if signals.is_some_and(|s| s.win.is_some()) => Some("win".to_string()),
+            None => signals
+                .and_then(|s| s.progress.as_ref())
+                .map(|progress| progress.name.clone()),
+        };
+        if measure.is_none() || items.len() < 2 {
+            self.report(&combos.origin, "there is nothing for 'combos' to compare");
+        }
+        Some(Granting {
+            into: into?,
+            at,
+            items,
+            measure: measure?,
+        })
     }
 
     /// The names of `signals`, as positions.

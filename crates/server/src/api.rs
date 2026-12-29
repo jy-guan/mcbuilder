@@ -12,9 +12,9 @@ use axum::http::{Method, StatusCode, Uri};
 use axum::middleware::from_fn_with_state;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use mcbuilder_engine::Error;
-use mcbuilder_engine::report::OptionsError;
+use mcbuilder_engine::report::{ComboSettings, CombosError, OptionsError};
 use mcbuilder_engine::runtime::Plan;
+use mcbuilder_engine::{Error, Game};
 use serde::{Deserialize, Serialize};
 
 use crate::App;
@@ -114,6 +114,19 @@ pub(crate) struct Overview<'a> {
     errors: &'a [Error],
     policies: Vec<&'a str>,
     metrics: &'a [Metric],
+    /// `null` if the project has no `combos` block.
+    combos: Option<Combos>,
+}
+
+/// What a job of combos can compare.
+#[derive(Serialize)]
+#[cfg_attr(any(test, feature = "ts"), derive(ts_rs::TS))]
+#[cfg_attr(any(test, feature = "ts"), ts(rename = "ProjectCombos"))]
+pub(crate) struct Combos {
+    /// The one used if a job names none.
+    measure: String,
+    /// Those that can be used.
+    measures: Vec<String>,
 }
 
 async fn project(State(app): State<Arc<App>>) -> Result<Response, Refused> {
@@ -122,12 +135,20 @@ async fn project(State(app): State<Arc<App>>) -> Result<Response, Refused> {
         Ok(game) => (&[][..], game.policies().collect()),
         Err(errors) => (&errors[..], Vec::new()),
     };
+    let combos = project.game.as_ref().ok().and_then(|game| {
+        let (measure, measures) = game.combo_measures()?;
+        Some(Combos {
+            measure: measure.to_string(),
+            measures,
+        })
+    });
     let overview = Overview {
         fingerprint: &project.fingerprint,
         name: project.name.as_deref(),
         errors,
         policies,
         metrics: &project.metrics,
+        combos,
     };
     let json = serde_json::to_string(&overview).expect("plain data");
     Ok(send(StatusCode::OK, json))
@@ -152,9 +173,16 @@ pub(crate) struct Asked {
     /// The default is that of the command that `kind` names.
     #[cfg_attr(any(test, feature = "ts"), ts(as = "Option<u64>", optional))]
     runs: Option<NonZeroU64>,
+    /// This and the next two are only for combos.
+    #[cfg_attr(any(test, feature = "ts"), ts(as = "Option<u64>", optional))]
+    screen: Option<NonZeroU64>,
+    #[cfg_attr(any(test, feature = "ts"), ts(as = "Option<u64>", optional))]
+    top: Option<NonZeroU64>,
+    #[cfg_attr(any(test, feature = "ts"), ts(optional))]
+    measure: Option<String>,
 }
 
-// The defaults of `mcb run` and `mcb options`.
+// The defaults of `mcb run`, `mcb options` and `mcb combos`.
 fn seed() -> u64 {
     1
 }
@@ -167,6 +195,7 @@ fn runs(kind: Kind) -> NonZeroU64 {
     let runs = match kind {
         Kind::Run => 100_000,
         Kind::Options => 10_000,
+        Kind::Combos => 20_000,
     };
     NonZeroU64::new(runs).expect("not zero")
 }
@@ -196,8 +225,8 @@ async fn prepare(app: &Arc<App>, asked: Asked) -> Result<Work, Refused> {
         .choose_policies(&asked.policies)
         .map_err(Refused::mistake)?;
     // A project without policies has one, which has no name.
-    let names = match asked.policies {
-        names if !names.is_empty() => names,
+    let names = match &asked.policies {
+        names if !names.is_empty() => names.clone(),
         _ => game.policies().map(str::to_string).collect(),
     };
     let campaign = asked.campaign;
@@ -209,7 +238,18 @@ async fn prepare(app: &Arc<App>, asked: Asked) -> Result<Work, Refused> {
     let players = asked_runs.get().div_ceil(campaign.get());
     let too_many = || Refused::mistake("there are too many runs to number");
     let runs = players.checked_mul(campaign.get()).ok_or_else(too_many)?;
-    let total = runs.checked_mul(policies.len() as u64);
+    let combos = match asked.kind {
+        Kind::Combos => Some(combo_settings(&game, &asked)?),
+        _ => None,
+    };
+    // Combos play many more runs than they are asked for.
+    let each = match &combos {
+        Some(settings) => game
+            .combos_work(runs, settings.screen.get(), settings.top.get())
+            .ok_or_else(too_many)?,
+        None => runs,
+    };
+    let total = each.checked_mul(policies.len() as u64);
     let total = total.ok_or_else(too_many)?;
     Ok(Work {
         fingerprint: project.fingerprint,
@@ -219,8 +259,12 @@ async fn prepare(app: &Arc<App>, asked: Asked) -> Result<Work, Refused> {
             seed: asked.seed,
             campaign: campaign.get(),
             runs,
+            screen: combos.as_ref().map(|c| c.screen.get()),
+            top: combos.as_ref().map(|c| c.top.get()),
+            measure: combos.as_ref().and_then(|c| c.measure.clone()),
         },
         total,
+        combos,
         plan: Plan {
             policy: None,
             seed: asked.seed,
@@ -230,6 +274,33 @@ async fn prepare(app: &Arc<App>, asked: Asked) -> Result<Work, Refused> {
         },
         policies,
         game,
+    })
+}
+
+/// What a job of combos is to do, with everything filled in.
+fn combo_settings(game: &Game, asked: &Asked) -> Result<ComboSettings, Refused> {
+    let refuse = |error: CombosError| Refused::mistake(error.to_string());
+    let Some((measure, known)) = game.combo_measures() else {
+        return Err(refuse(CombosError::NoBlock));
+    };
+    if asked.campaign.get() > 1 {
+        let message = "combos have no campaigns, so 'campaign' can only be 1";
+        return Err(Refused::mistake(message));
+    }
+    let measure = asked.measure.as_deref().unwrap_or(measure);
+    if !known.iter().any(|name| name == measure) {
+        return Err(refuse(CombosError::Measure {
+            asked: measure.to_string(),
+            known,
+        }));
+    }
+    let whole = |asked: Option<NonZeroU64>, default| {
+        asked.unwrap_or(NonZeroU64::new(default).expect("not zero"))
+    };
+    Ok(ComboSettings {
+        screen: whole(asked.screen, 2000),
+        top: whole(asked.top, 10),
+        measure: Some(measure.to_string()),
     })
 }
 

@@ -2,7 +2,7 @@ import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import type { OptionsReport, Report } from '../src/api/types.ts';
+import type { CombosReport, OptionsReport, Report } from '../src/api/types.ts';
 
 const path = (relative: string) => fileURLToPath(new URL(relative, import.meta.url));
 
@@ -77,4 +77,23 @@ export function printed(project: string, settings: Settings, program = MCB): Rep
 /** What `mcb options --json` prints. */
 export function printedOptions(project: string, settings: Settings, program = MCB): OptionsReport {
   return json('options', project, settings, program) as OptionsReport;
+}
+
+/** What `mcb combos --json` prints, which has no campaigns. */
+export function printedCombos(
+  project: string,
+  settings: { seed: number; runs: number; measure?: string; policies?: string[] },
+  program = MCB,
+): CombosReport {
+  const { seed, runs, measure, policies = [] } = settings;
+  const asked = [
+    ...(measure === undefined ? [] : ['--measure', measure]),
+    ...policies.flatMap((policy) => ['--policy', policy]),
+  ];
+  const output = execFileSync(
+    program,
+    ['combos', '--json', '--seed', `${seed}`, '--runs', `${runs}`, ...asked, project],
+    { maxBuffer: 1 << 28, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] },
+  );
+  return JSON.parse(output) as CombosReport;
 }

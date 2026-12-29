@@ -9,6 +9,9 @@ cargo run --release -p mcbuilder-example-balatro -- run examples/balatro
 
 # What each play and each thing in the shop is worth.
 cargo run --release -p mcbuilder-example-balatro -- options examples/balatro
+
+# Which pairs of jokers are worth more together than each alone.
+cargo run --release -p mcbuilder-example-balatro -- combos examples/balatro
 ```
 
 ## What is modelled

@@ -335,7 +335,7 @@ impl Tally {
 
 /// What is measured of a finished run.
 #[derive(Debug, Clone, Copy)]
-enum Source<'g> {
+pub(super) enum Source<'g> {
     /// 1 if the run ended with this outcome, and 0 if not.
     Win(&'g str),
     /// A metric recorded at `run_end`.
@@ -343,7 +343,7 @@ enum Source<'g> {
 }
 
 impl Source<'_> {
-    fn value(self, game: &Game, run: &Run) -> f64 {
+    pub fn value(self, game: &Game, run: &Run) -> f64 {
         match self {
             Self::Win(outcome) => {
                 let end = run.snapshot().end().expect("a finished run");
@@ -451,7 +451,7 @@ impl Game {
     }
 
     /// What is measured: `win`, then every metric recorded at `run_end`.
-    fn sources(&self) -> Vec<(Measure, Source<'_>)> {
+    pub(super) fn sources(&self) -> Vec<(Measure, Source<'_>)> {
         let win = self.signals.as_ref().and_then(|s| s.win.as_ref());
         let win = win.map(|(_, outcome)| {
             let measure = Measure {

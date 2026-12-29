@@ -45,6 +45,9 @@ cargo run --release -p mcbuilder-cli -- run examples/tower --policy big_spender 
 # What each option at each choice is worth.
 cargo run --release -p mcbuilder-cli -- options examples/tower
 
+# Which pairs of items are worth more together than each alone.
+cargo run --release -p mcbuilder-cli -- combos examples/tower
+
 # Exact chances, for a project small enough to follow every outcome.
 cargo run --release -p mcbuilder-cli -- exact examples/shop
 
@@ -53,7 +56,7 @@ cargo run --release -p mcbuilder-cli -- trace examples/tower --policy big_spende
 ```
 
 [Running a project and reading the results](docs/RESULTS.md) describes the options, the
-statistics and the JSON.
+combos, the statistics and the JSON.
 
 ## Serving a project
 
@@ -63,8 +66,8 @@ cargo run --release -p mcbuilder-cli -- serve examples/tower
 ```
 
 `mcb serve <project>` starts a local server and prints its address. Open it in a browser to
-run the project and see the results, which are those of `mcb run` and `mcb options`. The app is part of the
-program, so build it before the program; without it, the server offers only its requests.
+run the project and see the results, which are those of `mcb run`, `mcb options` and
+`mcb combos`. The app is part of the program, so build it before the program; without it, the server offers only its requests.
 [The local server](docs/SERVER.md) describes them, and how to work on the app.
 
 ## Checking a project

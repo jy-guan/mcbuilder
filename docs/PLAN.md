@@ -5,7 +5,7 @@ a small graph of events. The tool simulates it many times, then shows the result
 as an explorable probability tree and as aggregate statistics.
 
 Status: **milestone 1 is done (steps 0 to 9). Milestone 2, the aggregate view, is
-in progress: steps 10 to 13 are done.**
+in progress: steps 10 to 14 are done.**
 
 ## Principles
 
@@ -379,14 +379,35 @@ beyond the two separate effects.
   `blinds_beaten`, because almost no run wins.
 - **Where:** a `combos` block in `game.yaml` gives the collection that receives the items,
   a tag to limit which are tried, and optionally the node at which they are granted. The
-  default is the start of the run.
+  default is the start of the run. If the collection may lack room, all four runs are left out
+  or none is, or the comparison would not be fair.
+- **Shared runs:** the runs with neither item serve every pair, and those with one serve every pair
+  that has it. So 105 pairs of 15 items take 121 sets of runs, not 420.
+- **Which are kept:** half from each end of the screening. Keeping those furthest from 0 hid every real combo
+  of `balatro` under `random`: strong jokers overlap, so 111 of 120 pairs are below 0, and the ten strongest
+  of those filled the list.
 - **Two stages:** screen every pair with few runs, then measure the best again with many
   runs and a different seed. Only the second numbers are reported, because the top of a
   noisy ranking is flattered by luck. Intervals allow for the number of pairs confirmed.
 - **How often it happens:** the share of normal runs that hold both items at once.
 - **Limits:** granted items take up slots and raise no "bought" event, and a weak combo can
   be missed by the screening. The report states the smallest effect that screening would
-  probably have found. Only pairs are tried, including those that hurt each other.
+  probably have found. Only pairs are tried, including those that hurt each other. Each run is a
+  new player's first: what carries over between runs is a question for the graph
+  [between runs](#between-runs).
+
+On `tower`, every pair agrees with a separate Python model that works out each combo exactly: over 150 seeds
+and four measures, all the intervals of a policy held at once 95.7% of the time, and 95.7% again after screening with
+`--top 4`. Of the pairs beyond what screening "could miss", 1.4% were missed. The strong pair is
+`loaded_dice` + `glass_blade`, as designed, for `random` and `big_spender`. For `combo_seeker` it adds only 2.7 points, the
+exact model agreeing; why is not yet known.
+
+On `balatro`, measured by `blinds_beaten`, most pairs of jokers are worth less together than apart: two strong jokers
+overlap, and a run can only go so far. The pairs that do work point at step 15. `abstract_joker`, which grows with the
+jokers held, gains from almost any partner. With `constellation` it adds about 2 blinds for `saver`, yet `saver`'s runs
+hold both only 7% of the time. For `random`, `abstract_joker` + `bull` adds 1.6 blinds.
+`balatro`'s `mcb combos` with the defaults plays 4,070,000 runs for its five policies and takes 31 to 33 seconds in
+release on 10 threads, about 130,000 runs a second; `tower`'s takes 0.3 seconds.
 
 ### Technical choices
 
@@ -426,6 +447,27 @@ limits, combos of three or more, and use over a network.
 4. **Editing:** graph canvas, item and event forms, save to files, before/after
    comparison. Node positions live in a separate layout file.
 5. **Balance targets:** pass/fail rules, then possibly automatic tuning.
+
+### Between runs
+
+**Agreed: this comes after the tree view (milestone 3).** The tree is a tool; this is another target for the
+tools there are: the same commands and pages, pointed at a different graph. The details
+below are still a proposal. Today a campaign only repeats the run, and nothing between two runs can be
+modelled. The idea is a graph for what happens within a run and another for what happens between runs.
+
+- **A second graph, of the same node types.** An optional graph between runs, in which one node plays a run.
+  Its outcomes lead on: to a choice of what to unlock, a harder difficulty, or an end. A campaign of
+  today is such a graph with a single loop. The engine needs no new kind of logic, and unlocking becomes
+  an ordinary choice.
+- **Reported apart, but played together.** Each graph has its own report, and its own test of options and tree.
+  Between runs the measures are runs until the first win, runs played, and what is unlocked. But the runs
+  inside must really be played: unlocks change their odds, and how they end decides what can be unlocked. Drawing
+  results from a table of earlier runs would be faster, but wrong as soon as something carries over.
+- **Players who stop.** A node could give the chance that a player stops, such as after three blowouts in a
+  row. That is the closest the tool can come to its main question, whether players want to go on. The chance is the
+  author's assumption, so the report must say so.
+- **What it settles.** `mcb options` cannot yet say what a choice does for later runs. Within a run that stays so,
+  on purpose. Choices between runs get a test that plays the rest of the campaign.
 
 ## Main risks
 

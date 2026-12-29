@@ -1,6 +1,6 @@
 /** What the address says is being looked at. */
 export interface View {
-  page: 'overview' | 'metrics' | 'choices';
+  page: 'overview' | 'metrics' | 'choices' | 'combos';
   /** `null` for the first. */
   metric: string | null;
   /** A key made by `partKey`. */
@@ -20,7 +20,7 @@ export function parseHash(hash: string): View {
   const query = new URLSearchParams(at < 0 ? '' : text.slice(at + 1));
   const policies = query.getAll('policy');
   return {
-    page: page === 'metrics' || page === 'choices' ? page : 'overview',
+    page: page === 'metrics' || page === 'choices' || page === 'combos' ? page : 'overview',
     metric: query.get('metric'),
     part: query.get('part') ?? 'all',
     node: query.get('node'),

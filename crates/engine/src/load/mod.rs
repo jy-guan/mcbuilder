@@ -15,7 +15,7 @@ use self::reader::{At, Reader};
 use crate::check;
 use crate::error::Error;
 use crate::formula::{self, Registry};
-use crate::model::{Limits, Project, Signals};
+use crate::model::{Combos, Limits, Project, Signals};
 use crate::schema::{self, SchemaFile};
 use crate::yaml::{self, Node};
 
@@ -237,7 +237,7 @@ impl Loader {
     fn game(&mut self, root: &At) -> Vec<(Kind, String)> {
         let reader = &mut self.reader;
         let allowed = [
-            "version", "name", "start", "include", "events", "limits", "signals",
+            "version", "name", "start", "include", "events", "limits", "signals", "combos",
         ];
         let Some(fields) = reader.fields(root, &allowed) else {
             self.incomplete = true;
@@ -296,6 +296,9 @@ impl Loader {
 
         if let Some(at) = fields.get("signals") {
             self.project.signals = signals(reader, &at);
+        }
+        if let Some(at) = fields.get("combos") {
+            self.project.combos = combos(reader, &at);
         }
 
         self.includes(&fields)
@@ -406,6 +409,22 @@ fn signals(reader: &mut Reader, at: &At) -> Option<Signals> {
         margin,
         near,
         power,
+    })
+}
+
+/// The `combos` block, whose names are checked once all files are read.
+fn combos(reader: &mut Reader, at: &At) -> Option<Combos> {
+    let fields = reader.fields(at, &["into", "tag", "at", "measure"])?;
+    let into = reader
+        .required(&fields, "into")
+        .and_then(|at| reader.reference(&at));
+    let mut name = |field| fields.get(field).and_then(|at| reader.reference(&at));
+    Some(Combos {
+        origin: at.origin(),
+        into,
+        tag: name("tag"),
+        at: name("at"),
+        measure: name("measure"),
     })
 }
 

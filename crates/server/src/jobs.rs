@@ -9,7 +9,7 @@ use std::thread;
 use std::time::Instant;
 
 use mcbuilder_engine::Game;
-use mcbuilder_engine::report::{OptionsReport, Report};
+use mcbuilder_engine::report::{ComboSettings, CombosReport, OptionsReport, Report};
 use mcbuilder_engine::runtime::{Observer, Plan, PolicyId};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
@@ -26,6 +26,8 @@ pub(crate) enum Kind {
     Run,
     /// What `mcb options` reports.
     Options,
+    /// What `mcb combos` reports.
+    Combos,
 }
 
 /// The report of a job, as its kind has it.
@@ -36,6 +38,7 @@ pub(crate) enum Kind {
 pub(crate) enum Made {
     Run(Report),
     Options(OptionsReport),
+    Combos(CombosReport),
 }
 
 /// What a job was asked to do, with everything filled in.
@@ -49,6 +52,16 @@ pub(crate) struct Settings {
     pub campaign: u64,
     /// Of each policy, in whole campaigns.
     pub runs: u64,
+    /// This and the next two are only for combos.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(any(test, feature = "ts"), ts(optional))]
+    pub screen: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(any(test, feature = "ts"), ts(optional))]
+    pub top: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(any(test, feature = "ts"), ts(optional))]
+    pub measure: Option<String>,
 }
 
 /// A job that is ready to start.
@@ -57,6 +70,8 @@ pub(crate) struct Work {
     pub settings: Settings,
     /// Runs over all policies.
     pub total: u64,
+    /// For combos only.
+    pub combos: Option<ComboSettings>,
     pub game: Game,
     pub plan: Plan,
     pub policies: Vec<Option<PolicyId>>,
@@ -107,7 +122,8 @@ impl Jobs {
             .name("job".to_string())
             .spawn(move || {
                 let kind = worker.settings.kind;
-                worker.work(kind, &work.game, &work.plan, &work.policies)
+                let combos = work.combos.as_ref();
+                worker.work(kind, &work.game, &work.plan, &work.policies, combos)
             });
         if let Err(error) = spawned {
             job.finish(Outcome::Failed(format!("cannot start a thread: {error}")));
@@ -187,7 +203,14 @@ impl Job {
         self.end.borrow().is_none()
     }
 
-    fn work(&self, kind: Kind, game: &Game, plan: &Plan, policies: &[Option<PolicyId>]) {
+    fn work(
+        &self,
+        kind: Kind,
+        game: &Game,
+        plan: &Plan,
+        policies: &[Option<PolicyId>],
+        combos: Option<&ComboSettings>,
+    ) {
         // Custom modules may panic. Nothing that was being worked on is used
         // again, so it does not matter what state a panic left it in.
         let report = panic::catch_unwind(AssertUnwindSafe(|| match kind {
@@ -198,6 +221,11 @@ impl Job {
             Kind::Options => {
                 let report = game.options_report(plan, policies, self);
                 report.map(Made::Options).map_err(|error| error.to_string())
+            }
+            Kind::Combos => {
+                let settings = combos.expect("set for combos");
+                let report = game.combos_report(plan, policies, settings, self);
+                report.map(Made::Combos).map_err(|error| error.to_string())
             }
         }));
         self.finish(match report {

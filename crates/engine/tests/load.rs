@@ -670,6 +670,7 @@ fn empty_and_odd_files_do_not_panic() {
     ]);
     // Without items, the formulas that read their attributes and tags are wrong.
     Tower::new().set("items.yaml", "").fails(&[
+        ("game.yaml: combos: ", "at least two items"),
         ("graphs/shop.yaml: nodes.stock.draw.weight: ", "'rarity'"),
         ("graphs/shop.yaml: nodes.buy.pick.if: ", "'cost'"),
         ("graphs/shop.yaml: nodes.buy.do[0].by: ", "'cost'"),

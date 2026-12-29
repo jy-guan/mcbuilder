@@ -8,9 +8,9 @@ import type {
   TestedChoice,
   TestedOption,
 } from '../api/types.ts';
-import { useTip } from '../components/Tip.tsx';
+import { Plot, PlotAxis, plotRange } from '../components/Plot.tsx';
+import { TwoLines } from '../components/TwoLines.tsx';
 import * as format from '../lib/format.ts';
-import { domain, linear, ticks } from '../lib/scale.ts';
 import type { View } from '../lib/hash.ts';
 
 interface Props {
@@ -137,17 +137,6 @@ function Counted({ report, node }: { report: Report; node: string }) {
   );
 }
 
-/** A number with its interval, if it has one, on a line of its own. */
-function TwoLines({ text }: { text: string }) {
-  const at = text.indexOf(' (');
-  if (at < 0) return text;
-  return (
-    <>
-      {text.slice(0, at)} <span className="bounds">{text.slice(at + 1)}</span>
-    </>
-  );
-}
-
 /** A value of a measure; that of a boolean is a share. */
 const value = (found: number, boolean: boolean) =>
   boolean ? format.percent(found) : format.number(found);
@@ -194,13 +183,10 @@ function Tested({
   const choices = report.policies.map((policy) => policy.choices.find((c) => c.node === node));
 
   // One scale for every policy, which holds 0.
-  const bounds = choices.flatMap((choice) =>
-    (choice?.options ?? []).flatMap((o) => {
-      const d = o.results[index]?.difference;
-      return d ? [d.difference, d.low, d.high].filter((v) => v !== null) : [];
-    }),
+  const range = plotRange(
+    choices.flatMap((choice) => (choice?.options ?? []).map((o) => o.results[index]?.difference)),
+    scale,
   );
-  const range = domain([0, ...bounds.map((v) => v * scale)]);
 
   return (
     <>
@@ -288,14 +274,10 @@ function Options({
   order: Order;
   range: [number, number];
 }) {
-  const tip = useTip();
   const scale = boolean ? 100 : 1;
-  const x = linear(range[0], range[1], 3, 97);
-  const at = (v: number) => `${x(v)}%`;
-  const axis = ticks(range[0], range[1], 4);
   const label = policy === null ? 'Options' : `Options, ${policy}`;
   return (
-    <div className="options">
+    <div className="cards options">
       <table className="numbers" aria-label={label}>
         <thead>
           <tr>
@@ -303,13 +285,7 @@ function Options({
               <th key={head}>{head}</th>
             ))}
             <th>
-              <span className="range-ticks" aria-hidden="true">
-                {axis.map((t) => (
-                  <span key={t} style={{ left: at(t) }}>
-                    {format.signed(t)}
-                  </span>
-                ))}
-              </span>
+              <PlotAxis range={range} />
             </th>
             <th>highest</th>
           </tr>
@@ -343,21 +319,7 @@ function Options({
                   </td>
                 ))}
                 <td className="plot">
-                  <div tabIndex={0} role="img" aria-label={about} {...tip(about)}>
-                    <svg width="100%" height="18" aria-hidden="true">
-                      <line className="zero" x1={at(0)} x2={at(0)} y1="0" y2="18" />
-                      {d && d.low !== null && d.high !== null && (
-                        <line
-                          className="interval"
-                          x1={at(d.low * scale)}
-                          x2={at(d.high * scale)}
-                          y1="9"
-                          y2="9"
-                        />
-                      )}
-                      {d && <circle className="point" cx={at(d.difference * scale)} cy="9" r="4" />}
-                    </svg>
-                  </div>
+                  <Plot difference={d} scale={scale} range={range} about={about} />
                 </td>
                 <td data-label="highest">{found ? format.percent(found.highest) : '-'}</td>
               </tr>

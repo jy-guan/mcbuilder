@@ -3,6 +3,7 @@
 
 mod bins;
 mod choices;
+mod combos;
 mod options;
 mod signals;
 mod stats;
@@ -15,6 +16,9 @@ use serde::Serialize;
 pub use self::bins::Bins;
 use self::choices::Counts;
 pub use self::choices::{ChoiceReport, OptionCount};
+pub use self::combos::{
+    Combo, ComboRunError, ComboSettings, CombosError, CombosPolicy, CombosReport, CouldMiss, Held,
+};
 pub use self::options::{
     Mean, Measure, OptionResult, OptionsError, OptionsPolicy, OptionsReport, TestedChoice,
     TestedOption, TrialError,

@@ -7,11 +7,12 @@ import { Header } from './components/Header.tsx';
 import { Running, SettingsRow } from './components/SettingsRow.tsx';
 import { TipProvider } from './components/Tip.tsx';
 import * as format from './lib/format.ts';
-import { optionsReport, runReport } from './lib/model.ts';
+import { combosReport, optionsReport, runReport } from './lib/model.ts';
 import { check, chosenOf, DEFAULTS, formOf, type Form } from './lib/settings.ts';
 import { useJobs, type Trouble } from './lib/useJobs.ts';
 import { useView } from './lib/useView.ts';
 import { Choices } from './pages/Choices.tsx';
+import { Combos, NoCombos } from './pages/Combos.tsx';
 import { Metrics } from './pages/Metrics.tsx';
 import { Overview } from './pages/Overview.tsx';
 
@@ -27,12 +28,19 @@ export function App() {
   const [typed, setTyped] = useState<Form | null>(null);
 
   const choices = view.page === 'choices';
-  const kind: JobKind = choices ? 'options' : 'run';
+  const combos = view.page === 'combos';
+  const kind: JobKind = choices ? 'options' : combos ? 'combos' : 'run';
   const form = typed ?? (jobs.found ? formOf(jobs.found) : DEFAULTS);
   const names = project.data?.policies ?? [];
   const chosen = view.policies ?? (jobs.found ? chosenOf(jobs.found.last.policies, names) : []);
-  const checked = check(form, chosen, kind);
+  const ranking = project.data?.combos;
+  // The one chosen, while the project still has it.
+  const measure = ranking?.measures.includes(form.measure) ? form.measure : ranking?.measure;
+  const checked = check(form, chosen, kind, measure);
   const mistakes = project.data?.errors ?? [];
+  // Mistakes hide the block, so it is not said to be missing then.
+  const noBlock =
+    combos && project.data !== undefined && mistakes.length === 0 && project.data.combos === null;
   const unreachable = project.error instanceof ApiError && project.error.status === 0;
   const name = project.data?.name ?? 'mcbuilder';
 
@@ -42,8 +50,13 @@ export function App() {
 
   const report = runReport(jobs.shown.run);
   const tested = optionsReport(jobs.shown.options);
+  const ranked = combosReport(jobs.shown.combos);
   // Before any test, the Choices page shows the counts of a run.
-  const used = choices ? (jobs.shown.options ?? jobs.shown.run) : jobs.shown.run;
+  const used = choices
+    ? (jobs.shown.options ?? jobs.shown.run)
+    : combos
+      ? jobs.shown.combos
+      : jobs.shown.run;
   const stale =
     used !== undefined &&
     project.data !== undefined &&
@@ -59,6 +72,20 @@ export function App() {
   ) : null;
 
   const page = () => {
+    if (combos) {
+      return (
+        <>
+          {noBlock && <NoCombos />}
+          {jobs.found !== undefined && !ranked && !running && ranking && (
+            <p>
+              No combos have been ranked yet. Choose the settings and press Rank the combos: players
+              are given every pair of items, to see which work together.
+            </p>
+          )}
+          {ranked && <Combos report={ranked} />}
+        </>
+      );
+    }
     if (choices) {
       return (
         <>
@@ -113,6 +140,9 @@ export function App() {
               {progress}
               <Mistakes errors={mistakes} />
             </>
+          ) : noBlock ? (
+            // No button that can only fail.
+            progress
           ) : (
             <SettingsRow
               form={form}
@@ -121,6 +151,8 @@ export function App() {
               onChange={setTyped}
               policies={names}
               chosen={chosen}
+              measures={ranking?.measures ?? []}
+              measure={measure ?? ''}
               onChoose={(policies) => show({ policies }, true)}
               canRun={
                 !running &&
@@ -133,6 +165,12 @@ export function App() {
               onRun={() => checked.request && void jobs.start(checked.request)}
               running={progress}
             />
+          )}
+          {combos && ranking && (
+            <p className="quiet">
+              Screening and how many pairs are measured again are set with <code>mcb combos</code>:{' '}
+              <code>--screen</code> and <code>--top</code>.
+            </p>
           )}
           {jobs.trouble && <TroubleNote trouble={jobs.trouble} kept={kept} />}
           {used && (
@@ -163,9 +201,15 @@ function Mistakes({ errors }: { errors: ProjectMistake[] }) {
   );
 }
 
+const LAST: Record<JobKind, string> = {
+  run: 'run',
+  options: 'test of the options',
+  combos: 'ranking of the combos',
+};
+
 function TroubleNote({ trouble, kept }: { trouble: Trouble; kept: boolean }) {
   const before = kept ? ' The result below is from before.' : '';
-  const last = (job: JobKind) => (job === 'options' ? 'test of the options' : 'run');
+  const last = (job: JobKind) => LAST[job];
   if (trouble.kind === 'cancelled') {
     return (
       <Alert role="status">

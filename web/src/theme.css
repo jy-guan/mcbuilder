@@ -520,37 +520,37 @@ table.counts {
   max-width: 30rem;
 }
 
-/* The options of one policy: a table where there is room, and else a card for
-   each option. */
-.options {
+/* The options or the pairs of one policy: a table where there is room, and else
+   a card for each. */
+.cards {
   container-type: inline-size;
 }
 
-.options table {
+.cards table {
   width: 100%;
   border-collapse: collapse;
   font-size: 0.875rem;
 }
 
-.options th,
-.options td {
+.cards th,
+.cards td {
   padding: 0.3rem 0.4rem;
   border-bottom: 1px solid var(--grid);
   text-align: left;
   font-weight: normal;
 }
 
-.options thead th {
+.cards thead th {
   font-weight: 600;
   vertical-align: bottom;
 }
 
-.options tbody th {
+.cards tbody th {
   overflow-wrap: anywhere;
 }
 
 /* The bounds of an interval are on a line below the number. */
-.options .bounds {
+.cards .bounds {
   display: block;
   color: var(--quiet);
   white-space: nowrap;
@@ -560,16 +560,16 @@ table.counts tbody th {
   font-weight: normal;
 }
 
-.options thead th:has(.range-ticks) {
+.cards thead th:has(.range-ticks) {
   padding-bottom: 0;
 }
 
-.options thead .range-ticks {
+.cards thead .range-ticks {
   display: block;
   border-top: 0;
 }
 
-.options thead .range-ticks span {
+.cards thead .range-ticks span {
   transform: translateX(-50%);
   font-weight: normal;
 }
@@ -635,41 +635,67 @@ table.counts tbody th {
   }
 }
 
+@container (min-width: 56.01rem) {
+  .combos table {
+    table-layout: fixed;
+  }
+
+  .combos .bounds {
+    white-space: normal;
+  }
+
+  .combos thead th:nth-child(1) {
+    width: 22%;
+  }
+
+  .combos thead th:nth-child(2) {
+    width: 14%;
+  }
+
+  .combos thead th:nth-child(3) {
+    width: 28%;
+  }
+
+  .combos thead th:nth-child(n + 4) {
+    width: 9%;
+  }
+}
+
 @container (max-width: 56rem) {
-  .options table,
-  .options tbody,
-  .options thead {
+  .cards table,
+  .cards tbody,
+  .cards thead {
     display: block;
   }
 
   /* Only the scale of the dots stays of the head, above the right half, where
-     each card has its dot beside the option's name. */
-  .options thead tr,
-  .options tbody tr {
+     each card has its dot beside its name. */
+  .cards thead tr,
+  .cards tbody tr {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 0 0.75rem;
   }
 
-  .options thead th {
+  .cards thead th {
     display: none;
   }
 
-  .options thead th:has(.range-ticks) {
+  .cards thead th:has(.range-ticks) {
     display: block;
     grid-column: 2;
     border: 0;
     padding: 0;
   }
 
-  .options tbody tr {
+  .cards tbody tr {
     align-items: start;
     padding: 0.5rem 0;
     border-bottom: 1px solid var(--grid);
   }
 
-  .options tbody th,
-  .options tbody td {
+  .cards tbody th,
+  .cards tbody td {
     border: 0;
     padding: 0.1rem 0;
     min-width: 0;
@@ -677,22 +703,34 @@ table.counts tbody th {
     overflow-wrap: anywhere;
   }
 
-  .options tbody th {
+  .cards tbody th {
     order: -2;
     font-weight: 600;
   }
 
-  .options td.plot {
+  .cards td.plot {
     order: -1;
   }
 
-  .options td[data-label]::before {
+  .cards td[data-label]::before {
     content: attr(data-label) ' ';
     color: var(--quiet);
   }
 
-  .options .bounds {
+  .cards .bounds {
     display: inline;
     white-space: normal;
+  }
+}
+
+.example {
+  white-space: pre-wrap;
+  font-size: 0.85rem;
+}
+
+/* The combo has a line of its own, so that A and B stand side by side. */
+@container (max-width: 56rem) {
+  .combos td[data-label='combo'] {
+    grid-column: 1 / -1;
   }
 }

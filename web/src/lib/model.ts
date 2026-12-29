@@ -2,6 +2,7 @@
 
 import type {
   ByGroup,
+  CombosReport,
   GroupValue,
   Job,
   MetricReport,
@@ -20,6 +21,10 @@ export function runReport(job: Job | undefined): Report | null {
 
 export function optionsReport(job: Job | undefined): OptionsReport | null {
   return job?.request.kind === 'options' ? ((job.report ?? null) as OptionsReport | null) : null;
+}
+
+export function combosReport(job: Job | undefined): CombosReport | null {
+  return job?.request.kind === 'combos' ? ((job.report ?? null) as CombosReport | null) : null;
 }
 
 export type PartKind = 'all' | 'group' | 'outcome';
