@@ -1,0 +1,241 @@
+// Finding things in a tree: paths, colours, and which lines are open. No
+// statistics are worked out here.
+
+import type { Chance, Child, Opened, TreeStep } from '../api/types.ts';
+import * as format from './format.ts';
+
+export type Path = TreeStep[];
+
+export const stepText = (step: TreeStep) => `${step.node}: ${step.way}`;
+
+/** A path as `mcb tree --open` takes it. */
+export const pathText = (path: Path) => path.map(stepText).join(' > ');
+
+/** Steps are the same if their node and way are. */
+const same = (a: TreeStep, b: TreeStep) => a.node === b.node && a.way === b.way;
+
+/** The path that those of a node's children begin with. */
+export const base = (node: Opened): Path => [...node.path, ...node.chain];
+
+export const childPath = (node: Opened, child: Child): Path => [...base(node), ...child.chain];
+
+/** How many colours there are. */
+export const SLOTS = 8;
+
+/**
+ * The colour, from 1 to 8, of each policy of a tree. A project of up to eight
+ * policies gives each the colour of its place among them. With more, each takes
+ * the first colour free, in the order chosen, and keeps the one `held` while it
+ * stays in the tree. A policy without one is left out.
+ */
+export function slots(
+  project: string[],
+  drawn: (string | null)[],
+  chosen: string[],
+  held: ReadonlyMap<string, number>,
+): Map<string, number> {
+  const names = drawn.map((name) => name ?? '');
+  const found = new Map<string, number>();
+  for (const name of names) {
+    const place = project.indexOf(name);
+    const slot = project.length <= SLOTS ? (place < 0 ? undefined : place + 1) : held.get(name);
+    if (slot !== undefined) found.set(name, slot);
+  }
+  const rank = (name: string) => {
+    const at = chosen.indexOf(name);
+    return at < 0 ? chosen.length : at;
+  };
+  for (const name of [...names].sort((a, b) => rank(a) - rank(b))) {
+    if (found.has(name)) continue;
+    const used = new Set(found.values());
+    let slot = 1;
+    while (used.has(slot)) slot += 1;
+    if (slot <= SLOTS) found.set(name, slot);
+  }
+  return found;
+}
+
+/** A share with its interval, as `62% (61–63)`. */
+export function interval({ share, low, high }: Chance): string {
+  return `${format.percent(share)} (${format.number(low * 100)}–${format.number(high * 100)})`;
+}
+
+/** A chance of a step, or of getting somewhere, with its count. */
+export function counted(chance: Chance, of: number): string {
+  return `${interval(chance)}, ${format.count(chance.runs)} of ${format.count(of)}`;
+}
+
+/** Whether a policy has any run that takes a step. */
+export const takes = (step: Chance | null): step is Chance => step !== null && step.runs > 0;
+
+/** What the accessible name of a line says of one policy. */
+export function described(
+  policy: string | null,
+  step: Chance | null,
+  here: Chance,
+  parent: number,
+): string {
+  const about = policy === null ? '' : `${policy}: `;
+  if (!takes(step)) return `${about}not taken`;
+  return `${about}step ${counted(step, parent)}; here ${interval(here)}`;
+}
+
+/** The tooltip of a line's cell. */
+export function tooltip(
+  policy: string | null,
+  step: Chance | null,
+  here: Chance,
+  parent: number,
+  runs: number,
+): string {
+  const taken = takes(step) ? `This step: ${counted(step, parent)}` : 'This step: not taken';
+  const lines = [taken, `Getting here: ${counted(here, runs)}`];
+  return (policy === null ? lines : [policy, ...lines]).join('\n');
+}
+
+/** What is open in the outline, by the paths of its lines. */
+export interface Unfolding {
+  /** The open lines, by [`pathText`]. */
+  open: ReadonlyMap<string, Path>;
+  /** By the path of a node, how many of its other children are listed. */
+  others: ReadonlyMap<string, number>;
+  /** The lines whose steps are all shown. */
+  chains: ReadonlySet<string>;
+  /** The line looked at; empty for the start. */
+  selected: Path;
+}
+
+export const CLOSED: Unfolding = {
+  open: new Map(),
+  others: new Map(),
+  chains: new Set(),
+  selected: [],
+};
+
+/** How many of the other children are listed at first. */
+export const LISTED = 200;
+
+/**
+ * Opens in a new tree what was open in the old one, wherever its paths still
+ * occur, and says how many open lines do not. A line that is now part of a
+ * longer one, or split into two, is opened with what it has become.
+ */
+export async function reopen(
+  root: Opened,
+  before: Unfolding,
+  opened: (path: Path) => Promise<Opened>,
+): Promise<{ view: Unfolding; lost: number }> {
+  const open = new Map<string, Path>();
+  const others = new Map(before.others);
+  let selected: Path = [];
+  let lost = 0;
+
+  interface Wanted {
+    path: Path;
+    open: boolean;
+  }
+
+  async function visit(node: Opened, wanted: Wanted[]) {
+    const from = base(node);
+    const found = new Map<number, Wanted[]>();
+    for (const one of wanted) {
+      const next = one.path[from.length];
+      const index = node.children.findIndex((child) => next && same(child.chain[0]!, next));
+      const path = index < 0 ? [] : childPath(node, node.children[index]!);
+      const agrees = index >= 0 && path.every((step, i) => !one.path[i] || same(step, one.path[i]));
+      if (!agrees) lost += Number(one.open);
+      else found.set(index, [...(found.get(index) ?? []), one]);
+    }
+    for (const [index, here] of found) {
+      const child = node.children[index]!;
+      const path = childPath(node, child);
+      const deeper = here.filter((one) => one.path.length > path.length);
+      const ends = here.filter((one) => one.path.length <= path.length);
+      if (ends.some((one) => !one.open)) selected = path;
+      if (!child.shown && (ends.length > 0 || deeper.length > 0)) {
+        const key = pathText(from);
+        const place = node.children.slice(0, index).filter((c) => !c.shown).length;
+        others.set(key, Math.max(others.get(key) ?? LISTED, place + 1));
+      }
+      if (child.leaf) {
+        lost += [...ends, ...deeper].filter((one) => one.open).length;
+        continue;
+      }
+      if (deeper.length === 0 && !ends.some((one) => one.open)) continue;
+      open.set(pathText(path), path);
+      if (deeper.length > 0) await visit(await opened(path), deeper);
+    }
+  }
+
+  const wanted: Wanted[] = [...before.open.values()].map((path) => ({ path, open: true }));
+  if (before.selected.length > 0) wanted.push({ path: before.selected, open: false });
+  await visit(root, wanted);
+  return { view: { open, others, chains: before.chains, selected }, lost };
+}
+
+/** One line of the outline. */
+export type Row = { key: string; level: number } & (
+  | { type: 'start' }
+  | {
+      type: 'line';
+      path: Path;
+      child: Child;
+      /** The node that it is a child of. */
+      parent: Opened;
+      open: boolean;
+    }
+  | { type: 'others'; of: string; parent: Opened; expanded: boolean }
+  | { type: 'more'; of: string; hidden: number }
+  | { type: 'waiting'; error: string | null }
+);
+
+/** An opened node, or why it is not there yet. */
+export interface Fetched {
+  node?: Opened;
+  error?: string;
+}
+
+/** The lines of the outline, from the top. */
+export function rows(
+  root: Opened,
+  view: Unfolding,
+  fetched: (key: string) => Fetched,
+): Row[] {
+  const found: Row[] = [{ type: 'start', key: '', level: 1 }];
+  function line(node: Opened, child: Child, level: number) {
+    const path = childPath(node, child);
+    const key = pathText(path);
+    const open = view.open.has(key);
+    found.push({ type: 'line', key, level, path, child, parent: node, open });
+    if (!open) return;
+    const below = fetched(key);
+    if (below.node) under(below.node, level + 1);
+    else found.push({ type: 'waiting', key: `waiting ${key}`, level: level + 1, error: below.error ?? null });
+  }
+  function under(node: Opened, level: number) {
+    for (const child of node.children) if (child.shown) line(node, child, level);
+    const hidden = node.children.filter((child) => !child.shown);
+    if (hidden.length === 0) return;
+    const of = pathText(base(node));
+    const listed = view.others.get(of);
+    const expanded = listed !== undefined;
+    found.push({ type: 'others', key: `others ${of}`, level, of, parent: node, expanded });
+    if (!expanded) return;
+    for (const child of hidden.slice(0, listed)) line(node, child, level + 1);
+    if (hidden.length > listed) {
+      const more = hidden.length - listed;
+      found.push({ type: 'more', key: `more ${of}`, level: level + 1, of, hidden: more });
+    }
+  }
+  under(root, 1);
+  return found;
+}
+
+/** Closes a line, and with it all that is below it. */
+export function close(view: Unfolding, path: Path): Unfolding {
+  const inside = (other: Path) =>
+    other.length >= path.length && path.every((step, i) => same(step, other[i]!));
+  const open = new Map([...view.open].filter(([, other]) => !inside(other)));
+  const selected = inside(view.selected) && view.selected.length > path.length ? path : view.selected;
+  return { ...view, open, selected };
+}

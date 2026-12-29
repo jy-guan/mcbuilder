@@ -78,7 +78,7 @@ export function useJobs() {
       return (done(kind) ?? of)?.request;
     };
     void (async () => {
-      for (const job of [done('run'), done('options'), done('combos')]) {
+      for (const job of [done('run'), done('options'), done('combos'), done('tree')]) {
         if (job === undefined) continue;
         try {
           keep(await getJob(job.id));
@@ -90,13 +90,18 @@ export function useJobs() {
       // Say that the last one gave no result.
       else if (newest && newest.state !== 'done') take(newest);
       const last = (done() ?? running ?? newest)?.request;
+      const untree = (job: Job) => job.request.kind !== 'tree';
+      const other = (list.find((job) => job.state === 'done' && untree(job)) ?? list.find(untree))
+        ?.request;
       setFound(
         last
           ? {
               last,
+              other,
               run: settings('run'),
               options: settings('options'),
               combos: settings('combos'),
+              tree: settings('tree'),
             }
           : null,
       );

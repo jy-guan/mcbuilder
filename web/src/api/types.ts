@@ -73,6 +73,39 @@ values: Array<ValueShare> | null,
 bins: Bins | null, };
 
 /**
+ * A number of runs, its share of a whole, and the 95% interval of that.
+ */
+export type Chance = { runs: number, share: number, low: number, high: number, };
+
+/**
+ * The runs that take one more step, or chain of steps, from a node.
+ */
+export type Child = { 
+/**
+ * The steps from the node to this one.
+ */
+chain: Array<TreeStep>, 
+/**
+ * Whether all its runs have ended.
+ */
+leaf: boolean, 
+/**
+ * Whether it is among those shown, rather than the others.
+ */
+shown: boolean, policies: Array<ChildPolicy>, };
+
+export type ChildPolicy = { 
+/**
+ * The chance of the step: of the parent's runs. `None` if the policy has
+ * none there.
+ */
+step: Chance | null, 
+/**
+ * The chance of getting there: of all runs. Its `runs` are the child's.
+ */
+here: Chance, };
+
+/**
  * What a policy did at one `choice` node.
  */
 export type ChoiceReport = { 
@@ -93,6 +126,12 @@ open: number,
  * that were never available are left out.
  */
 options: Array<OptionCount>, };
+
+/**
+ * A collection, and the share of runs holding at least one copy of each item
+ * that any holds, the most held first.
+ */
+export type CollectionHere = { collection: string, items: Array<ItemShare>, };
 
 /**
  * What a pair of items did.
@@ -207,7 +246,11 @@ export type ErrorBody = { message: string,
 /**
  * The mistakes of the project, if it has any.
  */
-errors?: Array<ProjectMistake>, };
+errors?: Array<ProjectMistake>, 
+/**
+ * For a path that no run takes, the longest part of it that runs do.
+ */
+taken?: Array<TreeStep>, };
 
 /**
  * How long players take to see an outcome.
@@ -222,6 +265,19 @@ reached: number, low: number, high: number,
  * the campaign.
  */
 quantiles: Quantiles<number | null>, };
+
+/**
+ * How the runs of a node end.
+ */
+export type Follows = { 
+/**
+ * Every `end` node of the start graph, in file order.
+ */
+ends: Array<EndShare>, outcomes: Array<OutcomeShare>, 
+/**
+ * Each metric recorded at `run_end`.
+ */
+metrics: Array<MetricMean>, };
 
 /**
  * The differences between two policies: the first less the second.
@@ -250,6 +306,8 @@ export type Held = { runs: number,
  */
 share: number, low: number, high: number, };
 
+export type ItemShare = { item: string, share: number, };
+
 /**
  * A job as it is sent.
  */
@@ -259,12 +317,12 @@ export type Job = { id: number, fingerprint: string, request: JobSettings, state
  */
 report?: JobReport | null, };
 
-export type JobKind = "run" | "options" | "combos";
+export type JobKind = "run" | "options" | "combos" | "tree";
 
 /**
  * The report of a job, as its kind has it.
  */
-export type JobReport = Report | OptionsReport | CombosReport;
+export type JobReport = Report | OptionsReport | CombosReport | TreeReport;
 
 /**
  * The body of a request to start a job.
@@ -277,7 +335,11 @@ runs?: number,
 /**
  * This and the next two are only for combos.
  */
-screen?: number, top?: number, measure?: string, };
+screen?: number, top?: number, measure?: string, 
+/**
+ * Only for trees: the graphs whose steps are shown.
+ */
+unfold?: Array<string>, };
 
 /**
  * What a job was asked to do, with everything filled in.
@@ -290,7 +352,11 @@ runs: number,
 /**
  * This and the next two are only for combos.
  */
-screen?: number, top?: number, measure?: string, };
+screen?: number, top?: number, measure?: string, 
+/**
+ * Only for trees.
+ */
+unfold?: Array<string>, };
 
 /**
  * The runs that did not end with `win`.
@@ -332,6 +398,19 @@ of: "outcome" | "metric",
 type: "number" | "boolean", };
 
 /**
+ * The mean of a metric over the runs of a node.
+ */
+export type MetricMean = { metric: string, 
+/**
+ * `number` or `boolean`.
+ */
+type: "number" | "boolean", mean: number, 
+/**
+ * The 95% interval; `None` with one run.
+ */
+low: number | null, high: number | null, };
+
+/**
  * One metric, summarized as a whole and in parts.
  */
 export type MetricReport = { metric: string, 
@@ -360,6 +439,58 @@ export type Near = { runs: number,
  * Of the losses.
  */
 share: number, low: number, high: number, };
+
+/**
+ * A node's numbers for one policy.
+ */
+export type NodePolicy = { policy: string | null, 
+/**
+ * The chance of getting here: of all runs.
+ */
+here: Chance, 
+/**
+ * `None` if no run of this policy gets here, as is `state`.
+ */
+follows: Follows | null, state: StateHere | null, };
+
+/**
+ * The body of a request to open a node.
+ */
+export type OpenRequest = { 
+/**
+ * From the start; empty for the start itself.
+ */
+path: Array<PathStep>, };
+
+/**
+ * An opened node.
+ */
+export type Opened = { 
+/**
+ * The path asked for.
+ */
+path: Array<TreeStep>, 
+/**
+ * For the root only: the steps that every run begins with. The node is
+ * the runs after them.
+ */
+chain: Array<TreeStep>, 
+/**
+ * The node's numbers, for each policy.
+ */
+policies: Array<NodePolicy>, 
+/**
+ * Every child, those with the highest chance first.
+ */
+children: Array<Child>, 
+/**
+ * The children that are not shown.
+ */
+others: Others, 
+/**
+ * One for each policy after the first, against the first.
+ */
+gaps: Array<TreeGap>, };
 
 /**
  * One option of a `choice` node.
@@ -413,6 +544,17 @@ progress: string | null,
  */
 measures: Array<Measure>, policies: Array<OptionsPolicy>, };
 
+export type OtherPolicy = { runs: number, 
+/**
+ * Of the node's runs; `None` if the policy has none there.
+ */
+share: number | null, };
+
+/**
+ * The children that are not shown.
+ */
+export type Others = { children: number, policies: Array<OtherPolicy>, };
+
 /**
  * The runs that ended with an outcome.
  */
@@ -425,6 +567,8 @@ outcome: string | null, runs: number, share: number,
  * The 95% interval of the share.
  */
 low: number, high: number, };
+
+export type PathStep = { node: string, way: string, };
 
 /**
  * What one policy did.
@@ -513,7 +657,11 @@ export type ProjectOverview = { fingerprint: string, name: string | null, errors
 /**
  * `null` if the project has no `combos` block.
  */
-combos: ProjectCombos | null, };
+combos: ProjectCombos | null, 
+/**
+ * Those that a tree can unfold.
+ */
+graphs: Array<string>, };
 
 /**
  * The values at 5%, 25%, 50%, 75% and 95%.
@@ -545,6 +693,27 @@ gaps: Array<Gap>, policies: Array<PolicyReport>, };
  * The `signals` of `game.yaml`, with `None` for what is left out.
  */
 export type Signals = { win: string | null, progress: string | null, margin: string | null, near: number | null, power: string | null, };
+
+/**
+ * What the runs of a node have in a variable.
+ */
+export type Spread = { "kind": "same", value: GroupValue, } | { "kind": "numbers", mean: number, min: number, max: number, } | { "kind": "booleans", share: number, } | { "kind": "texts", values: Array<TextShare>, };
+
+/**
+ * The state of the runs of a node as each reaches the node of its next step,
+ * or its end.
+ */
+export type StateHere = { variables: Array<VariableHere>, collections: Array<CollectionHere>, 
+/**
+ * The statuses that any run holds.
+ */
+statuses: Array<StatusHere>, };
+
+export type StatusHere = { status: string, 
+/**
+ * The share of runs holding it.
+ */
+share: number, };
 
 /**
  * Sampled recordings. Without any, only `count` and `values` say something.
@@ -604,6 +773,72 @@ own: number | null,
  */
 results: Array<OptionResult>, };
 
+export type TextShare = { value: string, share: number, };
+
+/**
+ * How a policy differs from the first at a node: its number minus the
+ * first's, with a 95% interval.
+ */
+export type TreeGap = { policy: string | null, 
+/**
+ * The first policy.
+ */
+other: string | null, 
+/**
+ * In the chance of getting here; `None` if neither has a run here.
+ */
+here: Difference | null, 
+/**
+ * In the share of the node's runs won; `None` without `win`, or if either
+ * has no runs here.
+ */
+win: Difference | null, 
+/**
+ * In the mean of `progress` over the node's runs; `None` likewise. Without
+ * bounds if either has a single run here.
+ */
+progress: Difference | null, };
+
+/**
+ * What a tree is of.
+ */
+export type TreeInfo = { 
+/**
+ * The project's name, if it has one.
+ */
+project: string | null, seed: number, 
+/**
+ * Runs of each policy.
+ */
+runs: number, policies: Array<string | null>, unfolded: Array<string>, 
+/**
+ * The metric that the signals name as `progress`, to be listed first.
+ */
+progress: string | null, };
+
+export type TreeReport = { info: TreeInfo, root: Opened, };
+
+/**
+ * One step of a path: a node and the way a run took out of it.
+ *
+ * Two steps are equal if their node and way are.
+ */
+export type TreeStep = { 
+/**
+ * The node, as `graph.node`.
+ */
+node: string, 
+/**
+ * The outcome, option, item or items, the node a `check` went on to, or
+ * for the end of a run its outcome, or `end`.
+ */
+way: string, 
+/**
+ * The graph that a folded `call` step calls, which can be unfolded.
+ * [`TreeStep::parse_path`] leaves it out.
+ */
+graph?: string, };
+
 /**
  * How often a value was recorded.
  */
@@ -612,6 +847,8 @@ export type ValueShare = { value: number,
  * Of the recordings summarized.
  */
 share: number, };
+
+export type VariableHere = { variable: string, spread: Spread, };
 
 /**
  * The waits from one win to a player's next.

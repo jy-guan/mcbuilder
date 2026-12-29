@@ -10,6 +10,7 @@ import type {
   PolicyReport,
   Report,
   Summary,
+  TreeReport,
 } from '../api/types.ts';
 import { number, outcomeName } from './format.ts';
 
@@ -25,6 +26,10 @@ export function optionsReport(job: Job | undefined): OptionsReport | null {
 
 export function combosReport(job: Job | undefined): CombosReport | null {
   return job?.request.kind === 'combos' ? ((job.report ?? null) as CombosReport | null) : null;
+}
+
+export function treeReport(job: Job | undefined): TreeReport | null {
+  return job?.request.kind === 'tree' ? ((job.report ?? null) as TreeReport | null) : null;
 }
 
 export type PartKind = 'all' | 'group' | 'outcome';

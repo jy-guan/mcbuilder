@@ -921,3 +921,29 @@ fn tree_says_what_is_wrong() {
         assert!(error.contains(message), "{error}");
     }
 }
+
+#[test]
+fn a_tree_of_two_policies_has_a_line_for_the_gap_between_them() {
+    let arguments = [
+        "tree", "--runs", "500", "--depth", "1", "--policy", "random",
+    ];
+    let gaps = |more: &[&str]| {
+        let output = mcb(&[&arguments[..], more].concat(), "tower");
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        let found = text(&output.stdout);
+        let lines = found.lines().filter(|line| line.contains(" less "));
+        lines.map(str::to_string).collect::<Vec<_>>()
+    };
+    assert!(gaps(&[]).is_empty());
+    let lines = gaps(&["--policy", "big_spender"]);
+    let [line] = &lines[..] else {
+        panic!("{lines:?}");
+    };
+    assert!(
+        line.starts_with("big_spender less random: win points "),
+        "{line}"
+    );
+    assert!(line.contains(", floor_reached "), "{line}");
+    // Every run gets to the start under both.
+    assert!(line.ends_with(", here points 0 [0, 0]"), "{line}");
+}

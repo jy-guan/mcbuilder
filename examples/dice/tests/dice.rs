@@ -3,6 +3,8 @@
 #[path = "../../../crates/engine/tests/common/mod.rs"]
 mod common;
 
+use std::sync::Arc;
+
 use mcbuilder_engine::runtime::Game;
 use mcbuilder_engine::{Loaded, Registry, load};
 
@@ -68,6 +70,6 @@ fn the_project_passes_its_own_schemas() {
 fn the_ends_of_a_tree_add_up_to_those_of_a_report() {
     let registry = mcbuilder_example_dice::registry();
     let project = loaded(&registry).into_project().unwrap();
-    let game = Game::new(&project, &registry).unwrap();
+    let game = Arc::new(Game::new(&project, &registry).unwrap());
     common::ends_add_up(&game, 3000, &[]);
 }

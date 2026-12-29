@@ -17,6 +17,13 @@ interface Props {
   measures: string[];
   measure: string;
   onChoose: (policies: string[]) => void;
+  /** The most that can be chosen, and why those chosen are too many. */
+  mostPolicies?: number;
+  policiesError?: string;
+  /** The graphs a tree can unfold, and those chosen. */
+  graphs: string[];
+  unfold: string[];
+  onUnfold: (graphs: string[]) => void;
   canRun: boolean;
   onRun: () => void;
   /** Shown in place of the button while a job runs. */
@@ -27,6 +34,7 @@ const BUTTON: Record<JobKind, string> = {
   run: 'Run',
   options: 'Test the options',
   combos: 'Rank the combos',
+  tree: 'Make the tree',
 };
 
 export function SettingsRow(props: Props) {
@@ -50,7 +58,7 @@ export function SettingsRow(props: Props) {
       }}
     >
       {field(runsField(kind), 'Runs')}
-      {kind !== 'combos' && field('campaign', 'Runs per player')}
+      {(kind === 'run' || kind === 'options') && field('campaign', 'Runs per player')}
       {kind === 'combos' && (
         <NativeSelect
           className="setting"
@@ -69,7 +77,19 @@ export function SettingsRow(props: Props) {
           // One that the project no longer has stays, to be taken away.
           data={[...new Set([...policies, ...chosen])]}
           value={chosen}
+          maxValues={props.mostPolicies}
+          error={props.policiesError}
           onChange={props.onChoose}
+        />
+      )}
+      {kind === 'tree' && (props.graphs.length > 0 || props.unfold.length > 0) && (
+        <MultiSelect
+          className="setting policies"
+          label="Unfold"
+          placeholder={props.unfold.length === 0 ? 'Nothing' : undefined}
+          data={[...new Set([...props.graphs, ...props.unfold])]}
+          value={props.unfold}
+          onChange={props.onUnfold}
         />
       )}
       {props.running ?? (

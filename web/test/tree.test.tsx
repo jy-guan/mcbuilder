@@ -1,0 +1,417 @@
+// @vitest-environment jsdom
+import { MantineProvider } from '@mantine/core';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { App } from '../src/App.tsx';
+import type { Chance, Child, Job, Opened, TreeStep } from '../src/api/types.ts';
+import { formatHash, parseHash } from '../src/lib/hash.ts';
+import { check, DEFAULTS, formOf } from '../src/lib/settings.ts';
+import {
+  childPath,
+  CLOSED,
+  close,
+  described,
+  interval,
+  pathText,
+  reopen,
+  slots,
+  tooltip,
+} from '../src/lib/tree.ts';
+
+// What Mantine asks of a browser and jsdom lacks.
+window.matchMedia ??= (query: string) =>
+  ({
+    matches: false,
+    media: query,
+    onchange: null,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    addListener: () => {},
+    removeListener: () => {},
+    dispatchEvent: () => false,
+  }) as MediaQueryList;
+window.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
+window.HTMLElement.prototype.scrollIntoView ??= () => {};
+
+const chance = (runs: number, of: number): Chance => ({
+  runs,
+  share: runs / of,
+  low: runs / of,
+  high: runs / of,
+});
+
+const step = (way: string, graph?: string): TreeStep =>
+  graph === undefined ? { node: 'main.a', way } : { node: 'main.a', way, graph };
+
+/** A node of `policies` players, each with 100 runs there. */
+function opened(
+  policies: (string | null)[],
+  path: TreeStep[],
+  children: { chain: TreeStep[]; runs: number[]; leaf?: boolean; shown?: boolean }[],
+): Opened {
+  const hidden = children.filter((c) => c.shown === false);
+  return {
+    path,
+    chain: [],
+    policies: policies.map((policy) => ({
+      policy,
+      here: chance(100, 100),
+      follows: { ends: [], outcomes: [], metrics: [] },
+      state: { variables: [], collections: [], statuses: [] },
+    })),
+    children: children.map(
+      (c): Child => ({
+        chain: c.chain,
+        leaf: c.leaf ?? false,
+        shown: c.shown ?? true,
+        policies: c.runs.map((runs) => ({ step: chance(runs, 100), here: chance(runs, 100) })),
+      }),
+    ),
+    others: {
+      children: hidden.length,
+      policies: policies.map((_, i) => {
+        const runs = hidden.reduce((sum, c) => sum + c.runs[i]!, 0);
+        return { runs, share: runs / 100 };
+      }),
+    },
+    gaps: [],
+  };
+}
+
+describe('the colours', () => {
+  const few = ['a', 'b', 'c'];
+
+  it('are those of the places in the project, whatever is chosen', () => {
+    const all = slots(few, few, [], new Map());
+    expect([...all.values()]).toEqual([1, 2, 3]);
+    expect(slots(few, ['c'], ['c'], new Map()).get('c')).toBe(3);
+    expect([...slots(few, ['a', 'c'], ['c', 'a'], all)]).toEqual([['a', 1], ['c', 3]]);
+    expect(slots([], [null], [], new Map()).get('')).toBe(1);
+  });
+
+  const many = Array.from({ length: 12 }, (_, i) => `p${i}`);
+
+  it('with more than eight go to the first free, and stay', () => {
+    const first = slots(many, ['p9', 'p11'], ['p11', 'p9'], new Map());
+    expect([first.get('p11'), first.get('p9')]).toEqual([1, 2]);
+    // One added keeps the others', and one dropped frees its own.
+    const added = slots(many, ['p0', 'p9', 'p11'], ['p11', 'p9', 'p0'], first);
+    expect(['p0', 'p9', 'p11'].map((p) => added.get(p))).toEqual([3, 2, 1]);
+    const dropped = slots(many, ['p0', 'p9'], ['p9', 'p0'], added);
+    expect(['p0', 'p9'].map((p) => dropped.get(p))).toEqual([3, 2]);
+    expect(slots(many, ['p0', 'p5', 'p9'], ['p9', 'p0', 'p5'], dropped).get('p5')).toBe(1);
+  });
+
+  it('never go past eight', () => {
+    const found = slots(many, many, [], new Map());
+    expect(found.size).toBe(8);
+    expect(Math.max(...found.values())).toBe(8);
+  });
+});
+
+describe('the address and settings of a tree', () => {
+  it('keep the page and what is unfolded', () => {
+    const view = parseHash('#/tree?policy=a&unfold=shop&unfold=fight');
+    expect([view.page, view.unfold]).toEqual(['tree', ['shop', 'fight']]);
+    expect(parseHash(formatHash(view))).toEqual(view);
+    expect(parseHash('#/tree').unfold).toBeNull();
+    expect(parseHash(formatHash({ ...view, unfold: [] })).unfold).toEqual([]);
+  });
+
+  it('ask for runs of their own, without campaigns', () => {
+    const { request } = check({ ...DEFAULTS, campaign: 'x' }, ['a'], 'tree', undefined, ['shop']);
+    expect(request).toEqual({
+      kind: 'tree',
+      policies: ['a'],
+      seed: 1,
+      campaign: 1,
+      runs: 10_000,
+      unfold: ['shop'],
+    });
+    const tree = { kind: 'tree' as const, policies: [], seed: 2, campaign: 1, runs: 70 };
+    const run = { ...tree, kind: 'run' as const, campaign: 5, runs: 40 };
+    expect(formOf({ last: tree, tree, run })).toMatchObject({ treeRuns: '70', campaign: '5' });
+  });
+});
+
+describe('a line', () => {
+  it('has a path of the chains above it and its own', () => {
+    const node = opened(['a'], [step('x')], [{ chain: [step('y'), step('z')], runs: [1] }]);
+    expect(pathText(childPath(node, node.children[0]!))).toBe('main.a: x > main.a: y > main.a: z');
+    const root = { ...node, path: [], chain: [step('every')] };
+    expect(pathText(childPath(root, root.children[0]!))).toBe(
+      'main.a: every > main.a: y > main.a: z',
+    );
+  });
+
+  it('says its numbers, or that it is not taken', () => {
+    const found = { runs: 6210, share: 0.621, low: 0.611, high: 0.6305 };
+    expect(interval(found)).toBe('62.1% (61.1–63.05)');
+    expect(described('p', found, chance(31, 100), 10_000)).toBe(
+      'p: step 62.1% (61.1–63.05), 6,210 of 10,000; here 31% (31–31)',
+    );
+    expect(described('p', chance(0, 100), chance(0, 100), 100)).toBe('p: not taken');
+    expect(described(null, null, chance(0, 100), 0)).toBe('not taken');
+    expect(tooltip('p', null, chance(0, 100), 0, 100)).toBe(
+      'p\nThis step: not taken\nGetting here: 0% (0–0), 0 of 100',
+    );
+  });
+});
+
+describe('lines opened again', () => {
+  const [a, b, c, d] = ['a', 'b', 'c', 'd'].map((way) => step(way)) as TreeStep[];
+  const open = (...paths: TreeStep[][]) => new Map(paths.map((p) => [pathText(p), p]));
+  const nodes = new Map<string, Opened>();
+  const node = (path: TreeStep[], children: Parameters<typeof opened>[2]) => {
+    nodes.set(pathText(path), opened(['p'], path, children));
+    return nodes.get(pathText(path))!;
+  };
+  const fetch = async (path: TreeStep[]) => nodes.get(pathText(path))!;
+
+  it('where a chain has split or grown, and not where it is gone', async () => {
+    const root = node([], [{ chain: [a!], runs: [100] }]);
+    node([a!], [{ chain: [b!], runs: [50] }]);
+    node([a!, b!], [{ chain: [c!], runs: [50], leaf: true }]);
+    // `a > b` was one line, which is now two; `d` is no longer taken.
+    const before = { ...CLOSED, open: open([a!, b!], [d!], [d!, a!]), selected: [a!, b!, c!] };
+    const found = await reopen(root, before, fetch);
+    expect([...found.view.open.keys()]).toEqual(['main.a: a', 'main.a: a > main.a: b']);
+    expect(found.lost).toBe(2);
+    expect(pathText(found.view.selected)).toBe('main.a: a > main.a: b > main.a: c');
+    // Now two lines are one.
+    const joined = opened(['p'], [], [{ chain: [a!, b!], runs: [100] }]);
+    const merged = await reopen(joined, { ...CLOSED, open: open([a!]) }, fetch);
+    expect([...merged.view.open.keys()]).toEqual(['main.a: a > main.a: b']);
+    expect(merged.lost).toBe(0);
+  });
+
+  it('lists the others that a line is among, and counts a leaf as lost', async () => {
+    const root = node([], [
+      { chain: [a!], runs: [90] },
+      { chain: [b!], runs: [5], shown: false, leaf: true },
+    ]);
+    const found = await reopen(root, { ...CLOSED, open: open([b!]), selected: [b!] }, fetch);
+    expect(found.lost).toBe(1);
+    expect(found.view.others.get('')).toBe(200);
+    expect(pathText(found.view.selected)).toBe('main.a: b');
+  });
+
+  it('are closed with all below them', () => {
+    const view = { ...CLOSED, open: open([a!], [a!, b!], [c!]), selected: [a!, b!, d!] };
+    const closed = close(view, [a!]);
+    expect([...closed.open.keys()]).toEqual(['main.a: c']);
+    expect(closed.selected).toEqual([a!]);
+  });
+});
+
+describe('the page', () => {
+  let jobs: Job[];
+  let asked: string[];
+  let answer: (path: string) => [number, unknown];
+  const overview = (policies: string[]) => ({
+    fingerprint: 'f',
+    name: 'Game',
+    errors: [],
+    policies,
+    metrics: [],
+    combos: null,
+    graphs: ['sub'],
+  });
+
+  let project: ReturnType<typeof overview>;
+
+  beforeEach(() => {
+    jobs = [];
+    asked = [];
+    project = overview(['a', 'b', 'c']);
+    answer = () => [410, { message: 'gone' }];
+    window.location.hash = '#/tree';
+    vi.stubGlobal('fetch', async (url: string) => {
+      asked.push(url);
+      const [status, body] = url.endsWith('/open')
+        ? answer(url)
+        : url === '/api/project'
+          ? [200, project]
+          : url === '/api/jobs'
+            ? [200, jobs]
+            : [200, jobs.find((job) => url === `/api/jobs/${job.id}`)];
+      return new Response(JSON.stringify(body), { status });
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    window.location.hash = '';
+  });
+
+  function show() {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <MantineProvider>
+        <QueryClientProvider client={client}>
+          <App />
+        </QueryClientProvider>
+      </MantineProvider>,
+    );
+  }
+
+  function made(policies: (string | null)[], root: Opened): Job {
+    const names = policies.filter((p) => p !== null);
+    return {
+      id: 1,
+      fingerprint: 'f',
+      request: { kind: 'tree', policies: names, seed: 1, campaign: 1, runs: 100, unfold: [] },
+      state: 'done',
+      done: 100,
+      total: 100,
+      seconds: 1,
+      message: null,
+      report: {
+        info: {
+          project: 'Game',
+          seed: 1,
+          runs: 100,
+          policies,
+          unfolded: [],
+          progress: null,
+        },
+        root,
+      },
+    };
+  }
+
+  const lines = () => screen.getAllByRole('treeitem').map((l) => l.getAttribute('aria-label'));
+
+  it('with no tree yet says so, and chooses the first policy', async () => {
+    show();
+    expect(await screen.findByText(/No tree has been made yet/)).toBeDefined();
+    await screen.findByRole('combobox', { name: 'Unfold' });
+    const chosen = document.querySelectorAll('.mantine-Pill-label');
+    expect([...chosen].map((pill) => pill.textContent)).toEqual(['a']);
+    expect(screen.queryByRole('textbox', { name: 'Runs per player' })).toBeNull();
+    expect(screen.queryByRole('tree')).toBeNull();
+  });
+
+  it('of one policy without a name has no legend', async () => {
+    project = overview([]);
+    jobs = [made([null], opened([null], [], [{ chain: [step('x')], runs: [100], leaf: true }]))];
+    show();
+    await screen.findByRole('tree');
+    expect(lines()).toEqual(['Start', 'main.a: x; step 100% (100–100), 100 of 100; here 100% (100–100)']);
+    expect(screen.queryByRole('list', { name: 'Policies' })).toBeNull();
+    const leaf = screen.getAllByRole('treeitem')[1]!;
+    expect(leaf.getAttribute('aria-expanded')).toBeNull();
+    expect(within(leaf).queryByRole('button', { name: 'Open' })).toBeNull();
+  });
+
+  it('of three policies shows each, one not taking a line, and the others', async () => {
+    const names = ['a', 'b', 'c'];
+    const root = opened(names, [], [
+      { chain: [step('x', 'sub')], runs: [90, 100, 0] },
+      { chain: [step('y')], runs: [6, 0, 60], shown: false, leaf: true },
+      { chain: [step('z')], runs: [4, 0, 40], shown: false, leaf: true },
+    ]);
+    jobs = [made(names, root)];
+    show();
+    await screen.findByRole('tree');
+    const legend = screen.getByRole('list', { name: 'Policies' });
+    expect(within(legend).getAllByRole('listitem').map((i) => i.textContent?.trim())).toEqual(names);
+    const [, first, others] = screen.getAllByRole('treeitem');
+    expect([...first!.querySelectorAll('.node-cell')].map((cell) => cell.textContent)).toEqual([
+      '90%90% of all',
+      '100%100% of all',
+      'not taken',
+    ]);
+    expect(within(first!).getByRole('button', { name: 'Unfold sub' })).toBeDefined();
+    expect(others!.getAttribute('aria-label')).toBe('2 others, a: 10%, b: 0%, c: 100%');
+    fireEvent.click(others!);
+    expect(lines()).toHaveLength(5);
+    expect(others!.getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('says that a tree is no longer kept, and shows nothing of it', async () => {
+    const root = opened(['a'], [], [{ chain: [step('x')], runs: [100] }]);
+    jobs = [made(['a'], root)];
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: 'Open' }));
+    expect(await screen.findByText('This tree is no longer kept. Make it again.')).toBeDefined();
+    expect(screen.queryByRole('tree')).toBeNull();
+    expect(screen.queryByText(/^Result:/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Make the tree' })).toBeDefined();
+  });
+
+  /** The text of each row of the body of a table of the side panel. */
+  const rowsOf = (name: string) =>
+    [...screen.getByRole('table', { name }).querySelectorAll('tbody tr')].map((row) =>
+      [...row.children].map((cell) => cell.textContent.trim()),
+    );
+
+  const measured = (policies: string[]) => {
+    const root = opened(policies, [], [{ chain: [step('x')], runs: policies.map(() => 100) }]);
+    for (const [i, policy] of root.policies.entries()) {
+      policy.follows!.outcomes = [{ outcome: 'win', runs: i, share: i / 100, low: 0, high: 1 }];
+      policy.state!.variables = [{ variable: 'v', spread: { kind: 'same', value: i + 1 } }];
+    }
+    root.gaps = policies.slice(1).map((policy) => ({
+      policy,
+      other: policies[0]!,
+      here: { difference: 0, low: 0, high: 0 },
+      win: { difference: 0.01, low: -0.01, high: 0.03 },
+      progress: null,
+    }));
+    return root;
+  };
+
+  it('has in its panel one column for one policy', async () => {
+    jobs = [made(['a'], measured(['a']))];
+    show();
+    await screen.findByRole('tree');
+    expect(rowsOf('How likely')).toEqual([['Getting here', '100% (100–100)100 of 100']]);
+    expect(rowsOf('Outcomes')).toEqual([['win', '0% (0 to 100)']]);
+    expect(rowsOf('Variables')).toEqual([['v', '1']]);
+    expect(screen.queryByRole('table', { name: 'Gaps between policies' })).toBeNull();
+  });
+
+  it('has in its panel a row for each of several policies', async () => {
+    jobs = [made(['a', 'b'], measured(['a', 'b']))];
+    show();
+    await screen.findByRole('tree');
+    expect(rowsOf('How likely')).toEqual([
+      ['Getting here'],
+      ['a', '100% (100–100)100 of 100'],
+      ['b', '100% (100–100)100 of 100'],
+    ]);
+    expect(rowsOf('Outcomes')).toEqual([
+      ['win'],
+      ['a', '0% (0 to 100)'],
+      ['b', '1% (0 to 100)'],
+    ]);
+    expect(rowsOf('Variables')).toEqual([['v'], ['a', '1'], ['b', '2']]);
+    expect(rowsOf('Gaps between policies')).toEqual([
+      ['b less a'],
+      ['Getting here, points', '0 (0 to 0)'],
+      ['Win, points', '+1 (-1 to +3)'],
+    ]);
+  });
+
+  it('opens a line by its path, once', async () => {
+    const root = opened(['a'], [], [{ chain: [step('x')], runs: [100] }]);
+    jobs = [made(['a'], root)];
+    const below = opened(['a'], [step('x')], [{ chain: [step('y')], runs: [100], leaf: true }]);
+    answer = () => [200, below];
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: 'Open' }));
+    await waitFor(() => expect(lines()).toHaveLength(3));
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(lines()).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Open' }));
+    expect(lines()).toHaveLength(3);
+    expect(asked.filter((url) => url.endsWith('/open'))).toHaveLength(1);
+  });
+});

@@ -5,7 +5,7 @@ a small graph of events. The tool simulates it many times, then shows the result
 as an explorable probability tree and as aggregate statistics.
 
 Status: **milestones 1 and 2 are done (steps 0 to 15). Milestone 3, the tree view, is
-planned: steps 16 to 20.**
+under way: steps 16 and 17 of 16 to 20 are done.**
 
 ## Principles
 
@@ -656,6 +656,25 @@ distribution of `balatro`'s `blinds_beaten`, counted from each path's beaten bli
 
 A node is opened from its parent's snapshots when they are kept, which is the usual case when
 a tree is opened a level at a time.
+
+**Step 17, measured.** The Tree page shows the numbers of `mcb tree --json`: the browser test
+compares every line it opens, and the side panel, with the command's output for the same
+settings, on `balatro` and `tower`. A policy keeps its colour, which comes from its place in the
+project's list, as others are chosen or dropped. When a tree is made again, with more runs,
+other policies or another graph unfolded, the lines that were open are opened again where they
+still occur. The panel's tables have a row for each policy under each number, so they never
+scroll sideways. A `call` with a single `next` is no step when folded, so it has no unfold button
+on its line: such a graph, as `balatro`'s `shop`, is unfolded from the settings. Times through the
+server, release build, `balatro` at 10,000 runs, folded, in seconds:
+
+| | One policy | All six |
+|---|---|---|
+| Making the tree | 0.07 to 0.19 | 0.61 |
+| Opening the start | 0.01 | 0.06 |
+| Opening a node 12 blinds deep, a level at a time: slowest open | 0.03 | 0.12 |
+| The same node, opened cold | 0.05 to 0.11 | 0.49 |
+
+Only one tree is kept in memory: the newest one made. A node is opened at most one at a time.
 
 **Not in milestone 3:** trees of campaigns, grouping runs by a formula, and editing.
 

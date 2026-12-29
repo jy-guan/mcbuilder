@@ -1,6 +1,14 @@
 :root,
 :root[data-mantine-color-scheme='light'] {
   --data: #257de0;
+  --series-1: #257de0;
+  --series-2: #f47230;
+  --series-3: #00b894;
+  --series-4: #f2a600;
+  --series-5: #ee7fac;
+  --series-6: #008a17;
+  --series-7: #6a4ce2;
+  --series-8: #ec4647;
   --quiet: #666666;
   --grid: #e7e7e7;
   --axis: #c2c2c2;
@@ -8,6 +16,14 @@
 
 :root[data-mantine-color-scheme='dark'] {
   --data: #338ced;
+  --series-1: #338ced;
+  --series-2: #e76624;
+  --series-3: #00a888;
+  --series-4: #d28e05;
+  --series-5: #e24d8b;
+  --series-6: #0aac23;
+  --series-7: #9887ef;
+  --series-8: #eb6263;
   --quiet: #9c9c9c;
   --grid: #303030;
   --axis: #474747;
@@ -732,5 +748,253 @@ table.counts tbody th {
 @container (max-width: 56rem) {
   .combos td[data-label='combo'] {
     grid-column: 1 / -1;
+  }
+}
+
+/* The Tree page. */
+
+.swatch {
+  display: inline-block;
+  width: 0.75rem;
+  height: 0.75rem;
+  border-radius: 3px;
+  background: var(--series);
+  vertical-align: -0.05rem;
+}
+
+.tree-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 30rem);
+  gap: 1.5rem;
+  align-items: start;
+}
+
+.outline {
+  font-size: 0.875rem;
+  border-top: 1px solid var(--grid);
+}
+
+/* The cells are all as wide, so they stand in columns. Where they do not fit
+   beside the chains, those of every line go below. */
+.node-row {
+  --indent: 0.6rem;
+  --levels: min(var(--level, 0), 24);
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 0.5rem;
+  padding: 0.25rem;
+  border-bottom: 1px solid var(--grid);
+  cursor: pointer;
+}
+
+/* A line down each level above, which joins a line to what it is under. */
+.node-row::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: -1px;
+  left: 0.5rem;
+  width: calc(var(--levels) * var(--indent));
+  background: repeating-linear-gradient(
+    to right,
+    var(--axis) 0 1px,
+    transparent 1px var(--indent)
+  );
+  pointer-events: none;
+}
+
+.node-row:hover,
+.node-row[aria-selected='true'] {
+  background: var(--mantine-color-default-hover);
+}
+
+.node-row[aria-selected='true'] {
+  box-shadow: inset 2px 0 var(--mantine-color-text);
+}
+
+.node-row:focus-visible {
+  outline: 2px solid var(--mantine-color-text);
+  outline-offset: -2px;
+}
+
+.node-label {
+  display: flex;
+  align-items: baseline;
+  /* The indent is beside the room for the text, which deep lines keep. */
+  flex: 1 1 calc(16rem + var(--levels) * var(--indent));
+  min-width: 0;
+  padding-left: calc(var(--levels) * var(--indent));
+  overflow-wrap: anywhere;
+}
+
+.chain {
+  min-width: 0;
+}
+
+.node-row button {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.chevron {
+  flex: none;
+  width: 1.1rem;
+  text-align: left;
+}
+
+.node-row button.small {
+  color: var(--quiet);
+  text-decoration: underline;
+}
+
+.node-row button.unfold {
+  margin-left: 0.6rem;
+}
+
+.node-cells {
+  display: flex;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+
+.node-cell {
+  display: flex;
+  flex-direction: column;
+  width: 7.25rem;
+  padding-right: 0.5rem;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.node-share {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.node-track {
+  flex: none;
+  width: 2.75rem;
+  height: 8px;
+  border-left: 1px solid var(--axis);
+  background: var(--grid);
+}
+
+.node-bar {
+  display: block;
+  height: 100%;
+  background: var(--series);
+  border-radius: 0 4px 4px 0;
+}
+
+.node-note {
+  color: var(--quiet);
+  font-size: 0.75rem;
+}
+
+.node-panel {
+  position: sticky;
+  top: 0.5rem;
+  max-height: calc(100vh - 1rem);
+  overflow: auto;
+  min-width: 0;
+  font-size: 0.875rem;
+}
+
+.node-panel h2 {
+  margin-top: 0;
+}
+
+/* Never wider than the panel, so that nothing scrolls sideways. */
+.node-panel table {
+  width: 100%;
+  table-layout: fixed;
+  margin-bottom: 0.75rem;
+}
+
+.node-panel col.first {
+  width: 42%;
+}
+
+.node-panel th,
+.node-panel table.numbers td,
+.node-panel table.numbers th {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.node-panel th {
+  font-weight: normal;
+  text-align: left;
+  vertical-align: top;
+}
+
+.node-panel tr.group th {
+  font-weight: 600;
+  padding-bottom: 0.15rem;
+}
+
+.node-panel thead th {
+  font-weight: 600;
+  vertical-align: bottom;
+}
+
+.node-panel .bounds {
+  display: block;
+  color: var(--quiet);
+}
+
+.path {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.35rem;
+}
+
+.path pre {
+  align-self: stretch;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (width < 900px) {
+  .tree-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .node-panel {
+    position: static;
+    max-height: none;
+  }
+}
+
+@media (width < 36em) {
+  .node-row {
+    --indent: 0.5rem;
+    --levels: min(var(--level, 0), 16);
+  }
+
+  .node-label {
+    flex-basis: calc(12rem + var(--levels) * var(--indent));
+  }
+
+  .node-cell {
+    width: 5.75rem;
+    padding-right: 0.35rem;
+  }
+
+  .node-track {
+    width: 1.75rem;
+  }
+
+  .node-note {
+    display: none;
   }
 }

@@ -1,4 +1,12 @@
-import type { ErrorBody, Job, JobRequest, ProjectMistake, ProjectOverview } from './types.ts';
+import type {
+  ErrorBody,
+  Job,
+  JobRequest,
+  Opened,
+  PathStep,
+  ProjectMistake,
+  ProjectOverview,
+} from './types.ts';
 
 /** Why a request gave nothing. A status of 0 means that no server answered. */
 export class ApiError extends Error {
@@ -38,9 +46,14 @@ export const getProject = () => request<ProjectOverview>('/api/project');
 export const getJobs = () => request<Job[]>('/api/jobs');
 export const getJob = (id: number) => request<Job>(`/api/jobs/${id}`);
 export const cancelJob = (id: number) => request<Job>(`/api/jobs/${id}`, { method: 'DELETE' });
-export const startJob = (body: JobRequest) =>
-  request<Job>('/api/jobs', {
+const post = <T>(path: string, body: unknown) =>
+  request<T>(path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
+  });
+export const startJob = (body: JobRequest) => post<Job>('/api/jobs', body);
+export const openNode = (id: number, path: PathStep[]) =>
+  post<Opened>(`/api/jobs/${id}/open`, {
+    path: path.map(({ node, way }) => ({ node, way })),
   });

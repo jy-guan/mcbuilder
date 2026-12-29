@@ -2,6 +2,7 @@
 
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::Path;
+use std::sync::Arc;
 
 use mcbuilder_engine::Registry;
 use mcbuilder_engine::report::{
@@ -129,6 +130,7 @@ pub(crate) fn tree(registry: &Registry, folder: &Path, options: &TreeOptions) ->
         }
         false
     };
+    let game = Arc::new(game);
     let progress = Progress::new("runs", Some(total));
     let tree = game.tree(settings, |runs| progress.add(runs));
     progress.finish();

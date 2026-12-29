@@ -3,17 +3,22 @@
 mod common;
 
 use std::num::{NonZeroU64, NonZeroUsize};
+use std::sync::Arc;
 
-use mcbuilder_engine::Registry;
 use mcbuilder_engine::model::Scalar;
 use mcbuilder_engine::module::{EffectCall, Input, Module, Use};
-use mcbuilder_engine::report::{Chance, Opened, Spread, Tree, TreeError, TreeSettings, TreeStep};
+use mcbuilder_engine::report::{
+    Chance, Difference, Opened, Spread, Tree, TreeError, TreeSettings, TreeStep,
+};
 use mcbuilder_engine::runtime::{Game, PolicyId};
+use mcbuilder_engine::{Registry, load};
 
-use crate::common::{Small, X, all_policies, build, ends_add_up, example, leaves, nested, tree};
+use crate::common::{
+    Small, X, all_policies, build, close, ends_add_up, example, leaves, nested, tree,
+};
 
-fn built(name: &str) -> Game {
-    build(&example(name).into_project().unwrap())
+fn built(name: &str) -> Arc<Game> {
+    Arc::new(build(&example(name).into_project().unwrap()))
 }
 
 fn path(text: &str) -> Vec<TreeStep> {
@@ -212,7 +217,7 @@ impl Module for Roll {
 }
 
 /// Every full path of a game without policies.
-fn paths(game: &Game) -> Vec<String> {
+fn paths(game: &Arc<Game>) -> Vec<String> {
     let tree = tree(game, 200, &[]);
     let mut paths: Vec<String> = leaves(&tree).iter().map(|leaf| text(&leaf.0)).collect();
     paths.sort();
@@ -230,7 +235,7 @@ fn a_draw_is_the_set_of_its_items_in_the_order_of_their_names() {
 ",
         ..Small::default()
     };
-    let game = small.build();
+    let game = Arc::new(small.build());
     assert_eq!(
         paths(&game),
         ["main.a: ant, mid, zed > main.b: nothing > main.c: end"]
@@ -266,7 +271,7 @@ fn checks_picks_and_ends_are_named_and_effects_are_not_steps() {
 ",
         ..Small::default()
     };
-    let game = small.build_with(&registry);
+    let game = Arc::new(small.build_with(&registry));
     assert_eq!(
         paths(&game),
         [
@@ -294,7 +299,7 @@ fn checks_picks_and_ends_are_named_and_effects_are_not_steps() {
 
 #[test]
 fn a_folded_call_is_one_step_and_an_unfolded_one_shows_its_own() {
-    let game = build(&nested());
+    let game = Arc::new(build(&nested()));
     assert_eq!(
         paths(&game),
         ["main.a: even > main.c: even", "main.a: odd > main.b: odd"]
@@ -320,7 +325,7 @@ fn a_folded_call_is_one_step_and_an_unfolded_one_shows_its_own() {
 }
 
 /// Ten outcomes, each as likely, then an end.
-fn ten() -> Game {
+fn ten() -> Arc<Game> {
     let outcomes: Vec<String> = (0..10)
         .map(|i| format!("o{i}: {{ weight: 1, next: z }}"))
         .collect();
@@ -328,10 +333,10 @@ fn ten() -> Game {
         "  a: {{ type: chance, outcomes: {{ {} }} }}\n  z: {{ type: end }}\n",
         outcomes.join(", ")
     );
-    common::game(X, &nodes)
+    Arc::new(common::game(X, &nodes))
 }
 
-fn shown(game: &Game, cover: f64, most: usize) -> (usize, Opened) {
+fn shown(game: &Arc<Game>, cover: f64, most: usize) -> (usize, Opened) {
     let settings = TreeSettings {
         cover,
         most,
@@ -393,7 +398,7 @@ q: { type: weighted, scores: { main.a: { zeta: \"0\", alpha: \"1\" } } }
 ",
         ..Small::default()
     };
-    let game = small.build();
+    let game = Arc::new(small.build());
     let tree = tree(&game, 100, &[]);
     let root = open(&tree, "");
     assert_eq!(
@@ -463,7 +468,7 @@ fn a_failed_run_gives_no_tree() {
   b: { type: effect, do: [{ set: x, to: \"1 / x\" }], next: c }
   c: { type: end }
 ";
-    let game = common::game(X, nodes);
+    let game = Arc::new(common::game(X, nodes));
     let settings = TreeSettings::new(vec![None::<PolicyId>]);
     let error = game.tree(settings, |_| {}).err().unwrap();
     let report = game.report(&common::plan(None, 1, 10_000, 1), |_| {});
@@ -471,4 +476,213 @@ fn a_failed_run_gives_no_tree() {
         panic!("{error}");
     };
     assert_eq!(error.error, report.unwrap_err());
+}
+
+#[test]
+fn a_folded_call_says_which_graph_it_would_unfold() {
+    let game = built("tower");
+    // All but the start graph, which is never folded.
+    assert_eq!(game.unfoldable(), ["fight", "shop"]);
+    let tree = tree(&game, 100, &[]);
+    let root = open(&tree, "");
+    for child in &root.children {
+        for step in &child.chain {
+            let graph = (step.node == "climb.fight").then_some("fight");
+            assert_eq!(step.graph.as_deref(), graph, "{step}");
+        }
+    }
+    assert!(root.children.iter().any(|c| c.chain[0].graph.is_some()));
+    // Paths are matched by node and way alone.
+    let written = path("climb.fight: cleared");
+    assert_eq!(written[0].graph, None);
+    let asked = open(&tree, "climb.fight: cleared");
+    assert_eq!(asked.path, written);
+    assert_eq!(asked.path[0].graph.as_deref(), Some("fight"));
+}
+
+/// After `l`, `sure` goes up and `either` goes either way; up wins with `x` 2,
+/// down loses with 1. After `r`, neither has a say, and `x` stays 0.
+fn gapped(signals: &str) -> Arc<Game> {
+    let game = format!(
+        "version: 1\nstart: main\n{signals}include: {{ state: state.yaml, graphs: main.yaml, \
+         policies: policies.yaml, metrics: metrics.yaml }}\n"
+    );
+    let nodes =
+        "  a: { type: chance, outcomes: { l: { weight: 1, next: b }, r: { weight: 1, next: c } } }
+  b:
+    type: choice
+    options:
+      up: { next: won, do: [{ set: x, to: 2 }] }
+      down: { next: lost, do: [{ set: x, to: 1 }] }
+  c: { type: chance, outcomes: { hit: { weight: 1, next: won }, miss: { weight: 3, next: lost } } }
+  won: { type: end, outcome: win }
+  lost: { type: end, outcome: loss }
+";
+    let loaded = load(&Registry::default(), |file| {
+        Ok(match file {
+            "game.yaml" => game.clone(),
+            "state.yaml" => format!("variables:\n{X}"),
+            "policies.yaml" => {
+                "sure: { type: weighted, scores: { main.b: { up: \"1\", down: \"0\" } } }
+either: { type: random }
+"
+                .to_string()
+            }
+            "metrics.yaml" => "done: { value: \"x\", at: run_end }\n".to_string(),
+            _ => common::main_graph(nodes),
+        })
+    });
+    Arc::new(build(&loaded.into_project().unwrap()))
+}
+
+/// The 95% interval of a share, as Wilson gives it.
+fn wilson(share: f64, of: f64) -> (f64, f64) {
+    let z = 1.959963984540054_f64;
+    let scale = 1.0 + z * z / of;
+    let centre = (share + z * z / (2.0 * of)) / scale;
+    let half = z * (share * (1.0 - share) / of + z * z / (4.0 * of * of)).sqrt() / scale;
+    let low = if share == 0.0 { 0.0 } else { centre - half };
+    let high = if share == 1.0 { 1.0 } else { centre + half };
+    (low, high)
+}
+
+/// Compares a gap in shares with Newcombe's interval worked out here, of the
+/// runs `a` of `of_a` less the runs `b` of `of_b`, alike by `phi`.
+#[track_caller]
+fn newcombe_of(found: Option<Difference>, (a, of_a): (u64, u64), (b, of_b): (u64, u64), phi: f64) {
+    let (p1, p2) = (a as f64 / of_a as f64, b as f64 / of_b as f64);
+    let ((l1, u1), (l2, u2)) = (wilson(p1, of_a as f64), wilson(p2, of_b as f64));
+    let root = |x: f64, y: f64| (x * x - 2.0 * phi * x * y + y * y).max(0.0).sqrt();
+    let found = found.expect("a gap");
+    close(found.difference, p1 - p2);
+    close(
+        found.low.unwrap(),
+        (p1 - p2 - root(p1 - l1, u2 - p2)).max(-1.0),
+    );
+    close(
+        found.high.unwrap(),
+        (p1 - p2 + root(u1 - p1, p2 - l2)).min(1.0),
+    );
+}
+
+/// The mean of values given as how many runs have each, and the variance of
+/// that estimate.
+fn estimate(values: &[(f64, u64)]) -> (f64, f64) {
+    let n: u64 = values.iter().map(|v| v.1).sum();
+    let mean = values.iter().map(|&(v, k)| v * k as f64).sum::<f64>() / n as f64;
+    let squares: f64 = values
+        .iter()
+        .map(|&(v, k)| (v - mean) * (v - mean) * k as f64)
+        .sum();
+    (mean, squares / (n - 1) as f64 / n as f64)
+}
+
+/// The same for the gap in `progress`, from each side's mean and variance.
+#[track_caller]
+fn means_of(found: Option<Difference>, (m1, v1): (f64, f64), (m2, v2): (f64, f64)) {
+    let half = 1.959963984540054 * (v1 + v2).sqrt();
+    let found = found.expect("a gap");
+    close(found.difference, m1 - m2);
+    close(found.low.unwrap(), m1 - m2 - half);
+    close(found.high.unwrap(), m1 - m2 + half);
+}
+
+#[test]
+fn gaps_are_those_worked_out_by_hand() {
+    let game = gapped("signals: { win: win, progress: done }\n");
+    let (sure, either) = (game.policy("sure"), game.policy("either"));
+    let settings = TreeSettings {
+        runs: NonZeroU64::new(1000).unwrap(),
+        ..TreeSettings::new(vec![either, sure])
+    };
+    let tree = game.tree(settings, |_| {}).unwrap();
+    assert_eq!(tree.info().progress.as_deref(), Some("done"));
+    let n = 1000;
+    let runs = |at: &str, policy: usize| open(&tree, at).policies[policy].here.runs;
+    // Both take the same way out of `a`.
+    let l = runs("main.a: l", 0);
+    assert_eq!(l, runs("main.a: l", 1));
+    let hit = runs("main.a: r > main.c: hit > main.won: win", 0);
+    let up = runs("main.a: l > main.b: up > main.won: win", 0);
+    assert!(0 < up && up < l && l < n && hit > 0);
+    let r = n - l;
+    let x = [
+        [(2.0, up), (1.0, l - up), (0.0, r)],
+        [(2.0, l), (1.0, 0), (0.0, r)],
+    ];
+
+    let root = open(&tree, "");
+    let [gap] = &root.gaps[..] else {
+        panic!("{:?}", root.gaps);
+    };
+    // The second less the first.
+    assert_eq!(gap.policy.as_deref(), Some("sure"));
+    assert_eq!(gap.other.as_deref(), Some("either"));
+    let nothing = Difference {
+        difference: 0.0,
+        low: Some(0.0),
+        high: Some(0.0),
+    };
+    assert_eq!(gap.here, Some(nothing.clone()));
+    newcombe_of(gap.win.clone(), (l + hit, n), (up + hit, n), 0.0);
+    means_of(gap.progress.clone(), estimate(&x[1]), estimate(&x[0]));
+
+    // Where `either` gets to is part of where `sure` does.
+    let gap = open(&tree, "main.a: l > main.b: up > main.won: win").gaps;
+    let (a, b) = (l as f64, up as f64);
+    let whole = n as f64;
+    let phi = (b * whole - a * b) / (a * (whole - a) * b * (whole - b)).sqrt();
+    assert!(phi > 0.0 && phi < 1.0);
+    newcombe_of(gap[0].here.clone(), (l, n), (up, n), phi);
+    newcombe_of(gap[0].win.clone(), (l, l), (up, up), 0.0);
+    assert_eq!(gap[0].progress, Some(nothing));
+
+    // Only `either` goes down, so there is nothing to say of what follows.
+    let down = open(&tree, "main.a: l > main.b: down > main.lost: loss").gaps;
+    newcombe_of(down[0].here.clone(), (0, n), (l - up, n), 0.0);
+    assert_eq!((&down[0].win, &down[0].progress), (&None, &None));
+}
+
+#[test]
+fn gaps_are_empty_where_there_is_nothing_to_compare() {
+    let game = gapped("signals: { win: win, progress: done }\n");
+    let either = game.policy("either");
+    let build = |game: &Arc<Game>, policies, runs| {
+        let settings = TreeSettings {
+            runs: NonZeroU64::new(runs).unwrap(),
+            ..TreeSettings::new(policies)
+        };
+        game.tree(settings, |_| {}).unwrap()
+    };
+    // The same player twice.
+    let tree = build(&game, vec![either, either], 500);
+    for at in [
+        "",
+        "main.a: l",
+        "main.a: l > main.b: up > main.won: win",
+        "main.a: r",
+    ] {
+        let gap = &open(&tree, at).gaps[0];
+        let here = gap.here.as_ref().unwrap();
+        assert_eq!(
+            (here.difference, here.low, here.high),
+            (0.0, Some(0.0), Some(0.0))
+        );
+        assert_eq!(gap.win.as_ref().unwrap().difference, 0.0);
+        assert_eq!(gap.progress.as_ref().unwrap().difference, 0.0);
+    }
+    // One player has nobody to differ from.
+    assert!(open(&build(&game, vec![either], 100), "").gaps.is_empty());
+    // One run says nothing of the spread of a mean.
+    let gap = open(&build(&game, vec![either, either], 1), "")
+        .gaps
+        .remove(0);
+    let progress = gap.progress.unwrap();
+    assert_eq!((progress.low, progress.high), (None, None));
+
+    let game = gapped("");
+    let both = vec![game.policy("either"), game.policy("sure")];
+    let gap = open(&build(&game, both, 100), "").gaps.remove(0);
+    assert!(gap.here.is_some());
+    assert_eq!((gap.win, gap.progress), (None, None));
 }

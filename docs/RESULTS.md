@@ -257,9 +257,25 @@ until, for every policy, those shown hold 90% of the node's runs, eight at most 
 A single child left over is shown too, rather than counted as one other.
 The rest are counted on a line such as `12 others: 4.0%, 3.1%`, one share for each policy.
 
+**Gaps.** With several policies, each one after the first is compared with the first at the
+opened node, on a line under what follows such as `informed less random: win points +9 [...],
+floor_reached +0.3 [...], here points 0 [0, 0]`: its number minus the first's, with a 95%
+interval.
+
+- `here` is the chance of getting to the node. The policies play the same run numbers, so it is
+  Newcombe's interval for paired shares, with the correlation over all run numbers of getting
+  there under one and under the other. If exactly the same runs get there under both, as at the
+  start, the gap is 0 with no width.
+- `win` and the `progress` signal are over the runs that are at the node. Those differ between
+  policies, so they are treated as independent: Newcombe's interval for `win`, and for
+  `progress` the normal interval of a difference of two means, which needs two runs on each
+  side. There are none if a policy has no run there, or without the signal.
+
 The JSON has `project`, `seed`, `runs`, `policies`, `unfolded` and `node`. A node has `path`,
 `chain` (at the start only), `policies`, `children` (all of them, each with `chain`, `leaf`,
-`shown`, its own `policies` and, if it was opened, `node`) and `others`.
+`shown`, its own `policies` and, if it was opened, `node`), `others` and `gaps`. `progress` names
+the metric of the `progress` signal. A step of a folded `call` also has `graph`, the one that
+`--unfold` would take.
 
 ### How accurate it is
 

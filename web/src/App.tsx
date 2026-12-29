@@ -1,20 +1,22 @@
-import { Alert } from '@mantine/core';
+import { Alert, Button } from '@mantine/core';
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { ApiError, getProject } from './api/client.ts';
 import type { Job, JobKind, ProjectMistake } from './api/types.ts';
 import { Header } from './components/Header.tsx';
 import { Running, SettingsRow } from './components/SettingsRow.tsx';
 import { TipProvider } from './components/Tip.tsx';
 import * as format from './lib/format.ts';
-import { combosReport, optionsReport, runReport } from './lib/model.ts';
+import { combosReport, optionsReport, runReport, treeReport } from './lib/model.ts';
 import { check, chosenOf, DEFAULTS, formOf, type Form } from './lib/settings.ts';
 import { useJobs, type Trouble } from './lib/useJobs.ts';
+import { SLOTS } from './lib/tree.ts';
 import { useView } from './lib/useView.ts';
 import { Choices } from './pages/Choices.tsx';
 import { Combos, NoCombos } from './pages/Combos.tsx';
 import { Metrics } from './pages/Metrics.tsx';
 import { Overview } from './pages/Overview.tsx';
+import { Tree, useTreeState } from './pages/Tree.tsx';
 
 export function App() {
   const { view, show } = useView();
@@ -26,17 +28,29 @@ export function App() {
   });
   const jobs = useJobs();
   const [typed, setTyped] = useState<Form | null>(null);
+  const treeState = useTreeState();
 
   const choices = view.page === 'choices';
   const combos = view.page === 'combos';
-  const kind: JobKind = choices ? 'options' : combos ? 'combos' : 'run';
+  const trees = view.page === 'tree';
+  const kind: JobKind = choices ? 'options' : combos ? 'combos' : trees ? 'tree' : 'run';
   const form = typed ?? (jobs.found ? formOf(jobs.found) : DEFAULTS);
   const names = project.data?.policies ?? [];
-  const chosen = view.policies ?? (jobs.found ? chosenOf(jobs.found.last.policies, names) : []);
+  // The tree starts with one policy, unless one was made or the address says.
+  const last = trees ? jobs.found?.tree : jobs.found?.other;
+  const chosen =
+    view.policies ??
+    (last ? chosenOf(last.policies, names) : trees ? names.slice(0, 1) : []);
+  const graphs = project.data?.graphs ?? [];
+  const unfold = view.unfold ?? jobs.found?.tree?.unfold ?? [];
+  const tooMany = trees && (chosen.length || names.length) > SLOTS;
   const ranking = project.data?.combos;
   // The one chosen, while the project still has it.
   const measure = ranking?.measures.includes(form.measure) ? form.measure : ranking?.measure;
-  const checked = check(form, chosen, kind, measure);
+  // In the project's order, which the tree shows them in.
+  const place = (name: string) => names.indexOf(name);
+  const ordered = trees ? [...chosen].sort((a, b) => place(a) - place(b)) : chosen;
+  const checked = check(form, ordered, kind, measure, unfold);
   const mistakes = project.data?.errors ?? [];
   // Mistakes hide the block, so it is not said to be missing then.
   const noBlock =
@@ -51,12 +65,15 @@ export function App() {
   const report = runReport(jobs.shown.run);
   const tested = optionsReport(jobs.shown.options);
   const ranked = combosReport(jobs.shown.combos);
+  const tree = treeReport(jobs.shown.tree);
   // Before any test, the Choices page shows the counts of a run.
   const used = choices
     ? (jobs.shown.options ?? jobs.shown.run)
     : combos
       ? jobs.shown.combos
-      : jobs.shown.run;
+      : trees
+        ? jobs.shown.tree
+        : jobs.shown.run;
   const stale =
     used !== undefined &&
     project.data !== undefined &&
@@ -67,11 +84,52 @@ export function App() {
       ? used !== undefined
       : jobs.trouble?.job === kind && jobs.shown[kind] !== undefined;
   const running = jobs.runningKind !== null;
+  const canRun =
+    !running &&
+    !tooMany &&
+    project.data !== undefined &&
+    !project.error &&
+    jobs.found !== undefined &&
+    !jobs.starting;
+  // The same tree with ten times the runs.
+  const more =
+    used?.request.kind === 'tree' && used.request.runs * 10 <= MOST_TREE_RUNS
+      ? used.request.runs * 10
+      : null;
+  const gone = trees && tree !== null && treeState.isGone(jobs.shown.tree);
   const progress = running ? (
     <Running job={jobs.running ?? undefined} onCancel={jobs.cancel} />
   ) : null;
 
   const page = () => {
+    if (trees) {
+      return (
+        <>
+          {jobs.found !== undefined && !tree && !running && (
+            <p>
+              No tree has been made yet. Choose the settings and press Make the tree: it shows the
+              paths that runs take, to be opened a step at a time.
+            </p>
+          )}
+          {tree && (
+            <Tree
+              job={jobs.shown.tree!}
+              report={tree}
+              names={names}
+              chosen={chosen}
+              state={treeState}
+              onUnfold={(graph) => {
+                const next = [...new Set([...unfold, graph])];
+                show({ unfold: next }, true);
+                if (checked.request && canRun) {
+                  void jobs.start({ ...checked.request, unfold: next });
+                }
+              }}
+            />
+          )}
+        </>
+      );
+    }
     if (combos) {
       return (
         <>
@@ -154,14 +212,12 @@ export function App() {
               measures={ranking?.measures ?? []}
               measure={measure ?? ''}
               onChoose={(policies) => show({ policies }, true)}
-              canRun={
-                !running &&
-                checked.request !== null &&
-                project.data !== undefined &&
-                !project.error &&
-                jobs.found !== undefined &&
-                !jobs.starting
-              }
+              mostPolicies={trees && names.length > SLOTS ? SLOTS : undefined}
+              policiesError={tooMany ? `Choose at most ${SLOTS} policies` : undefined}
+              graphs={graphs}
+              unfold={unfold}
+              onUnfold={(graphs) => show({ unfold: graphs }, true)}
+              canRun={canRun && checked.request !== null}
               onRun={() => checked.request && void jobs.start(checked.request)}
               running={progress}
             />
@@ -173,8 +229,23 @@ export function App() {
             </p>
           )}
           {jobs.trouble && <TroubleNote trouble={jobs.trouble} kept={kept} />}
-          {used && (
-            <Used job={used} stale={stale} previous={jobs.runningKind === used.request.kind} />
+          {used && !gone && (
+            <Used job={used} stale={stale} previous={jobs.runningKind === used.request.kind}>
+              {used.request.kind === 'tree' && more !== null && (
+                <Button
+                  variant="default"
+                  size="compact-sm"
+                  title={`Make the same tree with ${format.count(more)} runs`}
+                  disabled={!canRun || mistakes.length > 0}
+                  onClick={() => {
+                    setTyped({ ...form, treeRuns: String(more) });
+                    void jobs.start({ ...used.request, runs: more });
+                  }}
+                >
+                  More runs
+                </Button>
+              )}
+            </Used>
           )}
           {page()}
         </main>
@@ -205,7 +276,11 @@ const LAST: Record<JobKind, string> = {
   run: 'run',
   options: 'test of the options',
   combos: 'ranking of the combos',
+  tree: 'tree',
 };
+
+/** The most runs that a tree can keep. */
+const MOST_TREE_RUNS = 2 ** 32 - 1;
 
 function TroubleNote({ trouble, kept }: { trouble: Trouble; kept: boolean }) {
   const before = kept ? ' The result below is from before.' : '';
@@ -242,15 +317,27 @@ function TroubleNote({ trouble, kept }: { trouble: Trouble; kept: boolean }) {
 }
 
 /** Which settings the result shown used. */
-function Used({ job, stale, previous }: { job: Job; stale: boolean; previous: boolean }) {
-  const { runs, campaign, seed, policies } = job.request;
+function Used({
+  job,
+  stale,
+  previous,
+  children,
+}: {
+  job: Job;
+  stale: boolean;
+  previous: boolean;
+  children?: ReactNode;
+}) {
+  const { runs, campaign, seed, policies, unfold = [] } = job.request;
   return (
     <div className="used">
       <p className="quiet">
         {previous ? 'Previous result, while a new one is worked out: ' : 'Result: '}
         {format.count(runs)} runs{policies.length > 1 ? ' of each policy' : ''}
         {campaign > 1 ? `, campaigns of ${format.count(campaign)}` : ''}, seed {seed}
-        {policies.length > 0 ? `, ${policies.join(', ')}` : ''} · took {format.seconds(job.seconds)}
+        {policies.length > 0 ? `, ${policies.join(', ')}` : ''}
+        {unfold.length > 0 ? `, unfolded ${unfold.join(', ')}` : ''} · took{' '}
+        {format.seconds(job.seconds)} {children}
       </p>
       {stale && (
         <Alert color="yellow" role="status">

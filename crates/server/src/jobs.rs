@@ -2,6 +2,7 @@
 
 use std::any::Any;
 use std::collections::VecDeque;
+use std::num::NonZeroU64;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -9,7 +10,9 @@ use std::thread;
 use std::time::Instant;
 
 use mcbuilder_engine::Game;
-use mcbuilder_engine::report::{ComboSettings, CombosReport, OptionsReport, Report};
+use mcbuilder_engine::report::{
+    ComboSettings, CombosReport, Opened, OptionsReport, Report, Tree, TreeInfo, TreeSettings,
+};
 use mcbuilder_engine::runtime::{Observer, Plan, PolicyId};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
@@ -28,6 +31,8 @@ pub(crate) enum Kind {
     Options,
     /// What `mcb combos` reports.
     Combos,
+    /// The start of the tree of `mcb tree`, whose other nodes are then opened.
+    Tree,
 }
 
 /// The report of a job, as its kind has it.
@@ -39,6 +44,14 @@ pub(crate) enum Made {
     Run(Report),
     Options(OptionsReport),
     Combos(CombosReport),
+    Tree(TreeReport),
+}
+
+#[derive(Serialize)]
+#[cfg_attr(any(test, feature = "ts"), derive(ts_rs::TS))]
+pub(crate) struct TreeReport {
+    pub info: TreeInfo,
+    pub root: Opened,
 }
 
 /// What a job was asked to do, with everything filled in.
@@ -62,6 +75,10 @@ pub(crate) struct Settings {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(any(test, feature = "ts"), ts(optional))]
     pub measure: Option<String>,
+    /// Only for trees.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(any(test, feature = "ts"), ts(optional))]
+    pub unfold: Option<Vec<String>>,
 }
 
 /// A job that is ready to start.
@@ -72,7 +89,7 @@ pub(crate) struct Work {
     pub total: u64,
     /// For combos only.
     pub combos: Option<ComboSettings>,
-    pub game: Game,
+    pub game: Arc<Game>,
     pub plan: Plan,
     pub policies: Vec<Option<PolicyId>>,
 }
@@ -81,12 +98,22 @@ pub(crate) struct Work {
 #[derive(Default)]
 pub(crate) struct Jobs {
     list: Mutex<List>,
+    tree: Kept,
 }
 
 #[derive(Default)]
 struct List {
     last_id: u64,
     jobs: VecDeque<Arc<Job>>,
+}
+
+/// The tree of the newest tree job that finished, and that job's number. No
+/// other tree is kept.
+type Kept = Arc<Mutex<Option<(u64, Arc<Tree>)>>>;
+
+// Nothing that can panic is done while it is locked.
+fn held(kept: &Kept) -> MutexGuard<'_, Option<(u64, Arc<Tree>)>> {
+    kept.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Jobs {
@@ -112,6 +139,7 @@ impl Jobs {
                 done: AtomicU64::new(0),
                 cancelled: AtomicBool::new(false),
                 end: watch::Sender::new(None),
+                tree: Arc::clone(&self.tree),
             });
             list.jobs.push_front(Arc::clone(&job));
             list.jobs.truncate(KEPT);
@@ -126,13 +154,21 @@ impl Jobs {
                 worker.work(kind, &work.game, &work.plan, &work.policies, combos)
             });
         if let Err(error) = spawned {
-            job.finish(Outcome::Failed(format!("cannot start a thread: {error}")));
+            let message = format!("cannot start a thread: {error}");
+            job.finish(Outcome::Failed(message), None);
         }
         Some(job)
     }
 
     pub fn find(&self, id: u64) -> Option<Arc<Job>> {
         self.lock().jobs.iter().find(|job| job.id == id).cloned()
+    }
+
+    /// The tree of job `id`, if it is still kept.
+    pub fn tree(&self, id: u64) -> Option<Arc<Tree>> {
+        let tree = held(&self.tree);
+        let found = tree.as_ref().filter(|(of, _)| *of == id);
+        found.map(|(_, tree)| Arc::clone(tree))
     }
 
     pub fn all(&self) -> Vec<Arc<Job>> {
@@ -152,6 +188,8 @@ pub(crate) struct Job {
     cancelled: AtomicBool,
     /// `None` while it is running.
     end: watch::Sender<Option<End>>,
+    /// Where the tree goes, of a job that makes one.
+    tree: Kept,
 }
 
 struct End {
@@ -172,6 +210,18 @@ impl Observer for &Job {
 
     fn stopped(&self) -> bool {
         self.cancelled.load(Ordering::Relaxed)
+    }
+}
+
+/// Stops what is being done for a job when it is cancelled, without counting
+/// it as progress.
+struct Uncounted<'a>(&'a Job);
+
+impl Observer for Uncounted<'_> {
+    fn progress(&self, _: u64) {}
+
+    fn stopped(&self) -> bool {
+        Observer::stopped(&self.0)
     }
 }
 
@@ -199,18 +249,27 @@ pub(crate) struct View<'a> {
 }
 
 impl Job {
-    fn is_running(&self) -> bool {
+    pub fn is_running(&self) -> bool {
         self.end.borrow().is_none()
+    }
+
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    pub fn kind(&self) -> Kind {
+        self.settings.kind
     }
 
     fn work(
         &self,
         kind: Kind,
-        game: &Game,
+        game: &Arc<Game>,
         plan: &Plan,
         policies: &[Option<PolicyId>],
         combos: Option<&ComboSettings>,
     ) {
+        let mut made_tree = None;
         // Custom modules may panic. Nothing that was being worked on is used
         // again, so it does not matter what state a panic left it in.
         let report = panic::catch_unwind(AssertUnwindSafe(|| match kind {
@@ -227,23 +286,58 @@ impl Job {
                 let report = game.combos_report(plan, policies, settings, self);
                 report.map(Made::Combos).map_err(|error| error.to_string())
             }
+            Kind::Tree => {
+                let made = self.tree_of(game, plan, policies);
+                made.map(|(tree, report)| {
+                    made_tree = Some(Arc::new(tree));
+                    Made::Tree(report)
+                })
+            }
         }));
-        self.finish(match report {
+        let outcome = match report {
             Ok(Ok(report)) => Outcome::Done(Box::new(report)),
             Ok(Err(message)) => Outcome::Failed(message),
             Err(payload) => {
                 let message = panic_message(&*payload);
                 Outcome::Failed(format!("the simulation panicked: {message}"))
             }
-        });
+        };
+        self.finish(outcome, made_tree);
     }
 
-    fn finish(&self, outcome: Outcome) {
+    /// Plays the runs of a tree and opens its start.
+    fn tree_of(
+        &self,
+        game: &Arc<Game>,
+        plan: &Plan,
+        policies: &[Option<PolicyId>],
+    ) -> Result<(Tree, TreeReport), String> {
+        let settings = TreeSettings {
+            seed: plan.seed,
+            runs: NonZeroU64::new(plan.players).expect("not zero"),
+            threads: plan.threads,
+            unfold: self.settings.unfold.clone().unwrap_or_default(),
+            ..TreeSettings::new(policies.to_vec())
+        };
+        let tree = game.tree(settings, self);
+        let tree = tree.map_err(|error| error.to_string())?;
+        let root = tree.open(&[], Uncounted(self));
+        let root = root.map_err(|error| error.to_string())?;
+        let info = tree.info();
+        Ok((tree, TreeReport { info, root }))
+    }
+
+    /// Ends the job. A tree that it made replaces the one kept, at the same
+    /// moment as it is seen to be done.
+    fn finish(&self, outcome: Outcome, tree: Option<Arc<Tree>>) {
         self.end.send_modify(|end| {
             // The results of a cancelled job are lost, even if it got them all.
             let outcome = if self.cancelled.load(Ordering::Relaxed) {
                 Outcome::Cancelled
             } else {
+                if let (Outcome::Done(_), Some(tree)) = (&outcome, tree) {
+                    *held(&self.tree) = Some((self.id, tree));
+                }
                 outcome
             };
             let seconds = self.started.elapsed().as_secs_f64();

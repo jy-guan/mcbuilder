@@ -36,6 +36,8 @@ struct App {
     /// The port listened on.
     port: u16,
     jobs: Jobs,
+    /// Held while a node of a tree is opened, so that only one is at a time.
+    opening: Arc<tokio::sync::Mutex<()>>,
 }
 
 /// Serves one project on 127.0.0.1 until the process ends.
@@ -59,6 +61,7 @@ pub fn serve(
         threads,
         port: address.port(),
         jobs: Jobs::default(),
+        opening: Arc::default(),
     });
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()

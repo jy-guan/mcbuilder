@@ -4,19 +4,20 @@
 mod common;
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use mcbuilder_engine::load;
 use mcbuilder_engine::runtime::Game;
 
 use crate::common::{all_policies, ends_add_up, leaves, plan, tree};
 
-fn balatro() -> Game {
+fn balatro() -> Arc<Game> {
     let registry = mcbuilder_example_balatro::registry();
     let root = env!("CARGO_MANIFEST_DIR");
     let loaded = load(&registry, |file| {
         std::fs::read_to_string(format!("{root}/{file}")).map_err(|e| e.to_string())
     });
-    Game::new(&loaded.into_project().unwrap(), &registry).unwrap()
+    Arc::new(Game::new(&loaded.into_project().unwrap(), &registry).unwrap())
 }
 
 #[test]

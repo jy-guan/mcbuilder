@@ -11,8 +11,10 @@ use axum::http::header::CONTENT_TYPE;
 use axum::http::{Method, StatusCode, Uri};
 use axum::middleware::from_fn_with_state;
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
-use mcbuilder_engine::report::{ComboSettings, CombosError, OptionsError};
+use axum::routing::{get, post};
+use mcbuilder_engine::report::{
+    ComboSettings, CombosError, Opened, OptionsError, TreeError, TreeStep,
+};
 use mcbuilder_engine::runtime::Plan;
 use mcbuilder_engine::{Error, Game};
 use serde::{Deserialize, Serialize};
@@ -32,6 +34,7 @@ pub(crate) fn router(app: Arc<App>) -> Router {
         .route("/api/project", get(project))
         .route("/api/jobs", get(list).post(start))
         .route("/api/jobs/{id}", get(job).delete(cancel))
+        .route("/api/jobs/{id}/open", post(open))
         .fallback(elsewhere)
         .method_not_allowed_fallback(async || not_allowed())
         .layer(from_fn_with_state(Arc::clone(&app), guard))
@@ -64,6 +67,10 @@ pub(crate) struct Refused {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(any(test, feature = "ts"), ts(as = "Option<Vec<Error>>", optional))]
     errors: Vec<Error>,
+    /// For a path that no run takes, the longest part of it that runs do.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(any(test, feature = "ts"), ts(optional))]
+    taken: Option<Vec<TreeStep>>,
 }
 
 impl Refused {
@@ -72,6 +79,7 @@ impl Refused {
             status,
             message: message.into(),
             errors: Vec::new(),
+            taken: None,
         }
     }
 
@@ -116,6 +124,8 @@ pub(crate) struct Overview<'a> {
     metrics: &'a [Metric],
     /// `null` if the project has no `combos` block.
     combos: Option<Combos>,
+    /// Those that a tree can unfold.
+    graphs: Vec<String>,
 }
 
 /// What a job of combos can compare.
@@ -142,6 +152,7 @@ async fn project(State(app): State<Arc<App>>) -> Result<Response, Refused> {
             measures,
         })
     });
+    let graphs = project.game.as_ref().map(Game::unfoldable);
     let overview = Overview {
         fingerprint: &project.fingerprint,
         name: project.name.as_deref(),
@@ -149,6 +160,7 @@ async fn project(State(app): State<Arc<App>>) -> Result<Response, Refused> {
         policies,
         metrics: &project.metrics,
         combos,
+        graphs: graphs.unwrap_or_default(),
     };
     let json = serde_json::to_string(&overview).expect("plain data");
     Ok(send(StatusCode::OK, json))
@@ -180,9 +192,12 @@ pub(crate) struct Asked {
     top: Option<NonZeroU64>,
     #[cfg_attr(any(test, feature = "ts"), ts(optional))]
     measure: Option<String>,
+    /// Only for trees: the graphs whose steps are shown.
+    #[cfg_attr(any(test, feature = "ts"), ts(optional))]
+    unfold: Option<Vec<String>>,
 }
 
-// The defaults of `mcb run`, `mcb options` and `mcb combos`.
+// The defaults of `mcb run`, `mcb options`, `mcb combos` and `mcb tree`.
 fn seed() -> u64 {
     1
 }
@@ -196,6 +211,7 @@ fn runs(kind: Kind) -> NonZeroU64 {
         Kind::Run => 100_000,
         Kind::Options => 10_000,
         Kind::Combos => 20_000,
+        Kind::Tree => 10_000,
     };
     NonZeroU64::new(runs).expect("not zero")
 }
@@ -230,6 +246,14 @@ async fn prepare(app: &Arc<App>, asked: Asked) -> Result<Work, Refused> {
         _ => game.policies().map(str::to_string).collect(),
     };
     let campaign = asked.campaign;
+    let tree = matches!(asked.kind, Kind::Tree);
+    if asked.unfold.is_some() && !tree {
+        return Err(Refused::mistake("only a tree has 'unfold'"));
+    }
+    if tree && campaign.get() > 1 {
+        let message = "trees have no campaigns, so 'campaign' can only be 1";
+        return Err(Refused::mistake(message));
+    }
     if matches!(asked.kind, Kind::Options) && !game.measures_options() {
         let error = OptionsError::NothingToMeasure;
         return Err(Refused::mistake(error.to_string()));
@@ -249,6 +273,11 @@ async fn prepare(app: &Arc<App>, asked: Asked) -> Result<Work, Refused> {
             .ok_or_else(too_many)?,
         None => runs,
     };
+    let unfold = tree.then(|| asked.unfold.clone().unwrap_or_default());
+    if let (Some(unfold), Some(runs)) = (&unfold, NonZeroU64::new(runs)) {
+        let checked = game.check_tree(runs, unfold);
+        checked.map_err(|error| Refused::mistake(error.to_string()))?;
+    }
     let total = each.checked_mul(policies.len() as u64);
     let total = total.ok_or_else(too_many)?;
     Ok(Work {
@@ -262,6 +291,7 @@ async fn prepare(app: &Arc<App>, asked: Asked) -> Result<Work, Refused> {
             screen: combos.as_ref().map(|c| c.screen.get()),
             top: combos.as_ref().map(|c| c.top.get()),
             measure: combos.as_ref().and_then(|c| c.measure.clone()),
+            unfold,
         },
         total,
         combos,
@@ -273,7 +303,7 @@ async fn prepare(app: &Arc<App>, asked: Asked) -> Result<Work, Refused> {
             threads: app.threads,
         },
         policies,
-        game,
+        game: Arc::new(game),
     })
 }
 
@@ -343,4 +373,83 @@ async fn cancel(
     let job = find(&app, id)?;
     job.cancel().await;
     Ok(send(StatusCode::OK, job.json(true)))
+}
+
+/// The body of a request to open a node.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(any(test, feature = "ts"), derive(ts_rs::TS))]
+pub(crate) struct OpenRequest {
+    /// From the start; empty for the start itself.
+    path: Vec<PathStep>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(any(test, feature = "ts"), derive(ts_rs::TS))]
+pub(crate) struct PathStep {
+    node: String,
+    way: String,
+}
+
+async fn open(
+    State(app): State<Arc<App>>,
+    id: Result<Path<String>, PathRejection>,
+    body: Result<Bytes, BytesRejection>,
+) -> Result<Response, Refused> {
+    let body = body.map_err(|error| Refused::new(error.status(), error.body_text()))?;
+    let job = find(&app, id)?;
+    // Without this, a list of the values in order would do as well.
+    if body.trim_ascii_start().first() != Some(&b'{') {
+        return Err(Refused::mistake("the request must be a JSON object"));
+    }
+    let asked: OpenRequest = serde_json::from_slice(&body)
+        .map_err(|error| Refused::mistake(format!("the request cannot be read: {error}")))?;
+    if !matches!(job.kind(), Kind::Tree) {
+        return Err(Refused::mistake("this job is not a tree"));
+    }
+    if job.is_running() {
+        let message = "this job is still running";
+        return Err(Refused::new(StatusCode::CONFLICT, message));
+    }
+    let path: Vec<TreeStep> = asked
+        .path
+        .into_iter()
+        .map(|step| TreeStep {
+            node: step.node,
+            way: step.way,
+            graph: None,
+        })
+        .collect();
+    let turn = Arc::clone(&app.opening).lock_owned().await;
+    // Taken only now, so that those waiting do not hold on to an old tree.
+    let tree = app.jobs.tree(job.id()).ok_or_else(|| {
+        let message = "this tree is no longer kept; make it again";
+        Refused::new(StatusCode::GONE, message)
+    })?;
+    let opening = tokio::task::spawn_blocking(move || {
+        // Held until the node is open, even if nobody waits for it.
+        let _turn = turn;
+        tree.open(&path, |_| {})
+    });
+    let opened: Result<Opened, TreeError> = opening.await.map_err(|error| {
+        let message = match error.try_into_panic() {
+            Ok(payload) => format!("the simulation panicked: {}", panic_message(&*payload)),
+            Err(error) => format!("the node could not be opened: {error}"),
+        };
+        Refused::new(StatusCode::INTERNAL_SERVER_ERROR, message)
+    })?;
+    let opened = opened.map_err(|error| {
+        let message = error.to_string();
+        match error {
+            TreeError::UnknownNode(_) => Refused::mistake(message),
+            TreeError::Untaken { taken } => Refused {
+                taken: Some(taken),
+                ..Refused::mistake(message)
+            },
+            _ => Refused::new(StatusCode::INTERNAL_SERVER_ERROR, message),
+        }
+    })?;
+    let json = serde_json::to_string(&opened).expect("plain data");
+    Ok(send(StatusCode::OK, json))
 }

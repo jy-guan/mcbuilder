@@ -45,6 +45,7 @@ describe('the address', () => {
       node: 'a.b & c',
       measure: 'win=?',
       policies: ['p q', 'r,s'],
+      unfold: ['a & b', 'c'],
     };
     expect(parseHash(formatHash(view))).toEqual(view);
   });
@@ -52,7 +53,7 @@ describe('the address', () => {
   it('tells all the policies chosen from none said', () => {
     expect(parseHash('').policies).toBeNull();
     expect(parseHash('#/metrics?metric=a').page).toBe('metrics');
-    const all: View = { page: 'overview', metric: null, part: 'all', node: null, measure: null, policies: [] };
+    const all: View = { page: 'overview', metric: null, part: 'all', node: null, measure: null, policies: [], unfold: null };
     expect(parseHash(formatHash(all))).toEqual(all);
     expect(formatHash({ ...all, policies: null })).toBe('#/overview');
   });
@@ -85,6 +86,7 @@ describe('the settings', () => {
       runs: '50',
       optionRuns: '10000',
       comboRuns: '20000',
+      treeRuns: '10000',
       measure: '',
       campaign: '2',
       seed: '3',

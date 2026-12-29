@@ -5,6 +5,7 @@ export interface Form {
   runs: string;
   optionRuns: string;
   comboRuns: string;
+  treeRuns: string;
   /** What combos are ranked by; empty for the project's own. */
   measure: string;
   campaign: string;
@@ -15,31 +16,38 @@ export const DEFAULTS: Form = {
   runs: '100000',
   optionRuns: '10000',
   comboRuns: '20000',
+  treeRuns: '10000',
   measure: '',
   campaign: '1',
   seed: '1',
 };
 
 /** The field that holds the runs of a kind of job. */
-export function runsField(kind: JobKind): 'runs' | 'optionRuns' | 'comboRuns' {
-  return kind === 'options' ? 'optionRuns' : kind === 'combos' ? 'comboRuns' : 'runs';
+export function runsField(kind: JobKind) {
+  return (
+    { run: 'runs', options: 'optionRuns', combos: 'comboRuns', tree: 'treeRuns' } as const
+  )[kind];
 }
 
 /** What was last asked for: by any job, and by the newest of each kind. */
 export interface Found {
   last: JobSettings;
+  /** The last that was not a tree, whose policies the other pages take up. */
+  other?: JobSettings;
   run?: JobSettings;
   options?: JobSettings;
   combos?: JobSettings;
+  tree?: JobSettings;
 }
 
-export function formOf({ last, run, options, combos }: Found): Form {
-  // Combos have no campaigns, so theirs says nothing of the others'.
-  const campaigns = last.kind === 'combos' ? (run ?? options) : last;
+export function formOf({ last, run, options, combos, tree }: Found): Form {
+  // Combos and trees have no campaigns, so theirs say nothing of the others'.
+  const campaigns = last.kind === 'combos' || last.kind === 'tree' ? (run ?? options) : last;
   return {
     runs: run ? String(run.runs) : DEFAULTS.runs,
     optionRuns: options ? String(options.runs) : DEFAULTS.optionRuns,
     comboRuns: combos ? String(combos.runs) : DEFAULTS.comboRuns,
+    treeRuns: tree ? String(tree.runs) : DEFAULTS.treeRuns,
     measure: combos?.measure ?? DEFAULTS.measure,
     campaign: String(campaigns?.campaign ?? 1),
     seed: String(last.seed),
@@ -60,12 +68,13 @@ export interface Checked {
   request: JobRequest | null;
 }
 
-/** `measure` is the one combos are ranked by. */
+/** `measure` is the one combos are ranked by, `unfold` the graphs of a tree. */
 export function check(
   form: Form,
   policies: string[],
   kind: JobKind = 'run',
   measure?: string,
+  unfold: string[] = [],
 ): Checked {
   const errors: Checked['errors'] = {};
   const read = (field: keyof Form, least: number) => {
@@ -78,11 +87,12 @@ export function check(
   };
   // Only the field that is shown can be wrong.
   const runs = read(runsField(kind), 1);
-  const campaign = kind === 'combos' ? 1 : read('campaign', 1);
+  const campaign = kind === 'combos' || kind === 'tree' ? 1 : read('campaign', 1);
   const seed = read('seed', 0);
   const ok = Object.keys(errors).length === 0;
   const request: JobRequest = { kind, policies, seed, campaign, runs };
   if (kind === 'combos' && measure !== undefined) request.measure = measure;
+  if (kind === 'tree') request.unfold = unfold;
   return { errors, request: ok ? request : null };
 }
 

@@ -2,7 +2,7 @@ import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import type { CombosReport, OptionsReport, Report } from '../src/api/types.ts';
+import type { CombosReport, Opened, OptionsReport, Report, TreeInfo } from '../src/api/types.ts';
 
 const path = (relative: string) => fileURLToPath(new URL(relative, import.meta.url));
 
@@ -97,4 +97,36 @@ export function printedCombos(
     { maxBuffer: 1 << 28, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] },
   );
   return JSON.parse(output) as CombosReport;
+}
+
+/** A node of `mcb tree --json`, whose opened children have theirs. */
+export type PrintedNode = Omit<Opened, 'children'> & {
+  children: (Opened['children'][number] & { node?: PrintedNode })[];
+};
+
+/** What `mcb tree --json` prints, which has no campaigns. */
+export function printedTree(
+  project: string,
+  settings: {
+    seed: number;
+    runs: number;
+    policies?: string[];
+    unfold?: string[];
+    open?: string;
+    depth?: number;
+  },
+  program = MCB,
+): TreeInfo & { node: PrintedNode } {
+  const { seed, runs, policies = [], unfold = [], open, depth = 1 } = settings;
+  const asked = [
+    ...policies.flatMap((policy) => ['--policy', policy]),
+    ...unfold.flatMap((graph) => ['--unfold', graph]),
+    ...(open === undefined ? [] : ['--open', open]),
+  ];
+  const output = execFileSync(
+    program,
+    ['tree', '--json', '--seed', `${seed}`, '--runs', `${runs}`, '--depth', `${depth}`, ...asked, project],
+    { maxBuffer: 1 << 28, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] },
+  );
+  return JSON.parse(output) as TreeInfo & { node: PrintedNode };
 }

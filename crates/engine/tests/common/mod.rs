@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 use std::num::{NonZeroU64, NonZeroUsize};
+use std::sync::Arc;
 
 use mcbuilder_engine::formula::Parameter;
 use mcbuilder_engine::formula::State;
@@ -443,7 +444,7 @@ pub fn all_policies(game: &Game) -> Vec<Option<PolicyId>> {
 }
 
 /// A tree of every policy with these runs and unfolded graphs.
-pub fn tree<'g>(game: &'g Game, runs: u64, unfold: &[&str]) -> Tree<'g> {
+pub fn tree(game: &Arc<Game>, runs: u64, unfold: &[&str]) -> Tree {
     let settings = TreeSettings {
         runs: NonZeroU64::new(runs).unwrap(),
         threads: NonZeroUsize::new(4).unwrap(),
@@ -482,7 +483,7 @@ pub fn leaves(tree: &Tree) -> Vec<(Vec<TreeStep>, Vec<u64>)> {
 /// of a report with the same seed, and that the root says of what follows what
 /// the report does.
 #[track_caller]
-pub fn ends_add_up(game: &Game, runs: u64, unfold: &[&str]) {
+pub fn ends_add_up(game: &Arc<Game>, runs: u64, unfold: &[&str]) {
     let policies = all_policies(game);
     let report = game
         .report_policies(&plan(None, 1, runs, 4), &policies, |_| {})

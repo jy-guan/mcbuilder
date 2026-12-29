@@ -4,9 +4,10 @@ use std::any::TypeId;
 use std::collections::{BTreeMap, HashSet};
 use std::{env, fs};
 
+use mcbuilder_engine::report::Opened;
 use ts_rs::{Config, TS, TypeVisitor};
 
-use crate::api::{Asked, Overview, Refused};
+use crate::api::{Asked, OpenRequest, Overview, Refused};
 use crate::jobs::View;
 
 /// Writes the file instead of comparing it.
@@ -52,6 +53,8 @@ fn generate() -> String {
     declared.visit::<Asked>();
     declared.visit::<View<'static>>();
     declared.visit::<Refused>();
+    declared.visit::<OpenRequest>();
+    declared.visit::<Opened>();
     let declarations: Vec<String> = declared.by_name.into_values().collect();
     format!("{HEADER}\n{}", declarations.join("\n"))
 }

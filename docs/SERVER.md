@@ -58,6 +58,7 @@ name: Tower                    # null if there is none, or if mistakes hide it
 errors: []                     # if there are any, the lists below are empty
 policies: [big_spender, combo_seeker, random]
 metrics: [{ metric: floor_reached, at: run_end }]
+graphs: [fight, shop]          # those that a tree can unfold: all but the start graph
 combos:                        # null if the project has no `combos` block
   measure: win                 # the one used if a job names none
   measures: [win, floor_reached, gold_left, final_margin]   # those that can be used
@@ -68,7 +69,7 @@ combos:                        # null if the project has no `combos` block
 Starts a job and returns it, with status 201. Only `kind` is required:
 
 ```yaml
-kind: run            # or options, or combos
+kind: run            # or options, combos, or tree
 policies: [random]   # all of them if left out or empty
 seed: 1              # up to 9007199254740991, the largest whole number a browser keeps exact
 campaign: 1
@@ -76,9 +77,10 @@ runs: 100000
 screen: 2000         # this and the next two only for combos
 top: 10
 measure: win
+unfold: [shop]       # only for trees: the graphs whose steps are shown
 ```
 
-Combos have no campaigns, so `campaign` can only be 1 for them. The defaults and the rounding of `runs` are those of the command that `kind` names. Status 422 means that
+Combos and trees have no campaigns, so `campaign` can only be 1 for them. `unfold` with another kind, or with a graph that the project does not have, has status 422. The defaults and the rounding of `runs` are those of the command that `kind` names. Status 422 means that
 the request or the project has a mistake, and 409 that another job is running: a job uses
 every core, so there is only one at a time.
 
@@ -96,6 +98,10 @@ message: null                   # why it failed; after a panic in a module, only
 report: null                    # when done, exactly what the command prints with `--json`
 ```
 
+The `request` of a tree has `unfold` as well. Its report is `{ info, root }`: what the tree is
+of, as in `mcb tree --json`, and its start, opened, in the form that
+[opening a node](#post-apijobsidopen) gives. Unlike the command, it has no nodes below the start.
+
 A result is out of date if its `fingerprint` is not that of the project.
 
 ### `GET /api/jobs`
@@ -108,3 +114,31 @@ forgets everything when it stops.
 Cancels a job if it is running, and returns it. The answer comes once it has stopped, after
 the runs being played, so another can be started at once. Its results are lost. A job that
 has ended is returned unchanged.
+
+### `POST /api/jobs/<id>/open`
+
+Opens a node of the tree of a job:
+
+```yaml
+path:                                      # from the start; empty for the start itself
+  - { node: climb.fight, way: cleared }
+  - { node: climb.at_top, way: between }
+```
+
+The path is that of `mcb tree --open`, with the steps that every run begins with. Unknown fields
+are refused. The answer, with status 200, is the node: `path`, `chain` (at the start only),
+`policies`, `children`, `others` and `gaps`, as in [`mcb tree`](RESULTS.md#the-tree). A step of a
+folded call also has `graph`, the one that unfolding would show.
+
+| Status | When |
+|---|---|
+| 404 | There is no such job |
+| 422 | The request cannot be read; the job is not a tree; a path names a node that there is not; or no run takes the path, when `taken` is the longest beginning of it that runs do take, as a list of steps |
+| 409 | The job is still running |
+| 410 | The job did not finish, or its tree is no longer kept |
+| 500 | A run failed, or a module panicked, with its message |
+
+Only the tree of the newest tree job that finished is kept, so that there is at most one in
+memory: once another has finished, opening a node of an earlier one has status 410. Jobs of other
+kinds, and trees that fail or are cancelled, leave it. Nodes are opened one at a time over the
+whole server; a request waits its turn.

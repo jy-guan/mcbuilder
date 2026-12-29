@@ -18,6 +18,7 @@ use std::{panic, thread};
 
 use serde::Serialize;
 
+use super::signals::{Difference, newcombe};
 use super::stats::{Clusters, Moments, normal, wilson};
 use super::{EndShare, Layout, Lent, OutcomeShare, PolicyError, ReportError};
 use crate::formula::{ItemId, State};
@@ -76,10 +77,14 @@ pub struct TreeInfo {
     pub runs: u64,
     pub policies: Vec<Option<String>>,
     pub unfolded: Vec<String>,
+    /// The metric that the signals name as `progress`, to be listed first.
+    pub progress: Option<String>,
 }
 
 /// One step of a path: a node and the way a run took out of it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+///
+/// Two steps are equal if their node and way are.
+#[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct TreeStep {
     /// The node, as `graph.node`.
@@ -87,7 +92,20 @@ pub struct TreeStep {
     /// The outcome, option, item or items, the node a `check` went on to, or
     /// for the end of a run its outcome, or `end`.
     pub way: String,
+    /// The graph that a folded `call` step calls, which can be unfolded.
+    /// [`TreeStep::parse_path`] leaves it out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub graph: Option<String>,
 }
+
+impl PartialEq for TreeStep {
+    fn eq(&self, other: &Self) -> bool {
+        self.node == other.node && self.way == other.way
+    }
+}
+
+impl Eq for TreeStep {}
 
 impl TreeStep {
     /// Reads a path written as `graph.node: way > graph.node: way`. An empty
@@ -100,6 +118,7 @@ impl TreeStep {
             let step = part.split_once(':').map(|(node, way)| Self {
                 node: node.trim().to_string(),
                 way: way.trim().to_string(),
+                graph: None,
             });
             step.ok_or_else(|| format!("'{}' is not a step: write 'graph.node: way'", part.trim()))
         };
@@ -161,6 +180,26 @@ pub struct Opened {
     pub children: Vec<Child>,
     /// The children that are not shown.
     pub others: Others,
+    /// One for each policy after the first, against the first.
+    pub gaps: Vec<TreeGap>,
+}
+
+/// How a policy differs from the first at a node: its number minus the
+/// first's, with a 95% interval.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct TreeGap {
+    pub policy: Option<String>,
+    /// The first policy.
+    pub other: Option<String>,
+    /// In the chance of getting here; `None` if neither has a run here.
+    pub here: Option<Difference>,
+    /// In the share of the node's runs won; `None` without `win`, or if either
+    /// has no runs here.
+    pub win: Option<Difference>,
+    /// In the mean of `progress` over the node's runs; `None` likewise. Without
+    /// bounds if either has a single run here.
+    pub progress: Option<Difference>,
 }
 
 /// A node's numbers for one policy.
@@ -451,8 +490,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// The tree of the runs of some policies.
-pub struct Tree<'g> {
-    game: &'g Game,
+pub struct Tree {
+    game: Arc<Game>,
     settings: TreeSettings,
     rules: Arc<Rules>,
     layout: Layout,
@@ -461,20 +500,36 @@ pub struct Tree<'g> {
     cache: Mutex<Cache>,
 }
 
+// A tree is kept between requests, which other threads answer.
+const _: () = {
+    const fn shared<T: Send + Sync>() {}
+    shared::<Tree>();
+};
+
 impl Game {
+    /// Whether [`Game::tree`] would refuse these settings before playing a run.
+    pub fn check_tree(&self, runs: NonZeroU64, unfold: &[String]) -> Result<(), TreeError> {
+        self.tree_rules(runs, unfold).map(drop)
+    }
+
+    fn tree_rules(&self, runs: NonZeroU64, unfold: &[String]) -> Result<Rules, TreeError> {
+        let rules = Rules::new(self, unfold);
+        let rules = rules.map_err(|(graph, known)| TreeError::UnknownGraph { graph, known })?;
+        if runs.get() > u64::from(u32::MAX) {
+            return Err(TreeError::TooManyRuns);
+        }
+        Ok(rules)
+    }
+
     /// Plays the runs of each policy, the same ones as
     /// [`Game::report_policies`] plays with this seed, and keeps how each ended.
     /// Nodes of the tree are then [opened](Tree::open) from them.
     pub fn tree(
-        &self,
+        self: &Arc<Self>,
         settings: TreeSettings,
         observer: impl Observer,
-    ) -> Result<Tree<'_>, TreeError> {
-        let rules = Rules::new(self, &settings.unfold);
-        let rules = rules.map_err(|(graph, known)| TreeError::UnknownGraph { graph, known })?;
-        if settings.runs.get() > u64::from(u32::MAX) {
-            return Err(TreeError::TooManyRuns);
-        }
+    ) -> Result<Tree, TreeError> {
+        let rules = self.tree_rules(settings.runs, &settings.unfold)?;
         let layout = Layout::new(self);
         let mut ends = Vec::with_capacity(settings.policies.len());
         for &policy in &settings.policies {
@@ -509,7 +564,7 @@ impl Game {
             })?);
         }
         Ok(Tree {
-            game: self,
+            game: Arc::clone(self),
             settings,
             rules: Arc::new(rules),
             layout,
@@ -527,10 +582,10 @@ impl Game {
     }
 }
 
-impl<'g> Tree<'g> {
+impl Tree {
     /// What the tree is of.
     pub fn info(&self) -> TreeInfo {
-        let game = self.game;
+        let game = &self.game;
         let policies = self.settings.policies.iter();
         TreeInfo {
             project: game.name.clone(),
@@ -540,6 +595,11 @@ impl<'g> Tree<'g> {
                 .map(|policy| policy.map(|id| game.policy_name(id).to_string()))
                 .collect(),
             unfolded: self.settings.unfold.clone(),
+            progress: game
+                .signals
+                .as_ref()
+                .and_then(|signals| signals.progress)
+                .map(|index| game.metrics[index].name.clone()),
         }
     }
 
@@ -559,18 +619,22 @@ impl<'g> Tree<'g> {
         };
         let steps = |keys: &[StepKey]| keys.iter().map(|key| self.step(key)).collect();
         let (children, others) = self.children(&runs, &observer)?;
+        let policies = self.numbers(&runs);
+        let gaps = self.gaps(&runs, &policies);
         Ok(Opened {
             path: steps(&keys),
             chain: steps(&chain),
-            policies: self.numbers(&runs),
+            policies,
             children,
             others,
+            gaps,
         })
     }
 
     fn step(&self, key: &StepKey) -> TreeStep {
         let (node, way) = self.game.step_names(&self.rules, key);
-        TreeStep { node, way }
+        let graph = self.game.step_graph(&self.rules, key);
+        TreeStep { node, way, graph }
     }
 
     /// The runs after the steps that every run begins with, and those steps.
@@ -656,11 +720,11 @@ impl<'g> Tree<'g> {
 
     /// Runs `work` on each of `items`, on several threads, with a walker for
     /// each thread and the position of the item.
-    fn each<T: Send>(
-        &self,
+    fn each<'t, T: Send>(
+        &'t self,
         items: &mut [T],
         observer: &impl Observer,
-        work: impl Fn(&mut Walker<'g>, usize, &mut T) -> Result<(), TreeError> + Sync,
+        work: impl Fn(&mut Walker<'t>, usize, &mut T) -> Result<(), TreeError> + Sync,
     ) -> Result<(), TreeError> {
         let threads = self.settings.threads.get().min(items.len().div_ceil(BATCH));
         // The position of the first item that failed, and why.
@@ -668,7 +732,7 @@ impl<'g> Tree<'g> {
         let stopped = AtomicBool::new(false);
         let batches = Mutex::new(items.chunks_mut(BATCH).enumerate());
         let run = || {
-            let mut walker = Walker::new(self.game, &self.rules);
+            let mut walker = Walker::new(&self.game, &self.rules);
             loop {
                 let next = lock(&batches).next();
                 let Some((number, batch)) = next else {
@@ -725,7 +789,7 @@ impl<'g> Tree<'g> {
         loop {
             // What the first run does, which the others have to match.
             let first = runs.iter().flatten().next().expect("there are runs");
-            let mut walker = Walker::new(self.game, &self.rules);
+            let mut walker = Walker::new(&self.game, &self.rules);
             walker.load(&first.snapshot);
             let policy = first.snapshot.policy();
             let run = first.run;
@@ -766,7 +830,7 @@ impl<'g> Tree<'g> {
     /// Puts into `slot` what `live` is a step on.
     fn move_on(
         &self,
-        walker: &mut Walker<'g>,
+        walker: &mut Walker<'_>,
         live: &Live,
         slot: &mut Option<Moved>,
     ) -> Result<(), TreeError> {
@@ -905,7 +969,7 @@ impl<'g> Tree<'g> {
     }
 
     fn follows(&self, held: &[Live], ends: &Ends) -> Follows {
-        let (game, layout) = (self.game, &self.layout);
+        let (game, layout) = (&self.game, &self.layout);
         let count = held.len() as u64;
         let width = game.end_metrics.len();
         let mut at = vec![0u64; layout.ends.len()];
@@ -976,8 +1040,81 @@ impl<'g> Tree<'g> {
         }
     }
 
+    /// How each policy after the first differs from it at a node with these
+    /// runs and numbers.
+    fn gaps(&self, runs: &Runs, numbers: &[NodePolicy]) -> Vec<TreeGap> {
+        let signals = self.game.signals.as_ref();
+        let win = signals.and_then(|signals| Some(signals.win.as_ref()?.0));
+        let progress = signals.and_then(|signals| {
+            let wanted = signals.progress?;
+            let metrics = &self.game.end_metrics;
+            metrics.iter().position(|&metric| metric == wanted)
+        });
+        let Some(first) = numbers.first() else {
+            return Vec::new();
+        };
+        let share = |chance: &Chance| (chance.share, chance.low, chance.high);
+        let others = numbers.iter().enumerate().skip(1);
+        others
+            .map(|(index, own)| {
+                let here = (own.here.runs > 0 || first.here.runs > 0).then(|| {
+                    match phi(&runs[index], &runs[0], self.settings.runs.get()) {
+                        // Every run got here under both or neither, so there
+                        // is no difference to estimate.
+                        None => Difference {
+                            difference: 0.0,
+                            low: Some(0.0),
+                            high: Some(0.0),
+                        },
+                        Some(phi) => newcombe(phi, share(&own.here), share(&first.here)),
+                    }
+                });
+                let follows = own.follows.as_ref().zip(first.follows.as_ref());
+                let won = win.zip(follows).map(|(win, (own, first))| {
+                    let share = |found: &Follows| {
+                        let won = &found.outcomes[win];
+                        (won.share, won.low, won.high)
+                    };
+                    // Those who get here differ, so they are independent.
+                    newcombe(0.0, share(own), share(first))
+                });
+                let progress = progress.zip(follows).map(|(at, _)| {
+                    let (mean, variance) = self.metric_mean(&runs[index], &self.ends[index], at);
+                    let (other, its) = self.metric_mean(&runs[0], &self.ends[0], at);
+                    let difference = mean - other;
+                    let bounds = variance.zip(its).map(|(a, b)| normal(difference, a + b));
+                    Difference {
+                        difference,
+                        low: bounds.map(|b| b.0),
+                        high: bounds.map(|b| b.1),
+                    }
+                });
+                TreeGap {
+                    policy: own.policy.clone(),
+                    other: first.policy.clone(),
+                    here,
+                    win: won,
+                    progress,
+                }
+            })
+            .collect()
+    }
+
+    /// The mean of the metric at `at` of those recorded at `run_end` over some
+    /// runs, and the variance of that estimate, which one run does not give.
+    fn metric_mean(&self, held: &[Live], ends: &Ends, at: usize) -> (f64, Option<f64>) {
+        let width = self.game.end_metrics.len();
+        let (mut moments, mut clusters) = (Moments::default(), Clusters::default());
+        for live in held {
+            let value = ends.metrics[live.run as usize * width + at];
+            moments.push(value, 1.0);
+            clusters.push(value, 1.0);
+        }
+        (moments.mean, clusters.variance(held.len() as f64))
+    }
+
     fn state(&self, held: &[Live]) -> StateHere {
-        let game = self.game;
+        let game = &self.game;
         let count = held.len() as f64;
         let states = || held.iter().map(|live| live.snapshot.state());
         let first = held[0].snapshot.state();
@@ -1072,4 +1209,35 @@ impl<'g> Tree<'g> {
             statuses: statuses.collect(),
         }
     }
+}
+
+/// How alike two policies are in getting to a node: the correlation, over all
+/// `whole` run numbers, of getting there under one and under the other. `None`
+/// if the same runs get there under both. Each list is in the order of its
+/// runs.
+fn phi(a: &[Live], b: &[Live], whole: u64) -> Option<f64> {
+    let mut theirs = b.iter().map(|live| live.run).peekable();
+    let both = a
+        .iter()
+        .filter(|live| {
+            while theirs.next_if(|&run| run < live.run).is_some() {}
+            theirs.next_if_eq(&live.run).is_some()
+        })
+        .count();
+    if both == a.len() && both == b.len() {
+        return None;
+    }
+    let (both, a, b, whole) = (
+        both as i128,
+        a.len() as i128,
+        b.len() as i128,
+        i128::from(whole),
+    );
+    let scale = ((a * (whole - a)) as f64 * (b * (whole - b)) as f64).sqrt();
+    let phi = if scale > 0.0 {
+        ((both * whole - a * b) as f64 / scale).clamp(-1.0, 1.0)
+    } else {
+        0.0
+    };
+    Some(phi)
 }

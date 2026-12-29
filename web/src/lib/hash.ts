@@ -1,6 +1,6 @@
 /** What the address says is being looked at. */
 export interface View {
-  page: 'overview' | 'metrics' | 'choices' | 'combos';
+  page: 'overview' | 'metrics' | 'choices' | 'combos' | 'tree';
   /** `null` for the first. */
   metric: string | null;
   /** A key made by `partKey`. */
@@ -11,6 +11,8 @@ export interface View {
   measure: string | null;
   /** The policies chosen in the settings; `null` if the address does not say. */
   policies: string[] | null;
+  /** The graphs unfolded in the tree; `null` if the address does not say. */
+  unfold: string[] | null;
 }
 
 export function parseHash(hash: string): View {
@@ -18,15 +20,18 @@ export function parseHash(hash: string): View {
   const at = text.indexOf('?');
   const page = at < 0 ? text : text.slice(0, at);
   const query = new URLSearchParams(at < 0 ? '' : text.slice(at + 1));
-  const policies = query.getAll('policy');
+  // An empty one says that all are chosen, or for graphs that none is.
+  const list = (name: string) =>
+    query.has(name) ? query.getAll(name).filter((value) => value !== '') : null;
+  const pages = ['metrics', 'choices', 'combos', 'tree'] as const;
   return {
-    page: page === 'metrics' || page === 'choices' || page === 'combos' ? page : 'overview',
+    page: pages.find((known) => known === page) ?? 'overview',
     metric: query.get('metric'),
     part: query.get('part') ?? 'all',
     node: query.get('node'),
     measure: query.get('measure'),
-    // An empty one says that all are chosen.
-    policies: query.has('policy') ? policies.filter((name) => name !== '') : null,
+    policies: list('policy'),
+    unfold: list('unfold'),
   };
 }
 
@@ -36,11 +41,12 @@ export function formatHash(view: View): string {
   if (view.part !== 'all') query.set('part', view.part);
   if (view.node !== null) query.set('node', view.node);
   if (view.measure !== null) query.set('measure', view.measure);
-  if (view.policies !== null) {
-    for (const name of view.policies.length > 0 ? view.policies : ['']) {
-      query.append('policy', name);
-    }
-  }
+  const list = (name: string, values: string[] | null) => {
+    if (values === null) return;
+    for (const value of values.length > 0 ? values : ['']) query.append(name, value);
+  };
+  list('policy', view.policies);
+  list('unfold', view.unfold);
   const text = query.toString();
   return `#/${view.page}${text === '' ? '' : `?${text}`}`;
 }

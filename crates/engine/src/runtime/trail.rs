@@ -140,6 +140,29 @@ impl Game {
         names
     }
 
+    /// The graphs that [`Game::tree`] can unfold, in the order of the project:
+    /// all but the start graph, which is never folded.
+    pub fn unfoldable(&self) -> Vec<String> {
+        let start = &self.nodes[self.entry.0].graph;
+        let mut graphs: Vec<String> = Vec::new();
+        for node in &self.nodes {
+            if node.graph != *start && !graphs.contains(&node.graph) {
+                graphs.push(node.graph.clone());
+            }
+        }
+        graphs
+    }
+
+    /// The graph that the step's node calls, if the call is folded.
+    pub(crate) fn step_graph(&self, rules: &Rules, (node, _): &StepKey) -> Option<String> {
+        match &self.nodes[node.0].action {
+            Action::Call { entry, .. } if rules.folds[node.0] => {
+                Some(self.nodes[entry.0].graph.clone())
+            }
+            _ => None,
+        }
+    }
+
     /// The node and way of a step, by name.
     pub(crate) fn step_names(&self, rules: &Rules, (node, way): &StepKey) -> (String, String) {
         let held = &self.nodes[node.0];

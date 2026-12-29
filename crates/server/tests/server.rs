@@ -5,12 +5,14 @@ use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::num::NonZeroUsize;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use mcbuilder_engine::Registry;
 use mcbuilder_engine::module::{ChanceCall, Input, Module, Use};
+use mcbuilder_engine::report::{TreeSettings, TreeStep};
+use mcbuilder_engine::{Game, Registry, load};
 use serde_json::{Value, json};
 
 /// Long enough for anything here on a slow machine.
@@ -70,6 +72,28 @@ impl Module for Boom {
     }
 }
 
+/// Makes [`Fuse`] panic.
+static BLOWN: AtomicBool = AtomicBool::new(false);
+
+struct Fuse;
+
+impl Module for Fuse {
+    fn inputs(&self) -> Vec<Input> {
+        Vec::new()
+    }
+
+    fn uses(&self) -> Vec<Use> {
+        vec![Use::Chance]
+    }
+
+    fn chance(&self, call: &mut ChanceCall) -> Result<(), String> {
+        assert!(!BLOWN.load(Ordering::Relaxed), "the fuse blew");
+        call.weigh("heads", 1.0);
+        call.weigh("tails", 1.0);
+        Ok(())
+    }
+}
+
 type Files = Arc<Mutex<BTreeMap<&'static str, String>>>;
 
 struct Server {
@@ -114,6 +138,7 @@ fn start() -> Server {
     }
     let mut registry = Registry::default();
     registry.register_module("boom", Boom);
+    registry.register_module("fuse", Fuse);
     let held = Arc::clone(&files);
     let read = move |file: &str| {
         let files = held.lock().unwrap();
@@ -176,6 +201,12 @@ impl Server {
         let host = self.host();
         let headers = [("Host", &*host), ("Content-Type", "application/json")];
         self.send("POST", "/api/jobs", &headers, body)
+    }
+
+    fn open(&self, id: &Value, body: &str) -> Answer {
+        let host = self.host();
+        let headers = [("Host", &*host), ("Content-Type", "application/json")];
+        self.send("POST", &format!("/api/jobs/{id}/open"), &headers, body)
     }
 
     #[track_caller]
@@ -241,6 +272,7 @@ fn shows_the_project_and_its_mistakes() {
             "policies": ["one", "two"],
             "metrics": [{ "metric": "left", "at": "run_end" }],
             "combos": null,
+            "graphs": [],
         })
     );
     assert_eq!(server.get("/api/project").json(), good);
@@ -470,6 +502,221 @@ fn only_one_job_runs_and_it_can_be_cancelled() {
     let long = server.started(json!({ "kind": "run", "campaign": ENDLESS, "runs": 1 }));
     let answer = server.delete(&format!("/api/jobs/{}", long["id"]));
     assert_eq!(answer.json()["state"], "cancelled");
+}
+
+const WITH_SUB: &str = "version: 1
+name: Toss
+start: main
+include:
+  state: state.yaml
+  graphs: [main.yaml, sub.yaml]
+  policies: policies.yaml
+  metrics: metrics.yaml
+";
+
+const CALLING: &str = "id: main
+entry: a
+nodes:
+  a: { type: call, graph: sub, next: { up: won, down: lost } }
+  won: { type: end, outcome: win }
+  lost: { type: end, outcome: loss }
+";
+
+const SUB: &str = "id: sub
+entry: a
+nodes:
+  a:
+    type: chance
+    outcomes:
+      heads: { weight: 1, next: up }
+      tails: { weight: 1, next: down }
+  up: { type: end, outcome: up }
+  down: { type: end, outcome: down }
+";
+
+/// The game of the files of `server`, as the engine itself loads it.
+fn direct(server: &Server) -> Arc<Game> {
+    let registry = Registry::default();
+    let files = server.files.lock().unwrap().clone();
+    let loaded = load(&registry, |file| {
+        files.get(file).cloned().ok_or("not found".to_string())
+    });
+    Arc::new(Game::new(&loaded.into_project().unwrap(), &registry).unwrap())
+}
+
+fn steps(path: &str) -> Value {
+    let path = TreeStep::parse_path(path).unwrap();
+    json!({ "path": path.iter().map(|s| json!({ "node": s.node, "way": s.way })).collect::<Vec<_>>() })
+}
+
+#[test]
+fn a_tree_job_opens_its_start_and_then_any_node() {
+    let server = start();
+    server.set("game.yaml", WITH_SUB);
+    server.set("main.yaml", CALLING);
+    server.set("sub.yaml", SUB);
+    assert_eq!(server.get("/api/project").json()["graphs"], json!(["sub"]));
+
+    let job = server.finished(json!({ "kind": "tree" }));
+    assert_eq!(job["state"], "done", "{job}");
+    assert_eq!(
+        job["request"],
+        json!({
+            "kind": "tree", "policies": ["one", "two"], "seed": 1, "campaign": 1,
+            "runs": 10_000, "unfold": [],
+        })
+    );
+    // The runs played, and not those replayed to open the start.
+    assert_eq!(
+        (&job["done"], &job["total"]),
+        (&json!(20_000), &json!(20_000))
+    );
+
+    for unfold in [vec![], vec!["sub".to_string()]] {
+        let request = json!({ "kind": "tree", "runs": 1000, "seed": 3, "unfold": unfold });
+        let job = server.finished(request);
+        assert_eq!(job["state"], "done", "{job}");
+        let id = &job["id"];
+        let game = direct(&server);
+        let settings = TreeSettings {
+            seed: 3,
+            runs: 1000.try_into().unwrap(),
+            unfold: unfold.clone(),
+            ..TreeSettings::new(game.choose_policies(&[]).unwrap())
+        };
+        let tree = game.tree(settings, |_| {}).unwrap();
+        let same = |path: &str| {
+            let steps_of = TreeStep::parse_path(path).unwrap();
+            let expected = tree.open(&steps_of, |_| {}).unwrap();
+            serde_json::to_value(expected).unwrap()
+        };
+        assert_eq!(job["report"]["root"], same(""));
+        assert_eq!(
+            job["report"]["info"],
+            serde_json::to_value(tree.info()).unwrap()
+        );
+        let paths = if unfold.is_empty() {
+            ["", "sub.none: x", "main.a: up"]
+        } else {
+            ["", "sub.none: x", "sub.a: heads"]
+        };
+        for path in [paths[0], paths[2]] {
+            let answer = server.open(id, &steps(path).to_string());
+            assert_eq!(answer.status, 200, "{}", answer.body);
+            assert_eq!(answer.json(), same(path), "{path}");
+        }
+        let graph = &job["report"]["root"]["children"][0]["chain"][0]["graph"];
+        assert_eq!(graph.as_str(), unfold.is_empty().then_some("sub"));
+
+        let error = refused(&server.open(id, &steps(paths[1]).to_string()), 422);
+        assert_eq!(error["message"], "no node called 'sub.none'");
+        assert!(error.get("taken").is_none());
+        let first = if unfold.is_empty() {
+            "main.a: up"
+        } else {
+            "sub.a: heads"
+        };
+        let wrong = format!("{first} > main.lost: loss");
+        let error = refused(&server.open(id, &steps(&wrong).to_string()), 422);
+        assert!(
+            error["message"].as_str().unwrap().ends_with(first),
+            "{error}"
+        );
+        assert_eq!(error["taken"][0]["node"], steps(first)["path"][0]["node"]);
+        assert_eq!(error["taken"].as_array().unwrap().len(), 1);
+    }
+
+    for body in [
+        "",
+        "{}",
+        "[]",
+        r#"[[]]"#,
+        r#"{"path":[],"extra":1}"#,
+        r#"{"path":[{"node":"main.a"}]}"#,
+        r#"{"path":[{"node":"main.a","way":"up","graph":"sub"}]}"#,
+    ] {
+        refused(&server.open(&json!(3), body), 422);
+    }
+}
+
+#[test]
+fn only_the_newest_tree_is_kept_and_only_trees_can_be_opened() {
+    let server = start();
+    let root = r#"{"path":[]}"#;
+    for id in ["1", "x"] {
+        refused(&server.open(&json!(id), root), 404);
+    }
+    let run = server.finished(json!({ "kind": "run", "runs": 10 }));
+    let error = refused(&server.open(&run["id"], root), 422);
+    assert_eq!(error["message"], "this job is not a tree");
+
+    let old = server.finished(json!({ "kind": "tree", "runs": 10 }))["id"].clone();
+    assert_eq!(server.open(&old, root).status, 200);
+    // Neither a job of another kind nor a tree that was not finished replaces it.
+    server.finished(json!({ "kind": "run", "runs": 10 }));
+    let endless = server.started(json!({ "kind": "tree", "runs": u32::MAX }))["id"].clone();
+    refused(&server.open(&endless, root), 409);
+    assert_eq!(server.open(&old, root).status, 200);
+    let cancelled = server.delete(&format!("/api/jobs/{endless}")).json();
+    assert_eq!(cancelled["state"], "cancelled");
+    let error = refused(&server.open(&endless, root), 410);
+    assert_eq!(
+        error["message"],
+        "this tree is no longer kept; make it again"
+    );
+    assert_eq!(server.open(&old, root).status, 200);
+
+    let new = server.finished(json!({ "kind": "tree", "runs": 10 }))["id"].clone();
+    refused(&server.open(&old, root), 410);
+    assert_eq!(server.open(&new, root).status, 200);
+    // The job itself still has its report.
+    assert!(server.job(&old)["report"]["root"].is_object());
+
+    server.set("main.yaml", FAILING);
+    let failed = server.finished(json!({ "kind": "tree" }));
+    assert_eq!(failed["state"], "failed", "{failed}");
+    refused(&server.open(&failed["id"], root), 410);
+}
+
+#[test]
+fn a_tree_job_refuses_what_it_cannot_do() {
+    let server = start();
+    for (request, message) in [
+        (
+            json!({ "kind": "run", "unfold": [] }),
+            "only a tree has 'unfold'",
+        ),
+        (
+            json!({ "kind": "tree", "campaign": 2 }),
+            "trees have no campaigns, so 'campaign' can only be 1",
+        ),
+        (
+            json!({ "kind": "tree", "unfold": ["cellar"] }),
+            "no graph called 'cellar'; the project has: main",
+        ),
+        (
+            json!({ "kind": "tree", "runs": 1_u64 << 40 }),
+            "there are too many runs to keep",
+        ),
+    ] {
+        let error = refused(&server.post(&request.to_string()), 422);
+        assert_eq!(error["message"], message);
+    }
+}
+
+#[test]
+fn a_panic_while_opening_is_answered_and_not_the_end() {
+    let server = start();
+    let weighed = TOSS.replace("chance\n", "chance\n    module: fuse\n");
+    server.set("main.yaml", &weighed.replace("weight: 1, ", ""));
+    let id = server.finished(json!({ "kind": "tree", "runs": 100 }))["id"].clone();
+    BLOWN.store(true, Ordering::Relaxed);
+    // The start is held from when the job opened it, so another node is asked.
+    let path = steps("main.a: heads > main.won: win").to_string();
+    let error = refused(&server.open(&id, &path), 500);
+    assert_eq!(error["message"], "the simulation panicked: the fuse blew");
+    BLOWN.store(false, Ordering::Relaxed);
+    assert_eq!(server.open(&id, &path).status, 200);
 }
 
 #[test]

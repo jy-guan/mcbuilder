@@ -1229,6 +1229,24 @@ pub(crate) fn tree(info: &TreeInfo, node: &Node, depth: u32) -> String {
         }
     }
     table.write(&mut out);
+    for gap in &opened.gaps {
+        let progress = info.progress.as_deref().unwrap_or("progress");
+        let found = [
+            (&gap.win, "win points", 100.0),
+            (&gap.progress, progress, 1.0),
+            (&gap.here, "here points", 100.0),
+        ];
+        let found: Vec<String> = found
+            .into_iter()
+            .filter_map(|(gap, name, scale)| {
+                Some(format!("{name} {}", difference(gap.as_ref()?, scale)))
+            })
+            .collect();
+        if !found.is_empty() {
+            let (name, other) = (policy(&gap.policy), policy(&gap.other));
+            out.push_str(&format!("{name} less {other}: {}\n", found.join(", ")));
+        }
+    }
 
     let states = policies.iter().zip(&info.policies);
     let states: Vec<_> = states
