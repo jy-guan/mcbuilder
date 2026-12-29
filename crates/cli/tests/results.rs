@@ -1,4 +1,4 @@
-//! The `run`, `options`, `exact` and `trace` commands.
+//! The `run`, `options`, `tree`, `exact` and `trace` commands.
 
 use std::fs;
 use std::io::Read;
@@ -818,5 +818,106 @@ fn trace_gives_a_run_the_items_asked_for() {
         assert_eq!(output.status.code(), Some(1), "{arguments:?}");
         let found = text(&output.stderr);
         assert!(found.contains(message), "{found}");
+    }
+}
+
+#[test]
+fn tree_writes_json_with_the_shown_children_opened() {
+    let found = json(
+        &["tree", "--runs", "2000", "--depth", "2", "--json"],
+        "tower",
+    );
+    assert_eq!(found["project"], "Tower");
+    assert_eq!((&found["seed"], &found["runs"]), (&1.into(), &2000.into()));
+    let node = &found["node"];
+    assert_eq!(node["policies"].as_array().unwrap().len(), 3);
+    let children = node["children"].as_array().unwrap();
+    assert!(!children.is_empty());
+    for child in children {
+        // Opened if shown and not ended, and no further at depth 2.
+        let opened = child["shown"] == true && child["leaf"] == false;
+        assert_eq!(child.get("node").is_some(), opened, "{child}");
+        if opened {
+            let below = child["node"]["children"].as_array().unwrap();
+            assert!(below.iter().all(|child| child.get("node").is_none()));
+        }
+    }
+}
+
+/// The paths of the lines of a tree written as text, each with the number of
+/// runs that its first policy shows.
+fn lines(found: &str) -> Vec<(String, String)> {
+    let tree = found.split_once("joined with \" > \".\n").unwrap().1;
+    let mut above: Vec<&str> = Vec::new();
+    let mut lines = Vec::new();
+    let mut waiting = None;
+    for line in tree.lines() {
+        let label = line.trim_start().split("  ").next().unwrap();
+        let chain = label.contains(": ") && label.starts_with(|c: char| c.is_ascii_lowercase());
+        let cells = if chain {
+            above.truncate((line.len() - line.trim_start().len()) / 2);
+            above.push(label);
+            waiting = Some(above.join(" > "));
+            line.trim_start().strip_prefix(label).unwrap()
+        } else {
+            line
+        };
+        // The numbers are on the same line, or else on the next.
+        if let Some((_, after)) = cells.split_once(") ")
+            && let Some(path) = waiting.take()
+        {
+            let runs = after.split_whitespace().next().unwrap();
+            lines.push((path, runs.replace(',', "")));
+        }
+    }
+    lines
+}
+
+#[test]
+fn a_line_of_a_tree_can_be_opened() {
+    let arguments = [
+        "tree", "--runs", "2000", "--depth", "2", "--policy", "random",
+    ];
+    let output = mcb(&arguments, "tower");
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    let found = text(&output.stdout);
+    let lines = lines(&found);
+    assert!(lines.len() >= 4, "{found}");
+    for (path, runs) in lines {
+        let opened = json(
+            &[&arguments[..], &["--json", "--open", &path]].concat(),
+            "tower",
+        );
+        let here = &opened["node"]["policies"][0]["here"]["runs"];
+        assert_eq!(here.to_string(), runs, "{path}");
+    }
+
+    let path = "climb.fight: cleared > climb.at_top: between";
+    let output = mcb(&[&arguments[..], &["--open", path]].concat(), "tower");
+    let found = text(&output.stdout);
+    assert!(found.contains(&format!("\nAt {path}\n")), "{found}");
+}
+
+#[test]
+fn tree_says_what_is_wrong() {
+    for (arguments, message) in [
+        (
+            &["tree", "--runs", "50", "--open", "climb.fight"][..],
+            "write 'graph.node: way'",
+        ),
+        (
+            &["tree", "--runs", "50", "--open", "climb.cellar: x"],
+            "no node called 'climb.cellar'",
+        ),
+        (
+            &["tree", "--runs", "50", "--unfold", "cellar"],
+            "the project has: climb, fight, shop",
+        ),
+    ] {
+        let output = mcb(arguments, "tower");
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        let error = text(&output.stderr);
+        assert!(error.contains(message), "{error}");
     }
 }

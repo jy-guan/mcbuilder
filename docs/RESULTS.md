@@ -7,6 +7,7 @@
 | `mcb trace <project>` | Explain a single run, step by step |
 | `mcb options <project>` | Try every option at the choices of many runs, to see what each is worth |
 | `mcb combos <project>` | Give players every pair of items, to see which work together |
+| `mcb tree <project>` | Show the paths that runs took, and open them a branch at a time |
 
 A project with its own Rust modules is run with its own program instead of `mcb`.
 
@@ -14,18 +15,21 @@ A project with its own Rust modules is run with its own program instead of `mcb`
 
 | Option | Commands | Meaning |
 |---|---|---|
-| `--policy NAME` | all | Which player to follow. `run`, `options`, `combos` and `exact` accept it several times, and use every policy if it is left out. `trace` needs it if there are several |
+| `--policy NAME` | all | Which player to follow. `run`, `options`, `combos`, `tree` and `exact` accept it several times, and use every policy if it is left out. `trace` needs it if there are several |
 | `--json` | all | Print JSON instead of text |
-| `--seed N` | `run`, `options`, `combos`, `trace` | Default 1. The same seed gives the same results, on any number of threads |
+| `--seed N` | `run`, `options`, `combos`, `tree`, `trace` | Default 1. The same seed gives the same results, on any number of threads |
 | `--campaign N` | `run`, `options`, `trace` | Runs per player, default 1. See [campaigns](#campaigns) |
-| `--runs N` | `run`, `options`, `combos` | Runs per policy, default 100000, or 10000 for `options`, which plays many more to try the options. Rounded up to whole campaigns. For `combos`, the runs with which each reported pair is measured, default 20000 |
+| `--runs N` | `run`, `options`, `combos`, `tree` | Runs per policy, default 100000, or 10000 for `tree` and for `options`, which plays many more to try the options. Rounded up to whole campaigns. For `combos`, the runs with which each reported pair is measured, default 20000 |
 | `--screen N` | `combos` | Runs with which every pair is tried first, default 2000 |
 | `--top N` | `combos` | How many pairs to measure and report, default 10 |
 | `--measure NAME` | `combos` | What to compare, in place of the `measure` in `game.yaml` |
-| `--threads N` | `run`, `options`, `combos` | Default: one for each processor |
+| `--threads N` | `run`, `options`, `combos`, `tree` | Default: one for each processor |
 | `--most N` | `exact` | The most states to follow, default 5000000. More need more time and memory |
 | `--run N` | `trace` | Which run to explain, counting from 0. Default 0 |
 | `--grant A,B` | `trace` | Give the run these items, one or more, as `combos` does |
+| `--open PATH` | `tree` | The node to open, such as `"climb.fight: cleared > climb.between: shop"`; default the start |
+| `--unfold GRAPH` | `tree` | Show the steps inside this graph; may be repeated |
+| `--depth N` | `tree` | Levels to open below the node, default 3 |
 
 Results go to standard output. Progress and errors go to standard error, and a command that
 fails exits with status 1. If a run fails, no statistics are given: the error names the run,
@@ -202,6 +206,60 @@ Some details:
   items it was given.
 - Trying every pair of 150 items takes 11,000 times as long as `mcb run` with as many runs. Limit them
   with `tag`, or lower `--screen`.
+
+## The tree
+
+`mcb tree` shows how runs got where they ended: the paths they took, opened a branch at a time. It
+plays the runs that `mcb run` plays with the same seed and number of runs, without campaigns, so
+the ends of the tree add up to the results of `mcb run` exactly.
+
+**Steps.** A run is a path of steps, written `graph.node: way`. Each node with more than one way
+out adds one:
+
+| Node | The way |
+|---|---|
+| `chance`, with a module or without | the outcome |
+| `choice` of options | the option |
+| `choice` of an item | the item, or `pass` |
+| `chance` that draws | the items drawn, in the order of their names, as `ant, bee`; `nothing` if none |
+| `check` | the node it goes on to |
+| `call` of a folded graph, with `next` by outcome | the outcome the graph ended with |
+| the `end` of the start graph | its outcome, or `end` if it has none: the last step of every run |
+
+Effects add none, even when a module rolls dice inside one.
+
+**Folding.** Every graph but the start graph is folded: a `call` of it is one step, and nothing
+inside it is one. A call with a single `next` is then no step at all. `--unfold` puts a graph's
+own steps in place of the call's.
+
+**Nodes and chains.** A node of the tree is the runs that share a path so far, and its children
+are the different next steps they took. Where all the runs of a child take the same step next,
+it is written on the same line, so a line is a chain of steps. A node's path is the chain of its
+line and of those it is indented under, joined with ` > `, after the path that was opened; that
+is what `--open` takes. A path may stop in the middle of a chain. The empty path is the start,
+where the steps that every run begins with are listed first.
+
+**The numbers.**
+
+- On each line, for each policy: the **chance of the step**, the share of the node's runs that
+  take it, with its 95% interval and the number of runs; "not taken" if the policy has none
+  there. The JSON also has the **chance of getting there**, out of all runs.
+- **What follows** is how the opened node's runs end: the share of each outcome, and of each
+  `end` node, and the mean of each metric recorded at `run_end`.
+- **State here** is that of the node's runs as each reaches the node of its next step, or its
+  end. A variable that all agree on is given; otherwise the mean, smallest and largest number,
+  the share in which a boolean is true, or the share with each text. For each collection, the
+  share of runs holding at least one copy of each item, and for each status the share holding
+  it. The text names the five most held items.
+
+Children are in order of chance, taking for each the highest among the policies. They are shown
+until, for every policy, those shown hold 90% of the node's runs, eight at most and one at least.
+A single child left over is shown too, rather than counted as one other.
+The rest are counted on a line such as `12 others: 4.0%, 3.1%`, one share for each policy.
+
+The JSON has `project`, `seed`, `runs`, `policies`, `unfolded` and `node`. A node has `path`,
+`chain` (at the start only), `policies`, `children` (all of them, each with `chain`, `leaf`,
+`shown`, its own `policies` and, if it was opened, `node`) and `others`.
 
 ### How accurate it is
 

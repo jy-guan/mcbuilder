@@ -585,6 +585,20 @@ fn words_of_formulas_are_reserved() {
 }
 
 #[test]
+fn the_tree_words_for_no_item_cannot_name_an_item() {
+    for word in ["pass", "nothing"] {
+        Tower::new()
+            .edit("items.yaml", "whetstone:", &format!("{word}:"))
+            .fails(&[(
+                &format!("items.yaml: {word}: "),
+                &format!("an item cannot be called '{word}'"),
+            )]);
+    }
+    // Other names may use them.
+    project(&Tower::new().edit("state.yaml", "offers: {}", "offers: {}\n  pass: {}"));
+}
+
+#[test]
 fn bad_names_and_numbers() {
     Tower::new()
         .edit("game.yaml", "version: 1", "version: 2")

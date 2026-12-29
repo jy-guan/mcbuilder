@@ -1,11 +1,12 @@
-//! The `run`, `options`, `combos`, `exact` and `trace` commands.
+//! The `run`, `options`, `combos`, `tree`, `exact` and `trace` commands.
 
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::Path;
 
 use mcbuilder_engine::Registry;
 use mcbuilder_engine::report::{
-    ComboRunError, ComboSettings, CombosError, ExactError, OptionsError, PolicyError, ReportError,
+    ComboRunError, ComboSettings, CombosError, ExactError, Opened, OptionsError, PolicyError,
+    ReportError, Tree, TreeError, TreeSettings, TreeStep,
 };
 use mcbuilder_engine::runtime::{Game, Plan, PolicyId, Unsolved};
 use serde::Serialize;
@@ -71,6 +72,117 @@ pub(crate) fn options(registry: &Registry, folder: &Path, options: &RunOptions) 
             false
         }
     }
+}
+
+/// What `tree` was asked to do.
+pub(crate) struct TreeOptions {
+    pub policies: Vec<String>,
+    pub runs: NonZeroU64,
+    pub seed: u64,
+    pub threads: Option<NonZeroUsize>,
+    /// The path of the node to open.
+    pub open: Option<String>,
+    pub unfold: Vec<String>,
+    pub depth: u32,
+    pub json: bool,
+}
+
+/// An opened node and those of its children that are opened too, each at the
+/// position of its child.
+pub(crate) struct Node {
+    pub opened: Opened,
+    pub below: Vec<Option<Node>>,
+}
+
+pub(crate) fn tree(registry: &Registry, folder: &Path, options: &TreeOptions) -> bool {
+    let path = match TreeStep::parse_path(options.open.as_deref().unwrap_or_default()) {
+        Ok(path) => path,
+        Err(message) => {
+            complain!("error: {message}");
+            return false;
+        }
+    };
+    let Some((game, policies)) = prepare(registry, folder, &options.policies) else {
+        return false;
+    };
+    let runs = options.runs.get();
+    let total = runs.saturating_mul(policies.len() as u64);
+    let settings = TreeSettings {
+        seed: options.seed,
+        runs: options.runs,
+        threads: threads_or_all(options.threads),
+        unfold: options.unfold.clone(),
+        ..TreeSettings::new(policies)
+    };
+    // For the command that traces a failed run.
+    let plan = Plan {
+        policy: None,
+        seed: options.seed,
+        players: runs,
+        campaign: NonZeroU64::MIN,
+        threads: settings.threads,
+    };
+    let fail = |error: TreeError| {
+        match error {
+            TreeError::Run(error) => failed(folder, &plan, &error),
+            error => complain!("error: {error}"),
+        }
+        false
+    };
+    let progress = Progress::new("runs", Some(total));
+    let tree = game.tree(settings, |runs| progress.add(runs));
+    progress.finish();
+    let tree = match tree {
+        Ok(tree) => tree,
+        Err(error) => return fail(error),
+    };
+    let progress = Progress::new("run steps replayed", None);
+    let node = expand(&tree, &path, options.depth, &progress);
+    progress.finish();
+    let node = match node {
+        Ok(node) => node,
+        Err(error) => return fail(error),
+    };
+    let info = tree.info();
+    if !options.json {
+        return print(&text::tree(&info, &node, options.depth));
+    }
+    let mut value = serde_json::to_value(&info).expect("plain data");
+    value["node"] = nested(&node);
+    output(true, &value, String::new)
+}
+
+/// Opens the node of `path`, and `depth - 1` levels of the children shown
+/// below it.
+fn expand(
+    tree: &Tree,
+    path: &[TreeStep],
+    depth: u32,
+    progress: &Progress,
+) -> Result<Node, TreeError> {
+    let opened = tree.open(path, |runs| progress.add(runs))?;
+    let mut below = Vec::with_capacity(opened.children.len());
+    for child in &opened.children {
+        let node = if depth > 1 && child.shown && !child.leaf {
+            let path = [&opened.path[..], &opened.chain, &child.chain].concat();
+            Some(expand(tree, &path, depth - 1, progress)?)
+        } else {
+            None
+        };
+        below.push(node);
+    }
+    Ok(Node { opened, below })
+}
+
+/// A node as JSON, with each opened child's node in it.
+fn nested(node: &Node) -> serde_json::Value {
+    let mut value = serde_json::to_value(&node.opened).expect("plain data");
+    for (index, below) in node.below.iter().enumerate() {
+        if let Some(below) = below {
+            value["children"][index]["node"] = nested(below);
+        }
+    }
+    value
 }
 
 /// What `combos` was asked to do.

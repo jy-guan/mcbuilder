@@ -37,6 +37,9 @@ impl<'g> Run<'g> {
         if self.log.is_some() {
             self.log_scored(node, scores, index)?;
         }
+        if self.trail.is_some() {
+            self.trail_way(node, index);
+        }
         self.take(&options[index])?;
         Ok(Open::Nothing)
     }
@@ -110,6 +113,9 @@ impl<'g> Run<'g> {
         }
         if self.log.is_some() {
             self.log_scored_pick(choice, pick, pass, index)?;
+        }
+        if self.trail.is_some() {
+            self.trail_picked(node, choice.from, index);
         }
         self.take_pick(choice, index)?;
         Ok(Open::Nothing)

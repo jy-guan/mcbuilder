@@ -11,6 +11,7 @@ use mcbuilder_engine::formula::Parameter;
 use mcbuilder_engine::formula::State;
 use mcbuilder_engine::model::{Project, Scalar};
 use mcbuilder_engine::module::{ChanceCall, EffectCall, Input, Module, Use};
+use mcbuilder_engine::report::{Tree, TreeSettings, TreeStep};
 use mcbuilder_engine::runtime::{
     End, Failure, Game, Plan, PolicyId, SimulateError, Snapshot, Solution,
 };
@@ -434,4 +435,93 @@ pub fn simulate<T: Send>(
         SimulateError::Failed(failure) => failure,
         SimulateError::Stopped => unreachable!("a closure never stops"),
     })
+}
+
+/// Every policy of a game, or none if it has none.
+pub fn all_policies(game: &Game) -> Vec<Option<PolicyId>> {
+    game.choose_policies(&[]).unwrap()
+}
+
+/// A tree of every policy with these runs and unfolded graphs.
+pub fn tree<'g>(game: &'g Game, runs: u64, unfold: &[&str]) -> Tree<'g> {
+    let settings = TreeSettings {
+        runs: NonZeroU64::new(runs).unwrap(),
+        threads: NonZeroUsize::new(4).unwrap(),
+        unfold: unfold.iter().map(ToString::to_string).collect(),
+        ..TreeSettings::new(all_policies(game))
+    };
+    game.tree(settings, |_| {}).unwrap()
+}
+
+/// Opens every node of a tree and gives each leaf: its full path, and its runs
+/// of each policy.
+pub fn leaves(tree: &Tree) -> Vec<(Vec<TreeStep>, Vec<u64>)> {
+    let mut leaves = Vec::new();
+    let mut open = vec![Vec::new()];
+    while let Some(path) = open.pop() {
+        let node = tree.open(&path, |_| {}).unwrap();
+        let start = [&node.path[..], &node.chain].concat();
+        if node.children.is_empty() {
+            let runs = node.policies.iter().map(|p| p.here.runs).collect();
+            leaves.push((start.clone(), runs));
+        }
+        for child in node.children {
+            let path = [&start[..], &child.chain].concat();
+            if child.leaf {
+                let runs = child.policies.iter().map(|p| p.here.runs).collect();
+                leaves.push((path, runs));
+            } else {
+                open.push(path);
+            }
+        }
+    }
+    leaves
+}
+
+/// Asserts that the leaves of a tree hold, at each `end` node, exactly the runs
+/// of a report with the same seed, and that the root says of what follows what
+/// the report does.
+#[track_caller]
+pub fn ends_add_up(game: &Game, runs: u64, unfold: &[&str]) {
+    let policies = all_policies(game);
+    let report = game
+        .report_policies(&plan(None, 1, runs, 4), &policies, |_| {})
+        .unwrap();
+    let tree = tree(game, runs, unfold);
+    let leaves = leaves(&tree);
+    let root = tree.open(&[], |_| {}).unwrap();
+    for (index, (policy, node)) in report.policies.iter().zip(&root.policies).enumerate() {
+        let mut found = BTreeMap::new();
+        for (path, runs) in &leaves {
+            let end = &path.last().expect("every run has an end step").node;
+            let end = end.split_once('.').unwrap().1.to_string();
+            *found.entry(end).or_insert(0) += runs[index];
+        }
+        found.retain(|_, runs| *runs > 0);
+        let expected: BTreeMap<String, u64> = policy
+            .ends
+            .iter()
+            .filter(|end| end.runs > 0)
+            .map(|end| (end.node.clone(), end.runs))
+            .collect();
+        assert_eq!(found, expected, "{:?}", policy.policy);
+
+        assert_eq!(node.policy, policy.policy);
+        assert_eq!(node.here.runs, runs);
+        let follows = node.follows.as_ref().expect("the root has every run");
+        assert_eq!(follows.ends, policy.ends);
+        assert_eq!(follows.outcomes, policy.outcomes);
+        let at_end = policy.metrics.iter().filter(|m| m.at == "run_end");
+        assert_eq!(follows.metrics.len(), at_end.clone().count());
+        for (mine, theirs) in follows.metrics.iter().zip(at_end) {
+            assert_eq!(mine.metric, theirs.metric);
+            let near = |a: Option<f64>, b: Option<f64>| match (a, b) {
+                (Some(a), Some(b)) => (a - b).abs() <= 1e-9 * b.abs().max(1.0),
+                _ => a == b,
+            };
+            assert!(near(Some(mine.mean), theirs.all.mean), "{}", mine.metric);
+            assert!(near(mine.low, theirs.all.low), "{}", mine.metric);
+            assert!(near(mine.high, theirs.all.high), "{}", mine.metric);
+        }
+    }
 }

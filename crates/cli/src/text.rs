@@ -1,11 +1,13 @@
 //! Results for a person to read.
 
 use mcbuilder_engine::report::{
-    ChoiceReport, Combo, CombosPolicy, CombosReport, Difference, ExactReport, ExactSummary,
-    Measure, MetricReport, OptionsReport, Quantiles, Report, Signals, Summary, TestedChoice,
-    ValueShare, Waits,
+    Chance, ChoiceReport, Combo, CombosPolicy, CombosReport, Difference, ExactReport, ExactSummary,
+    Measure, MetricReport, OptionsReport, Quantiles, Report, Signals, Spread, StateHere, Summary,
+    TestedChoice, TreeInfo, TreeStep, ValueShare, Waits,
 };
 use mcbuilder_engine::runtime::{Counters, Odds, Trace, Value, What};
+
+use crate::results::Node;
 
 /// The most values of a metric whose shares are shown.
 const VALUES: usize = 12;
@@ -687,7 +689,7 @@ fn values(table: &mut Table, values: &Option<Vec<ValueShare>>, boolean: bool) {
         .push(Row::Line(format!("  values  {}", shown.join(", "))));
 }
 
-/// A value of `by`.
+/// A value of `by`, or of a variable.
 fn group(value: &Value) -> String {
     match value {
         Value::Number(n) => number(*n),
@@ -975,6 +977,289 @@ pub(crate) fn trace(trace: &Trace) -> String {
             out.push('\n');
         }
     }
+    out
+}
+
+/// The width that the lines of a tree aim to stay within.
+const WIDTH: usize = 100;
+
+/// The most items of a collection that are named.
+const HELD: usize = 5;
+
+/// One line of a tree: a label and a cell for each policy, or text alone.
+enum Branch {
+    Cells(String, Vec<String>),
+    Line(String),
+}
+
+fn one_decimal(share: f64) -> String {
+    format!("{:.1}", share * 100.0)
+}
+
+/// A chance with its interval and number of runs.
+fn chance(chance: &Chance) -> String {
+    format!(
+        "{}% ({}–{}) {}",
+        one_decimal(chance.share),
+        one_decimal(chance.low),
+        one_decimal(chance.high),
+        count(chance.runs)
+    )
+}
+
+/// Parts joined by `separator` on lines of at most [`WIDTH`], each indented.
+fn wrapped(out: &mut String, indent: &str, parts: &[String], separator: &str) {
+    let mut line = String::new();
+    for part in parts {
+        let width = indent.len() + line.chars().count() + separator.len() + part.chars().count();
+        if !line.is_empty() && width > WIDTH {
+            out.push_str(&format!("{indent}{line}{}\n", separator.trim_end()));
+            line.clear();
+        }
+        if !line.is_empty() {
+            line.push_str(separator);
+        }
+        line.push_str(part);
+    }
+    if !line.is_empty() {
+        out.push_str(&format!("{indent}{line}\n"));
+    }
+}
+
+fn state(out: &mut String, indent: &str, state: &StateHere) {
+    let variables: Vec<String> = state
+        .variables
+        .iter()
+        .map(|held| {
+            let name = &held.variable;
+            match &held.spread {
+                Spread::Same { value } => format!("{name} {}", group(value)),
+                Spread::Numbers { mean, min, max } => {
+                    let (mean, min, max) = (number(*mean), number(*min), number(*max));
+                    format!("{name} {mean} ({min}–{max})")
+                }
+                Spread::Booleans { share } => format!("{name} true in {}", percent(*share)),
+                Spread::Texts { values } => {
+                    let values: Vec<String> = values
+                        .iter()
+                        .map(|v| format!("{} {}", v.value, percent(v.share)))
+                        .collect();
+                    format!("{name} {}", values.join(" or "))
+                }
+            }
+        })
+        .collect();
+    wrapped(out, indent, &variables, "; ");
+    for held in &state.collections {
+        let mut items: Vec<String> = held
+            .items
+            .iter()
+            .take(HELD)
+            .map(|item| format!("{} {}", item.item, percent(item.share)))
+            .collect();
+        if held.items.len() > HELD {
+            items.push(format!("{} more", held.items.len() - HELD));
+        }
+        if items.is_empty() {
+            items.push("nothing".to_string());
+        }
+        items[0] = format!("{}: {}", held.collection, items[0]);
+        wrapped(out, indent, &items, ", ");
+    }
+    let statuses: Vec<String> = state
+        .statuses
+        .iter()
+        .map(|held| format!("{} {}", held.status, percent(held.share)))
+        .collect();
+    if !statuses.is_empty() {
+        out.push_str(&format!("{indent}statuses: {}\n", statuses.join(", ")));
+    }
+}
+
+/// The lines of the children shown below a node, and of theirs.
+fn branches(lines: &mut Vec<Branch>, node: &Node, level: usize, depth: u32) {
+    if depth == 0 {
+        return;
+    }
+    let indent = "  ".repeat(level);
+    let children = node.opened.children.iter().zip(&node.below);
+    for (child, below) in children.filter(|(child, _)| child.shown) {
+        let cells = child.policies.iter().map(|p| match &p.step {
+            Some(step) if step.runs > 0 => chance(step),
+            _ => "not taken".to_string(),
+        });
+        let label = format!("{indent}{}", TreeStep::path_text(&child.chain));
+        lines.push(Branch::Cells(label, cells.collect()));
+        if let Some(below) = below {
+            branches(lines, below, level + 1, depth - 1);
+        }
+    }
+    let others = &node.opened.others;
+    if others.children > 0 {
+        let shares: Vec<String> = others
+            .policies
+            .iter()
+            .map(|p| match p.share {
+                Some(share) => format!("{}%", one_decimal(share)),
+                None => "-".to_string(),
+            })
+            .collect();
+        let noun = if others.children == 1 {
+            "other"
+        } else {
+            "others"
+        };
+        lines.push(Branch::Line(format!(
+            "{indent}{} {noun}: {}",
+            count(others.children as u64),
+            shares.join(", ")
+        )));
+    }
+}
+
+/// Writes lines with the cells in columns after the labels. A label too long
+/// for that has a line of its own, and its cells follow on the next.
+fn columns(out: &mut String, lines: &[Branch]) {
+    let mut widths: Vec<usize> = Vec::new();
+    let mut label_width = 0;
+    for line in lines {
+        let Branch::Cells(label, cells) = line else {
+            continue;
+        };
+        label_width = label_width.max(label.chars().count());
+        widths.resize(widths.len().max(cells.len()), 0);
+        for (width, cell) in widths.iter_mut().zip(cells) {
+            *width = (*width).max(cell.chars().count());
+        }
+    }
+    let cells_width: usize = widths.iter().map(|width| width + 2).sum();
+    let label_width = label_width.min(WIDTH.saturating_sub(cells_width).max(24));
+    for line in lines {
+        let text = match line {
+            Branch::Line(text) => text.clone(),
+            Branch::Cells(label, cells) => {
+                let mut text = label.clone();
+                if label.chars().count() > label_width {
+                    out.push_str(&text);
+                    out.push('\n');
+                    text.clear();
+                }
+                let mut text = format!("{text:<label_width$}");
+                for (cell, &width) in cells.iter().zip(&widths) {
+                    text.push_str(&format!("  {cell:>width$}"));
+                }
+                text
+            }
+        };
+        out.push_str(text.trim_end());
+        out.push('\n');
+    }
+}
+
+pub(crate) fn tree(info: &TreeInfo, node: &Node, depth: u32) -> String {
+    let opened = &node.opened;
+    let unfolded = if info.unfolded.is_empty() {
+        "none".to_string()
+    } else {
+        info.unfolded.join(", ")
+    };
+    let names: Vec<String> = info
+        .policies
+        .iter()
+        .map(|p| policy(p).to_string())
+        .collect();
+    let mut out = format!(
+        "{}: {} runs of each policy, seed {}\nPolicies: {}. Unfolded: {unfolded}.\n\n",
+        heading(&info.project),
+        count(info.runs),
+        info.seed,
+        info.policies
+            .iter()
+            .map(|p| p.as_deref().unwrap_or("(none)"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    if opened.path.is_empty() {
+        out.push_str("At the start\n");
+    } else {
+        out.push_str(&format!("At {}\n", TreeStep::path_text(&opened.path)));
+    }
+    if !opened.chain.is_empty() {
+        let chain = TreeStep::path_text(&opened.chain);
+        out.push_str(&format!("Every run first takes: {chain}\n"));
+    }
+    out.push('\n');
+
+    let mut table = Table::default();
+    let mut head = vec![String::new()];
+    head.extend(names.iter().cloned());
+    table.row(head);
+    let policies = &opened.policies;
+    let mut here = vec!["get here".to_string()];
+    here.extend(policies.iter().map(|p| chance(&p.here)));
+    table.row(here);
+    // Every policy that gets here has the same outcomes and metrics.
+    if let Some(follows) = policies.iter().find_map(|p| p.follows.as_ref()) {
+        for (index, o) in follows.outcomes.iter().enumerate() {
+            let mut row = vec![outcome(&o.outcome).to_string()];
+            row.extend(policies.iter().map(|p| match &p.follows {
+                Some(follows) => {
+                    let o = &follows.outcomes[index];
+                    share(o.share, o.low, o.high)
+                }
+                None => "-".to_string(),
+            }));
+            table.row(row);
+        }
+        for (index, metric) in follows.metrics.iter().enumerate() {
+            let mut row = vec![format!("{} (mean)", metric.metric)];
+            row.extend(policies.iter().map(|p| match &p.follows {
+                Some(follows) => {
+                    let m = &follows.metrics[index];
+                    match (m.low, m.high) {
+                        (Some(low), Some(high)) => {
+                            format!("{} [{}, {}]", number(m.mean), number(low), number(high))
+                        }
+                        _ => number(m.mean),
+                    }
+                }
+                None => "-".to_string(),
+            }));
+            table.row(row);
+        }
+    }
+    table.write(&mut out);
+
+    let states = policies.iter().zip(&info.policies);
+    let states: Vec<_> = states
+        .filter_map(|(held, name)| Some((held.state.as_ref()?, name)))
+        .collect();
+    let alike = states.windows(2).all(|two| two[0].0 == two[1].0);
+    for (found, name) in states.iter().take(if alike { 1 } else { states.len() }) {
+        match name {
+            // Said once if it is the same for all.
+            Some(name) if !alike || info.policies.len() == 1 => {
+                out.push_str(&format!("\nState here, {name}\n"));
+            }
+            _ => out.push_str("\nState here\n"),
+        }
+        state(&mut out, "  ", found);
+    }
+
+    if depth == 0 {
+        return out;
+    }
+    if opened.children.is_empty() {
+        out.push_str("\nEvery run has ended here.\n");
+        return out;
+    }
+    out.push_str(
+        "\nThe chance of each step (95% interval) and its runs. A node's path is its line and \
+         those\nit is indented under, joined with \" > \".\n\n",
+    );
+    let mut lines = vec![Branch::Cells(String::new(), names)];
+    branches(&mut lines, node, 0, depth);
+    columns(&mut out, &lines);
     out
 }
 

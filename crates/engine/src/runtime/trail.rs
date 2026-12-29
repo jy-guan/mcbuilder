@@ -1,0 +1,356 @@
+//! The steps of a run, as the tree of [`Game::tree`] sees them.
+//!
+//! A step is the way a run took out of a node that has more than one. Like a
+//! trace's [`Log`](super::trace::Log), a [`Trail`] is carried by a [`Run`] only
+//! when asked for, so that simulating pays next to nothing for it.
+//!
+//! Graphs are folded unless named, apart from the start graph. A call into a
+//! folded graph is one step, taken on return, and nothing run inside it is one.
+//! Which nodes add a step follows from the game alone ([`Rules`]), so a run can
+//! be stopped just before its next one, saved, and carried on from there.
+
+use std::mem::{size_of, size_of_val};
+use std::sync::Arc;
+
+use super::run::{Run, Snapshot};
+use super::{Action, Draw, Game, NodeId, PolicyId, Return};
+use crate::error::Error;
+use crate::formula::ItemId;
+
+/// How a run left a node.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) enum Way {
+    /// The position of the outcome or option, of the item picked (the number of
+    /// items to pass), of the called graph's outcome, or of the node that a
+    /// `check` goes on to.
+    Index(u32),
+    /// The items drawn, in the order of their names.
+    Items(Box<[u32]>),
+    /// The end of the run.
+    End,
+}
+
+/// One step: the node and the way taken.
+pub(crate) type StepKey = (NodeId, Way);
+
+/// A way that no run takes, for a name that stands for none.
+const NO_WAY: Way = Way::Index(u32::MAX);
+
+/// What of a game decides its steps, for one choice of graphs to unfold.
+pub(crate) struct Rules {
+    /// The nodes that add a step, when reached outside every folded graph.
+    stops: Vec<bool>,
+    /// The `call` nodes into a folded graph.
+    folds: Vec<bool>,
+    /// The names of the ways of each node that has a list of them.
+    names: Vec<Vec<String>>,
+}
+
+impl Rules {
+    /// Unfolds these graphs. An error gives one that there is not, and those
+    /// there are.
+    pub fn new(game: &Game, unfold: &[String]) -> Result<Self, (String, Vec<String>)> {
+        let mut graphs: Vec<&str> = Vec::new();
+        for node in &game.nodes {
+            if !graphs.contains(&node.graph.as_str()) {
+                graphs.push(&node.graph);
+            }
+        }
+        if let Some(unknown) = unfold.iter().find(|name| !graphs.contains(&name.as_str())) {
+            let known = graphs.iter().map(ToString::to_string).collect();
+            return Err((unknown.clone(), known));
+        }
+        let start = &game.nodes[game.entry.0].graph;
+        let folded = |graph: &String| graph != start && !unfold.contains(graph);
+        let items = || game.items.iter().map(|item| item.name.clone());
+        let mut stops = Vec::with_capacity(game.nodes.len());
+        let mut folds = vec![false; game.nodes.len()];
+        let mut names = Vec::with_capacity(game.nodes.len());
+        for (index, node) in game.nodes.iter().enumerate() {
+            let open = !folded(&node.graph);
+            let mut listed = Vec::new();
+            let stop = match &node.action {
+                Action::Effect { .. } => false,
+                Action::Check { cases, otherwise } => {
+                    open && cases.iter().any(|(_, target)| target != otherwise)
+                }
+                Action::Chance { .. } | Action::Module(_) | Action::Choice { .. } => {
+                    listed.clone_from(&node.options);
+                    open && node.options.len() > 1
+                }
+                Action::Pick(_) => {
+                    listed = items().chain(["pass".to_string()]).collect();
+                    open
+                }
+                Action::Draw(_) => open,
+                Action::Call { entry, next } => {
+                    let called = &game.nodes[entry.0].graph;
+                    folds[index] = folded(called);
+                    if let Return::ByOutcome(targets) = next {
+                        listed = game.outcome_names(called, targets.len());
+                    }
+                    open && folds[index] && listed.len() > 1
+                }
+                Action::End { .. } => node.graph == *start,
+            };
+            stops.push(stop);
+            names.push(listed);
+        }
+        Ok(Self {
+            stops,
+            folds,
+            names,
+        })
+    }
+}
+
+impl Snapshot {
+    /// About the memory that a copy of it takes.
+    pub(crate) fn size(&self) -> usize {
+        fn flat<T>(held: &[T]) -> usize {
+            size_of_val(held)
+        }
+        fn nested<T>(held: &[Vec<T>]) -> usize {
+            flat(held) + held.iter().map(|inner| flat(inner)).sum::<usize>()
+        }
+        let state = &self.state;
+        size_of::<Self>()
+            + flat(&state.variables)
+            + nested(&state.collections)
+            + nested(&state.counters)
+            + flat(&state.stacks)
+            + flat(&self.calls)
+            + flat(&self.visits)
+    }
+}
+
+impl Game {
+    /// The outcomes of a graph, in the order of their positions.
+    fn outcome_names(&self, graph: &str, count: usize) -> Vec<String> {
+        let mut names = vec![String::new(); count];
+        for node in self.nodes.iter().filter(|node| node.graph == graph) {
+            if let Action::End {
+                outcome: Some(outcome),
+                ..
+            } = &node.action
+            {
+                names[outcome.index].clone_from(&outcome.name);
+            }
+        }
+        names
+    }
+
+    /// The node and way of a step, by name.
+    pub(crate) fn step_names(&self, rules: &Rules, (node, way): &StepKey) -> (String, String) {
+        let held = &self.nodes[node.0];
+        let name = format!("{}.{}", held.graph, held.name);
+        let way = match way {
+            Way::End => self.outcome(*node).unwrap_or("end").to_string(),
+            Way::Items(items) if items.is_empty() => "nothing".to_string(),
+            Way::Items(items) => {
+                let names: Vec<&str> = items
+                    .iter()
+                    .map(|&item| self.items[item as usize].name.as_str())
+                    .collect();
+                names.join(", ")
+            }
+            &Way::Index(index) => match &held.action {
+                Action::Check { .. } => self.nodes[index as usize].name.clone(),
+                _ => rules.names[node.0][index as usize].clone(),
+            },
+        };
+        (name, way)
+    }
+
+    /// The step that these names stand for, or `None` if there is no such
+    /// node. A way that the node does not have gives a step that no run takes.
+    pub(crate) fn step_key(&self, rules: &Rules, node: &str, way: &str) -> Option<StepKey> {
+        let (graph, name) = node.split_once('.')?;
+        let index = self
+            .nodes
+            .iter()
+            .position(|n| n.graph == graph && n.name == name)?;
+        let position = |found: Option<usize>| found.map_or(NO_WAY, |i| Way::Index(i as u32));
+        let held = &self.nodes[index];
+        let way = match &held.action {
+            Action::End { .. } => {
+                let found = self.outcome(NodeId(index)).unwrap_or("end") == way;
+                if found { Way::End } else { NO_WAY }
+            }
+            Action::Draw(_) if way == "nothing" => Way::Items(Box::default()),
+            Action::Draw(_) => {
+                let items: Option<Vec<u32>> = way
+                    .split(',')
+                    .map(|name| {
+                        let name = name.trim();
+                        let found = self.items.iter().position(|item| item.name == name);
+                        found.map(|i| i as u32)
+                    })
+                    .collect();
+                items.map_or(NO_WAY, |items| Way::Items(self.by_name(items)))
+            }
+            Action::Check { .. } => position(
+                self.nodes
+                    .iter()
+                    .position(|n| n.graph == graph && n.name == way),
+            ),
+            _ => position(rules.names[index].iter().position(|name| name == way)),
+        };
+        Some((NodeId(index), way))
+    }
+
+    fn by_name(&self, mut items: Vec<u32>) -> Box<[u32]> {
+        items.sort_unstable_by_key(|&item| &self.items[item as usize].name);
+        items.into_boxed_slice()
+    }
+}
+
+/// What a run keeps to tell its steps.
+pub(super) struct Trail {
+    rules: Arc<Rules>,
+    /// The outermost call into a folded graph that the run is inside, and how
+    /// deep the calls were just after it.
+    inside: Option<(NodeId, usize)>,
+    /// The last step taken.
+    step: Option<StepKey>,
+}
+
+impl Trail {
+    fn note(&mut self, node: NodeId, way: Way) {
+        if self.inside.is_none() && self.rules.stops[node.0] {
+            self.step = Some((node, way));
+        }
+    }
+}
+
+impl Run<'_> {
+    /// Notes the way out of node `id`, which has run without leaving anything
+    /// to be picked. The choices of a weighted policy are noted as they are
+    /// made.
+    #[inline(never)]
+    pub(super) fn trail_moved(&mut self, id: NodeId) {
+        let game = self.game;
+        let snapshot = &self.snapshot;
+        let Some(trail) = &mut self.trail else {
+            return;
+        };
+        match &game.nodes[id.0].action {
+            Action::Check { .. } => trail.note(id, Way::Index(snapshot.node.0 as u32)),
+            Action::Call { .. } if trail.inside.is_none() && trail.rules.folds[id.0] => {
+                trail.inside = Some((id, snapshot.calls.len()));
+            }
+            Action::End { outcome, .. } => match trail.inside {
+                Some((call, depth)) if snapshot.calls.len() < depth => {
+                    trail.inside = None;
+                    let index = outcome.as_ref().map_or(0, |outcome| outcome.index);
+                    trail.note(call, Way::Index(index as u32));
+                }
+                _ if snapshot.finished => trail.note(id, Way::End),
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+
+    /// Notes the option or outcome taken at node `id`.
+    #[inline(never)]
+    pub(super) fn trail_way(&mut self, id: NodeId, index: usize) {
+        if let Some(trail) = &mut self.trail {
+            trail.note(id, Way::Index(index as u32));
+        }
+    }
+
+    /// Notes what is to be picked at `pick` node `id`: the item at `place` of
+    /// the collection `from`, or passing if that is beyond its end.
+    #[inline(never)]
+    pub(super) fn trail_picked(&mut self, id: NodeId, from: usize, place: usize) {
+        let held = &self.snapshot.state.collections[from];
+        let pass = self.game.items.len();
+        let item = held.get(place).map_or(pass, |item| item.0);
+        self.trail_way(id, item);
+    }
+
+    /// Notes what `draw` added after the first `kept` items.
+    #[inline(never)]
+    pub(super) fn trail_drawn(&mut self, id: NodeId, draw: &Draw, kept: usize) {
+        let drawn = &self.snapshot.state.collections[draw.into][kept..];
+        let drawn: Vec<u32> = drawn.iter().map(|&ItemId(item)| item as u32).collect();
+        let drawn = self.game.by_name(drawn);
+        if let Some(trail) = &mut self.trail {
+            trail.note(id, Way::Items(drawn));
+        }
+    }
+}
+
+/// A run taken from one step to the next. Between them it stands just before
+/// the node of its next step, or at its end, which is where it can be saved.
+pub(crate) struct Walker<'g> {
+    run: Run<'g>,
+}
+
+impl<'g> Walker<'g> {
+    pub fn new(game: &'g Game, rules: &Arc<Rules>) -> Self {
+        let mut run = game.start(None, 0, 0);
+        run.keep_apart();
+        // Metrics and choices are of no use here.
+        run.recording = false;
+        run.trail = Some(Box::new(Trail {
+            rules: Arc::clone(rules),
+            inside: None,
+            step: None,
+        }));
+        Self { run }
+    }
+
+    fn trail(&mut self) -> &mut Trail {
+        self.run.trail.as_mut().expect("a walker has a trail")
+    }
+
+    /// Starts a run and takes it to its first stop.
+    pub fn start(&mut self, policy: Option<PolicyId>, seed: u64, run: u64) -> Result<(), Error> {
+        self.run.restart(seed, run);
+        self.run.snapshot.policy = policy;
+        self.trail().inside = None;
+        self.run_to_stop()
+    }
+
+    /// Carries on from a stop that was saved.
+    pub fn load(&mut self, snapshot: &Snapshot) {
+        self.run.snapshot.copy_from(snapshot);
+        self.trail().inside = None;
+    }
+
+    /// Where the run is.
+    pub fn snapshot(&self) -> &Snapshot {
+        self.run.snapshot()
+    }
+
+    /// Takes the next step and goes on to the stop after it. `None` if the run
+    /// has ended.
+    pub fn advance(&mut self) -> Result<Option<StepKey>, Error> {
+        self.trail().step = None;
+        while self.trail().step.is_none() {
+            if !self.run.step()? {
+                return Ok(None);
+            }
+        }
+        let step = self.trail().step.take();
+        self.run_to_stop()?;
+        Ok(step)
+    }
+
+    fn run_to_stop(&mut self) -> Result<(), Error> {
+        while let Some(node) = self.run.snapshot.position() {
+            let calls = self.run.snapshot.calls.len();
+            let game = self.run.game;
+            let trail = self.trail();
+            // An `end` of the start graph that returns to a caller is no step.
+            let returns = calls > 0 && matches!(game.nodes[node.0].action, Action::End { .. });
+            if trail.inside.is_none() && trail.rules.stops[node.0] && !returns {
+                break;
+            }
+            self.run.step()?;
+        }
+        Ok(())
+    }
+}

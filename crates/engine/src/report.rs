@@ -7,6 +7,7 @@ mod combos;
 mod options;
 mod signals;
 mod stats;
+mod tree;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -25,6 +26,11 @@ pub use self::options::{
 };
 pub use self::signals::{Difference, Gap, Losses, Near, PolicySignals, Signals, Waits, WallRow};
 use self::stats::{Clusters, Dist, Moments, effective, key, normal, value_of, wilson};
+pub use self::tree::{
+    Chance, Child, ChildPolicy, CollectionHere, Follows, ItemShare, MetricMean, NodePolicy, Opened,
+    OtherPolicy, Others, Spread, StateHere, StatusHere, TextShare, Tree, TreeError, TreeInfo,
+    TreeSettings, TreeStep, VariableHere,
+};
 use crate::error::Error;
 pub use crate::runtime::Value;
 use crate::runtime::{

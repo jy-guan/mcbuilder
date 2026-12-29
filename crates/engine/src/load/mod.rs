@@ -470,6 +470,13 @@ fn merge<T>(
             reader.error(&at, message);
             continue;
         }
+        if kind == Kind::Items && matches!(name.as_str(), "pass" | "nothing") {
+            let message = format!(
+                "an item cannot be called '{name}', which the tree uses for a pick or draw \
+                 that takes no item"
+            );
+            reader.error(&at, message);
+        }
         defined.insert((kind, name.clone()), at.file.to_string());
         let value = read(reader, &at);
         into.insert(name, value);

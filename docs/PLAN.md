@@ -593,7 +593,7 @@ chances sampled, and the node says why.
 - **N others.** Children are in order of chance, taking for each the highest among the chosen
   policies. The most likely are shown until they hold 90% of the parent's runs for every
   policy, eight at most; the rest are one line, "12 others, 4%", which opens
-  into the full list.
+  into the full list. A single child left over is shown rather than counted.
 - **Search by name** finds steps whose node, outcome, option or item matches, such as
   `the_duo`. **Search by formula** finds the first step at which it is true, such as
   `gold >= 20 and ante <= 3`. Either plays every run once, then opens the paths to what it
@@ -640,6 +640,22 @@ and pins above. Opening a node of `balatro` at 10,000 runs should take under hal
 | 18 | Exact where the runs share a state | On `tower` and `coinflip`, every chance in the first levels equals a separate Python calculation, and what follows equals the solver's from each node's state; a module with dice stays sampled and says so |
 | 19 | Search and pinned paths, in the command and the page | A formula search finds the same share as a metric that records the same thing; a name search finds a planted item at its known chance; pins survive a reload and an edit, and a lost pin says so |
 | 20 | What if, in the command and the page | On `tower`, at a node with one state, a forced option's numbers equal the solver's from that moment; forcing the option the policy takes anyway gives the node's own numbers exactly |
+
+**Step 16, measured.** With 10,000 runs of every policy, the tree's ends and its whole
+distribution of `balatro`'s `blinds_beaten`, counted from each path's beaten blinds, equal
+`mcb run`'s exactly, for all six policies; so do the ends of `tower`'s three. Over 1,000 seeds,
+`tower`'s 95% intervals held the exact chance 95.1% of the time. Recording steps costs a plain
+`mcb run` nothing measurable. Times for `balatro` at 10,000 runs, folded, in seconds:
+
+| | One policy | All six |
+|---|---|---|
+| Playing the runs | 0.17 | 0.64 |
+| Opening the start | 0.01 | 0.08 |
+| Opening a node 12 blinds deep: from the start / from its parent | 0.12 / 0.03 | 0.57 / 0.07 |
+| Opening a node 20 blinds deep: from the start / from its parent | 0.15 / 0.003 | 0.61 / 0.003 |
+
+A node is opened from its parent's snapshots when they are kept, which is the usual case when
+a tree is opened a level at a time.
 
 **Not in milestone 3:** trees of campaigns, grouping runs by a formula, and editing.
 

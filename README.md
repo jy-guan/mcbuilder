@@ -48,6 +48,9 @@ cargo run --release -p mcbuilder-cli -- options examples/tower
 # Which pairs of items are worth more together than each alone.
 cargo run --release -p mcbuilder-cli -- combos examples/tower
 
+# The paths that runs took, opened a branch at a time.
+cargo run --release -p mcbuilder-cli -- tree examples/tower
+
 # Exact chances, for a project small enough to follow every outcome.
 cargo run --release -p mcbuilder-cli -- exact examples/shop
 

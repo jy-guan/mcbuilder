@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use clap::{Parser, Subcommand};
 use mcbuilder_engine::Registry;
 
-use crate::results::{CombosOptions, RunOptions, TraceOptions};
+use crate::results::{CombosOptions, RunOptions, TraceOptions, TreeOptions};
 
 /// Model games of chance and choice.
 #[derive(Parser)]
@@ -111,6 +111,37 @@ enum Command {
         /// Threads to use; one for each processor if left out.
         #[arg(long, value_name = "N")]
         threads: Option<NonZeroUsize>,
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show the paths that runs took, as a tree opened from any node.
+    Tree {
+        /// The project folder, which holds game.yaml.
+        project: PathBuf,
+        /// A policy to follow; may be repeated. All of them if left out.
+        #[arg(long = "policy", value_name = "NAME")]
+        policies: Vec<String>,
+        /// Runs per policy.
+        #[arg(long, default_value = "10000", value_name = "N")]
+        runs: NonZeroU64,
+        /// The same seed gives the same results.
+        #[arg(long, default_value_t = 1, value_name = "N")]
+        seed: u64,
+        /// Threads to use; one for each processor if left out.
+        #[arg(long, value_name = "N")]
+        threads: Option<NonZeroUsize>,
+        /// The node to open, as `graph.node: way > graph.node: way`; the
+        /// start if left out.
+        #[arg(long, value_name = "PATH")]
+        open: Option<String>,
+        /// Show the steps inside this graph, not only how it ended; may be
+        /// repeated.
+        #[arg(long, value_name = "GRAPH")]
+        unfold: Vec<String>,
+        /// How many levels to open below the node.
+        #[arg(long, default_value_t = 3, value_name = "N")]
+        depth: u32,
         /// Print JSON.
         #[arg(long)]
         json: bool,
@@ -240,6 +271,29 @@ pub fn run_with(registry: Registry) {
                 json,
             };
             results::combos(&registry, &project, &options)
+        }
+        Command::Tree {
+            project,
+            policies,
+            runs,
+            seed,
+            threads,
+            open,
+            unfold,
+            depth,
+            json,
+        } => {
+            let options = TreeOptions {
+                policies,
+                runs,
+                seed,
+                threads,
+                open,
+                unfold,
+                depth,
+                json,
+            };
+            results::tree(&registry, &project, &options)
         }
         Command::Exact {
             project,

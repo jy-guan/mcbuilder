@@ -17,7 +17,8 @@ A project is a folder with a `game.yaml`, which links to the other files.
   tools read them as booleans.
 - Variables, collections and tables share one set of names. None of them, and no module,
   can be called `item`, `and`, `or`, `not`, `true` or `false`. Modules also cannot take
-  the name of a formula function. A collection cannot be called `items`.
+  the name of a formula function. A collection cannot be called `items`, and an item cannot be
+  called `pass` or `nothing`, which the tree uses for a pick or draw that takes no item.
 
 **Values and formulas.** Where a formula is allowed, a YAML number or boolean is a
 plain value and a YAML string is always a formula: `by: 1`, `by: "2 + floor"`.

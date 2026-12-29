@@ -4,6 +4,7 @@ use std::mem::size_of;
 
 use super::random::{Dice, Stream};
 use super::trace::Log;
+use super::trail::Trail;
 use super::{Action, Draw, Effect, Formula, Game, NodeId, Outcome, Pick, PolicyId, Return, Spot};
 use crate::error::Error;
 use crate::formula::{Env, ItemId, State};
@@ -32,7 +33,7 @@ pub struct Snapshot {
 
 impl Snapshot {
     /// Becomes a copy of `other`, keeping the memory already set aside.
-    pub(super) fn copy_from(&mut self, other: &Snapshot) {
+    pub(crate) fn copy_from(&mut self, other: &Snapshot) {
         self.policy = other.policy;
         self.seed = other.seed;
         self.run = other.run;
@@ -150,6 +151,8 @@ pub struct Run<'g> {
     pub(super) recording: bool,
     /// What happens, if the run is being traced.
     pub(super) log: Option<Box<Log>>,
+    /// The steps taken, if they are wanted for a tree.
+    pub(super) trail: Option<Box<Trail>>,
 }
 
 /// What a node leaves to chance, for the caller of [`Run::act`] to settle.
@@ -201,6 +204,7 @@ impl Game {
             notes: Vec::new(),
             recording: true,
             log: None,
+            trail: None,
         }
     }
 }
@@ -330,6 +334,9 @@ impl<'g> Run<'g> {
             if self.snapshot.finished && !game.end_metrics.is_empty() {
                 self.record(&game.end_metrics)?;
             }
+            if self.trail.is_some() {
+                self.trail_moved(id);
+            }
             return Ok(true);
         }
         let snapshot = &self.snapshot;
@@ -349,6 +356,9 @@ impl<'g> Run<'g> {
                 if choice && self.recording {
                     self.note_taken(id, picked);
                 }
+                if self.trail.is_some() {
+                    self.trail_way(id, picked);
+                }
                 // A module among the outcome's effects carries on from here.
                 self.dice = Dice::Seeded(stream);
                 self.take(&outcomes[picked])?;
@@ -359,6 +369,9 @@ impl<'g> Run<'g> {
                 if self.log.is_some() {
                     self.log_draw(draw, kept);
                 }
+                if self.trail.is_some() {
+                    self.trail_drawn(id, draw, kept);
+                }
             }
             Open::Pick(choice, total) => {
                 let picked = pick(&self.weights, total, stream.next_f64());
@@ -367,6 +380,9 @@ impl<'g> Run<'g> {
                 }
                 if self.recording {
                     self.note_picked(id, choice, picked);
+                }
+                if self.trail.is_some() {
+                    self.trail_picked(id, choice.from, picked);
                 }
                 self.dice = Dice::Seeded(stream);
                 self.take_pick(choice, picked)?;

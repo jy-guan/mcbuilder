@@ -22,6 +22,7 @@ mod run;
 mod simulate;
 mod solve;
 mod trace;
+mod trail;
 
 use std::fmt;
 use std::sync::Arc;
@@ -38,6 +39,7 @@ pub(crate) use self::simulate::Halt;
 pub use self::simulate::{Failure, Observer, Plan, SimulateError};
 pub use self::solve::{End, Solution, Unsolved};
 pub use self::trace::{Counters, Entry, Odds, Step, Trace, Value, What};
+pub(crate) use self::trail::{Rules, StepKey, Walker};
 use crate::formula::{Compiled, CompiledCall, ItemId, State};
 use crate::model::{Origin, Scalar};
 
@@ -435,6 +437,21 @@ impl Game {
             .enumerate()
             .filter(ends)
             .map(|(id, _)| NodeId(id))
+    }
+
+    /// The variables' names, in the order of [`State::variables`].
+    pub(crate) fn variable_names(&self) -> impl Iterator<Item = &str> {
+        self.variables.keys().map(String::as_str)
+    }
+
+    /// The statuses' names, in the order that a stack's `status` counts them.
+    pub(crate) fn status_names(&self) -> impl Iterator<Item = &str> {
+        self.statuses.keys().map(String::as_str)
+    }
+
+    /// The text that a number stands for.
+    pub(crate) fn text(&self, number: f64) -> &str {
+        &self.texts[number as usize]
     }
 
     pub(crate) fn collection_name(&self, index: usize) -> &str {
