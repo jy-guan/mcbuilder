@@ -616,13 +616,21 @@ test('shows what mcb combos prints for tower, and keeps all three results', asyn
 });
 
 test('shows what its own program prints for the combos of balatro', async ({ page }) => {
-  // Every pair of jokers is screened, by the server and again by the command.
+  // Every pair of jokers is screened, by the server and again by the command,
+  // with fewer runs than the page asks for, so that a small machine keeps up.
   test.slow();
+  const screen = 200;
+  await page.route('**/api/jobs', async (route) => {
+    const request = route.request();
+    if (request.method() !== 'POST') return route.fallback();
+    await route.fallback({ postData: JSON.stringify({ ...request.postDataJSON(), screen }) });
+  });
   await open(page, example('balatro'), MCB_BALATRO, '#/combos?policy=random');
   await expect(page.getByLabel('Measure')).toHaveValue('blinds_beaten');
   await rank_combos(page, { runs: 100, seed: 3 });
   await expect(result(page)).toContainText('seed 3', { timeout: 90_000 });
-  const settings = { runs: 100, seed: 3, policies: ['random'] };
+  const settings = { runs: 100, seed: 3, policies: ['random'], screen };
+  await expect(page.getByText(`All were tried with ${screen} runs`, { exact: false })).toBeVisible();
   await showsCombos(page, printedCombos(example('balatro'), settings, MCB_BALATRO));
 
   await page.setViewportSize({ width: 380, height: 800 });

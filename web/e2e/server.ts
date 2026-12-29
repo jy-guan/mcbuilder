@@ -82,12 +82,13 @@ export function printedOptions(project: string, settings: Settings, program = MC
 /** What `mcb combos --json` prints, which has no campaigns. */
 export function printedCombos(
   project: string,
-  settings: { seed: number; runs: number; measure?: string; policies?: string[] },
+  settings: { seed: number; runs: number; measure?: string; policies?: string[]; screen?: number },
   program = MCB,
 ): CombosReport {
-  const { seed, runs, measure, policies = [] } = settings;
+  const { seed, runs, measure, policies = [], screen } = settings;
   const asked = [
     ...(measure === undefined ? [] : ['--measure', measure]),
+    ...(screen === undefined ? [] : ['--screen', `${screen}`]),
     ...policies.flatMap((policy) => ['--policy', policy]),
   ];
   const output = execFileSync(
