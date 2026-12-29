@@ -110,11 +110,17 @@ impl Clusters {
         self.players = players;
     }
 
+    /// How many players were added.
+    pub fn count(&self) -> u64 {
+        self.players as u64
+    }
+
     /// The variance of the ratio `sum y / sum n` over `players` players, those
-    /// not added having 0 for both.
+    /// not added having 0 for both. One player's recordings say nothing about
+    /// how players differ, however many recorded nothing.
     pub fn variance(&self, players: f64) -> Option<f64> {
         let total = self.n * self.players;
-        if players < 2.0 || total == 0.0 {
+        if self.players < 2.0 || total == 0.0 {
             return None;
         }
         let ratio = self.y / self.n;
@@ -378,7 +384,10 @@ mod tests {
         right.push(6.0, 3.0);
         left.merge(&right);
         near(left.variance(4.0).unwrap(), 4.0 / 3.0 * 3.5 / 36.0, 1e-12);
-        assert_eq!(left.variance(1.0), None);
+        let mut one = Clusters::default();
+        one.push(6.0, 2.0);
+        assert_eq!(one.variance(1.0), None);
+        assert_eq!(one.variance(4.0), None);
     }
 
     #[test]

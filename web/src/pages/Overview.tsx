@@ -1,6 +1,7 @@
 import { Table } from '@mantine/core';
 import type { PolicyReport, Report } from '../api/types.ts';
 import { ShareRow } from '../components/ShareRow.tsx';
+import { Signals } from '../components/Signals.tsx';
 import * as format from '../lib/format.ts';
 import { policyKey } from '../lib/model.ts';
 
@@ -77,6 +78,7 @@ export function Overview({ report }: { report: Report }) {
           })}
         </section>
       )}
+      <Signals report={report} />
       <section aria-labelledby="ends">
         <h2 id="ends">End nodes</h2>
         <Table.ScrollContainer minWidth={260 + 170 * policies.length}>

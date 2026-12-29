@@ -15,7 +15,7 @@ use self::reader::{At, Reader};
 use crate::check;
 use crate::error::Error;
 use crate::formula::{self, Registry};
-use crate::model::{Limits, Project};
+use crate::model::{Limits, Project, Signals};
 use crate::schema::{self, SchemaFile};
 use crate::yaml::{self, Node};
 
@@ -236,7 +236,9 @@ impl Loader {
     /// Reads `game.yaml` and returns the files to include.
     fn game(&mut self, root: &At) -> Vec<(Kind, String)> {
         let reader = &mut self.reader;
-        let allowed = ["version", "name", "start", "include", "events", "limits"];
+        let allowed = [
+            "version", "name", "start", "include", "events", "limits", "signals",
+        ];
         let Some(fields) = reader.fields(root, &allowed) else {
             self.incomplete = true;
             return Vec::new();
@@ -290,6 +292,10 @@ impl Loader {
             {
                 reader.error(&at, format!("cannot be more than {MAX_DEPTH}"));
             }
+        }
+
+        if let Some(at) = fields.get("signals") {
+            self.project.signals = signals(reader, &at);
         }
 
         self.includes(&fields)
@@ -367,6 +373,40 @@ impl Loader {
         }
         files
     }
+}
+
+/// The `signals` block, whose names are checked once all files are read.
+fn signals(reader: &mut Reader, at: &At) -> Option<Signals> {
+    const NAMES: [&str; 5] = ["win", "progress", "margin", "near", "power"];
+    let before = reader.errors.len();
+    let fields = reader.fields(at, &NAMES)?;
+    // Unless something else is wrong with it already.
+    if reader.errors.len() == before && !NAMES.iter().any(|name| fields.has(name)) {
+        let names = NAMES.join("', '");
+        reader.error(at, format!("needs at least one of '{names}'"));
+    }
+    let mut name = |field| fields.get(field).and_then(|at| reader.reference(&at));
+    let (win, progress) = (name("win"), name("progress"));
+    let (margin, power) = (name("margin"), name("power"));
+    let near = fields.get("near").and_then(|at| {
+        if !fields.has("margin") {
+            reader.error(&at, "'near' needs 'margin'");
+        }
+        match at.node.value {
+            yaml::Yaml::Number(near) if near >= 0.0 && near.is_finite() => Some(near),
+            _ => {
+                reader.error(&at, "must be a number, 0 or more");
+                None
+            }
+        }
+    });
+    Some(Signals {
+        win,
+        progress,
+        margin,
+        near,
+        power,
+    })
 }
 
 /// Resolves `.` and `..` in an included path, which must stay in the project.

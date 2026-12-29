@@ -1,6 +1,10 @@
 ante_reached: { value: "ante", at: run_end }
 blinds_beaten: { value: "blinds_beaten", at: run_end }
 final_margin: { value: "score - target", at: run_end }
+margin_share:
+  value: "score / target - 1"
+  at: run_end
+  note: The final score against what the last blind asked, so that antes can be compared.
 gold_left: { value: "gold", at: run_end }
 jokers_held: { value: "count(owned, 'joker')", at: run_end }
 planets_used: { value: "count(owned, 'planet')", at: run_end }
@@ -10,6 +14,11 @@ pair_combo:
   at: run_end
   note: Holding The Duo and either Jolly Joker or Sly Joker.
 hand_score: { value: "floor(chips * mult)", at: jokers_scored, by: "hand" }
+ante_score:
+  value: "floor(chips * mult)"
+  at: jokers_scored
+  by: "ante"
+  note: What one hand scores at each ante.
 interest_earned: { value: "interest", at: cash_out, by: "ante" }
 payout: { value: "payout", at: cash_out, by: "ante" }
 gold_before: { value: "gold", at: cash_out, by: "ante" }

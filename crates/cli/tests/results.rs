@@ -289,3 +289,97 @@ fn a_trace_shows_starting_items_abilities_and_piles() {
     assert!(shown.contains("charms: [ring, drum (hits 0)]"), "{shown}");
     assert!(shown.contains("drum (number 2 in charms): hits 0 -> 1"));
 }
+
+/// A copy of Tower, whose files a test can change, removed afterwards.
+struct Copy(PathBuf);
+
+impl Copy {
+    fn new(name: &str) -> Self {
+        let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+        let _ = fs::remove_dir_all(&root);
+        for folder in ["", "graphs"] {
+            fs::create_dir_all(root.join(folder)).unwrap();
+            for entry in fs::read_dir(example("tower").join(folder)).unwrap() {
+                let entry = entry.unwrap();
+                if entry.file_type().unwrap().is_file() {
+                    fs::copy(entry.path(), root.join(folder).join(entry.file_name())).unwrap();
+                }
+            }
+        }
+        Self(root)
+    }
+
+    fn edit(&self, file: &str, change: impl FnOnce(&str) -> String) {
+        let path = self.0.join(file);
+        let text = fs::read_to_string(&path).unwrap();
+        fs::write(path, change(&text)).unwrap();
+    }
+
+    fn run(&self, campaign: &str) -> String {
+        let output = Command::new(env!("CARGO_BIN_EXE_mcb"))
+            .arg("run")
+            .arg(&self.0)
+            .args(["--runs", "2000", "--campaign", campaign])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        text(&output.stdout)
+    }
+}
+
+impl Drop for Copy {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn run_writes_the_signals_between_the_outcomes_and_the_policies() {
+    let copy = Copy::new("signals-text");
+    let with = copy.run("5");
+    let parts = [
+        "Outcome",
+        "Lost runs: final_margin",
+        "within 3 of winning",
+        "Lost at each floor_reached, of the runs that reached it",
+        "Runs from one win to the next",
+        ">4",
+        "Gaps",
+        "win, points",
+        "random - big_spender",
+        "big_spender - combo_seeker",
+        "=== random ===",
+    ];
+    let mut from = 0;
+    for part in parts {
+        let at = with[from..].find(part);
+        from += at.unwrap_or_else(|| panic!("no {part:?} in order in:\n{with}"));
+    }
+    // Without campaigns there are no waits.
+    assert!(!copy.run("1").contains("Runs from one win"));
+
+    // Without the block, the rest is as it was.
+    let start = with.find("\nLost runs:").unwrap();
+    let end = with.find("\n=== random ===").unwrap();
+    let expected = format!("{}{}", &with[..start], &with[end..]);
+    copy.edit("game.yaml", |text| {
+        text[..text.find("signals:").unwrap()].to_string()
+    });
+    assert_eq!(copy.run("5"), expected);
+}
+
+#[test]
+fn run_says_when_there_are_too_many_values_for_a_wall() {
+    let copy = Copy::new("signals-wall");
+    copy.edit("metrics.yaml", |text| {
+        text.replace(
+            "floor_reached: { value: \"floor\"",
+            "floor_reached: { value: \"gold * 7 + floor\"",
+        )
+    });
+    let found = copy.run("1");
+    let line = "There are over 50 values of floor_reached, so it is not shown where runs end: \
+                use a coarser metric, such as \"floor(floor_reached / 100)\".";
+    assert!(found.contains(line), "{found}");
+    assert!(!found.contains("Lost at each"));
+}

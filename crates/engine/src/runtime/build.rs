@@ -4,8 +4,8 @@ use indexmap::{IndexMap, IndexSet};
 
 use super::{
     Ability, Action, Change, Count, Draw, Effect, EndOutcome, Event, Formula, Game, Item, Kind,
-    Metric, ModuleChance, Node, NodeId, Outcome, Pick, Policy, Reaction, Return, Scores, Status,
-    random,
+    Metric, ModuleChance, Node, NodeId, Outcome, Pick, Policy, Reaction, Return, Scores, Signals,
+    Status, random,
 };
 use crate::check::{Place, counter_problem, misplaced, outcomes};
 use crate::error::Error;
@@ -121,6 +121,7 @@ impl<'a> Builder<'a> {
         let statuses = self.statuses(&mut events);
         let policies = self.policies();
         let (metrics, end_metrics) = self.metrics(&mut events);
+        let signals = self.signals(&metrics);
         let mut nodes = Vec::new();
         for (id, graph) in &project.graphs {
             for (name, node) in &graph.nodes {
@@ -175,6 +176,7 @@ impl<'a> Builder<'a> {
                 name: project.name.clone(),
                 metrics,
                 end_metrics,
+                signals,
                 lasting_variables: project
                     .variables
                     .values()
@@ -413,6 +415,44 @@ impl<'a> Builder<'a> {
             }
         }
         (metrics, at_end)
+    }
+
+    /// The names of `signals`, as positions.
+    fn signals(&mut self, metrics: &[Metric]) -> Option<Signals> {
+        let project = self.project;
+        let signals = project.signals.as_ref()?;
+        let win = signals.win.as_ref().and_then(|win| {
+            let start = project.start.as_ref()?;
+            let graph = project.graphs.get(&start.name)?;
+            let mut seen: IndexSet<Option<&str>> = IndexSet::new();
+            for node in graph.nodes.values() {
+                if let NodeKind::End { outcome, .. } = &node.kind {
+                    seen.insert(outcome.as_deref());
+                }
+            }
+            let found = seen.get_index_of(&Some(win.name.as_str()));
+            if found.is_none() {
+                self.report(&win.origin, format!("no outcome called '{}'", win.name));
+            }
+            Some((found?, win.name.clone()))
+        });
+        let mut metric = |reference: &Option<Ref>| {
+            let reference = reference.as_ref()?;
+            let name = &reference.name;
+            let found = metrics.iter().position(|metric| metric.name == *name);
+            // A metric that could not be built is reported already.
+            if found.is_none() && !project.metrics.contains_key(name) {
+                self.report(&reference.origin, format!("no metric called '{name}'"));
+            }
+            found
+        };
+        Some(Signals {
+            win,
+            progress: metric(&signals.progress),
+            margin: metric(&signals.margin),
+            near: signals.near,
+            power: metric(&signals.power),
+        })
     }
 
     /// The scores of one weighted policy, in the order of [`NodeId`].

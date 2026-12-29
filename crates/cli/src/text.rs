@@ -1,7 +1,8 @@
 //! Results for a person to read.
 
 use mcbuilder_engine::report::{
-    ExactReport, ExactSummary, MetricReport, Quantiles, Report, Summary, ValueShare,
+    Difference, ExactReport, ExactSummary, MetricReport, Quantiles, Report, Signals, Summary,
+    ValueShare, Waits,
 };
 use mcbuilder_engine::runtime::{Counters, Odds, Trace, Value, What};
 
@@ -185,6 +186,9 @@ pub(crate) fn report(report: &Report) -> String {
         },
     );
     table.write(&mut out);
+    if let Some(names) = &report.signals {
+        signals(&mut out, report, names);
+    }
 
     for policy in policies {
         if policy.first.is_empty() && policy.metrics.is_empty() {
@@ -224,6 +228,145 @@ pub(crate) fn report(report: &Report) -> String {
         }
     }
     out
+}
+
+/// A table with one column for each policy.
+fn compared(report: &Report, title: String) -> Table {
+    let mut table = Table::default();
+    let mut head = vec![title];
+    head.extend(
+        report
+            .policies
+            .iter()
+            .map(|p| policy(&p.policy).to_string()),
+    );
+    table.row(head);
+    table
+}
+
+/// The signals that compare the policies, each if it is reported.
+fn signals(out: &mut String, report: &Report, names: &Signals) {
+    let policies: Vec<_> = report
+        .policies
+        .iter()
+        .filter_map(|p| p.signals.as_ref())
+        .collect();
+    let Some(first) = policies.first() else {
+        return;
+    };
+    let mut write = |table: Table| {
+        out.push('\n');
+        table.write(out);
+    };
+    let percents = ["5%", "25%", "50%", "75%", "95%"];
+    if first.losses.is_some() {
+        let margin = names.margin.as_deref().unwrap_or_default();
+        let mut table = compared(report, format!("Lost runs: {margin}"));
+        let losses = || policies.iter().filter_map(|p| p.losses.as_ref());
+        for (index, label) in percents.into_iter().enumerate() {
+            let mut row = vec![label.to_string()];
+            row.extend(losses().map(|l| maybe(five(&l.margin.quantiles).nth(index).flatten())));
+            table.row(row);
+        }
+        if let Some(near) = names.near {
+            let mut row = vec![format!("within {} of winning", number(near))];
+            row.extend(losses().map(|l| {
+                let near = l.near.as_ref();
+                near.map_or("-".to_string(), |n| share(n.share, n.low, n.high))
+            }));
+            table.row(row);
+        }
+        write(table);
+    }
+    if let (Some(_), Some(progress)) = (&names.win, &names.progress) {
+        if let Some(rows) = &first.wall {
+            let title = format!("Lost at each {progress}, of the runs that reached it");
+            let mut table = compared(report, title);
+            for (index, row) in rows.iter().enumerate() {
+                let mut cells = vec![number(row.value)];
+                cells.extend(policies.iter().map(|p| {
+                    let row = p.wall.as_ref().map(|wall| &wall[index]);
+                    match row.and_then(|r| Some((r.share?, r.low?, r.high?))) {
+                        Some((value, low, high)) => share(value, low, high),
+                        None => "-".to_string(),
+                    }
+                }));
+                table.row(cells);
+            }
+            write(table);
+        } else {
+            let mut table = Table::default();
+            table.rows.push(Row::Line(format!(
+                "There are over 50 values of {progress}, so it is not shown where runs end: use \
+                 a coarser metric, such as \"floor({progress} / 100)\"."
+            )));
+            write(table);
+        }
+    }
+    if first.waits.is_some() {
+        let mut table = compared(report, "Runs from one win to the next".to_string());
+        let waits = || policies.iter().filter_map(|p| p.waits.as_ref());
+        for (index, label) in percents.into_iter().enumerate() {
+            let mut row = vec![label.to_string()];
+            row.extend(waits().map(|w| wait(w, index)));
+            table.row(row);
+        }
+        write(table);
+    }
+    if !report.gaps.is_empty() {
+        let mut table = Table::default();
+        let mut head = vec!["Gaps".to_string()];
+        let first = &report.gaps[0];
+        if first.win.is_some() {
+            head.push("win, points".to_string());
+        }
+        if first.progress.is_some() {
+            head.push(names.progress.clone().unwrap_or_default());
+        }
+        table.row(head);
+        for gap in &report.gaps {
+            let pair = format!("{} - {}", policy(&gap.policy), policy(&gap.other));
+            let mut row = vec![pair];
+            row.extend(gap.win.iter().map(|win| difference(win, 100.0)));
+            row.extend(
+                gap.progress
+                    .iter()
+                    .map(|progress| difference(progress, 1.0)),
+            );
+            table.row(row);
+        }
+        write(table);
+    }
+}
+
+/// One quantile of the waits.
+fn wait(waits: &Waits, index: usize) -> String {
+    match five(&waits.quantiles).nth(index).flatten() {
+        _ if waits.count == 0 => "-".to_string(),
+        Some(runs) => count(runs),
+        None => format!(">{}", count(waits.longest)),
+    }
+}
+
+/// A number with its sign, unless it is 0.
+fn signed(value: f64) -> String {
+    let sign = if value > 0.0 { "+" } else { "" };
+    format!("{sign}{}", number(value))
+}
+
+/// A difference with its interval, if it has one.
+fn difference(found: &Difference, scale: f64) -> String {
+    let value = signed(found.difference * scale);
+    match (found.low, found.high) {
+        (Some(low), Some(high)) => {
+            format!(
+                "{value} [{}, {}]",
+                signed(low * scale),
+                signed(high * scale)
+            )
+        }
+        _ => value,
+    }
 }
 
 fn cells(cells: &[&str]) -> Vec<String> {

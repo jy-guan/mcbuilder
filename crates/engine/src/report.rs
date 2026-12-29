@@ -2,6 +2,7 @@
 //! for what each part means. Serialized, a report is the JSON described there.
 
 mod bins;
+mod signals;
 mod stats;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -10,6 +11,7 @@ use std::fmt;
 use serde::Serialize;
 
 pub use self::bins::Bins;
+pub use self::signals::{Difference, Gap, Losses, Near, PolicySignals, Signals, Waits, WallRow};
 use self::stats::{Clusters, Dist, Moments, effective, key, normal, value_of, wilson};
 use crate::error::Error;
 pub use crate::runtime::Value;
@@ -34,6 +36,10 @@ pub struct Report {
     /// Runs of each policy.
     pub runs: u64,
     pub campaign: u64,
+    /// `None` if the project has none.
+    pub signals: Option<Signals>,
+    /// Between each pair of policies; empty if there are none to give.
+    pub gaps: Vec<Gap>,
     pub policies: Vec<PolicyReport>,
 }
 
@@ -50,6 +56,8 @@ pub struct PolicyReport {
     /// Empty without campaigns.
     pub first: Vec<First>,
     pub metrics: Vec<MetricReport<Summary>>,
+    /// `None` if the project has no signals.
+    pub signals: Option<PolicySignals>,
 }
 
 /// The runs that ended with an outcome.
@@ -174,7 +182,7 @@ pub struct ByOutcome<S> {
 pub struct Summary {
     pub count: u64,
     pub mean: Option<f64>,
-    /// The 95% interval of the mean; `None` with one player.
+    /// The 95% interval of the mean; `None` if only one player recorded any.
     pub low: Option<f64>,
     pub high: Option<f64>,
     /// The sample standard deviation.
@@ -512,10 +520,14 @@ struct Tally {
     metrics: Vec<Recorded>,
     /// The metric and cell of those the current player has touched.
     cells: Vec<(usize, usize)>,
+    /// `None` if the project has no signals.
+    signals: Option<Box<signals::Tally>>,
 }
 
 impl Tally {
-    fn new(game: &Game, layout: &Layout) -> Self {
+    fn new(game: &Game, layout: &Layout, plan: &Plan, compared: bool) -> Self {
+        let campaign = plan.campaign.get();
+        let signals = signals::Tally::new(game, plan.players, campaign, compared);
         let outcomes = layout.outcomes.len();
         let metrics = game.metrics.iter().map(|metric| {
             let at_end = metric.at == "run_end";
@@ -528,6 +540,7 @@ impl Tally {
             firsts: vec![BTreeMap::new(); outcomes],
             metrics: metrics.collect(),
             cells: Vec::new(),
+            signals: signals.map(Box::new),
         }
     }
 
@@ -553,7 +566,13 @@ impl Tally {
         for &record in run.records() {
             self.record(outcome, record);
         }
+        if let Some(signals) = &mut self.signals {
+            signals.add(run, outcome);
+        }
         if index + 1 == campaign {
+            if let Some(signals) = &mut self.signals {
+                signals.next_player(snapshot.run() / campaign);
+            }
             self.next_player();
         }
     }
@@ -607,6 +626,9 @@ impl Tally {
         }
         for (mine, theirs) in self.metrics.iter_mut().zip(other.metrics) {
             mine.merge(theirs);
+        }
+        if let (Some(mine), Some(theirs)) = (&mut self.signals, other.signals) {
+            mine.merge(*theirs);
         }
     }
 }
@@ -692,18 +714,26 @@ fn choose_bins(tallies: &mut [Tally]) {
                 .collect()
         }));
         for part in parts {
-            let held: Vec<_> = part
-                .iter()
-                .map(|&(p, cell)| {
-                    let cell = &tallies[p].metrics[metric].cells[cell];
-                    (&cell.dist, &cell.moments)
-                })
-                .collect();
-            let chosen = bins::choose(&held, VALUES);
-            for (&(p, cell), bins) in part.iter().zip(chosen) {
-                tallies[p].metrics[metric].cells[cell].bins = bins;
+            let mut held: Vec<Option<&mut Cell>> = Vec::new();
+            for (p, tally) in tallies.iter_mut().enumerate() {
+                let cell = part.iter().find(|&&(policy, _)| policy == p);
+                held.push(cell.map(|&(_, cell)| &mut tally.metrics[metric].cells[cell]));
             }
+            share_bins(held.into_iter().flatten().collect());
         }
+    }
+    let losses = tallies
+        .iter_mut()
+        .filter_map(|t| t.signals.as_mut()?.losses());
+    share_bins(losses.collect());
+}
+
+/// Gives the same part of each policy the same bins.
+fn share_bins(cells: Vec<&mut Cell>) {
+    let held: Vec<_> = cells.iter().map(|c| (&c.dist, &c.moments)).collect();
+    let chosen = bins::choose(&held, VALUES);
+    for (cell, bins) in cells.into_iter().zip(chosen) {
+        cell.bins = bins;
     }
 }
 
@@ -770,7 +800,8 @@ impl Game {
         let mut tallies = Vec::with_capacity(policies.len());
         for &policy in policies {
             let plan = Plan { policy, ..*plan };
-            let tally = self.tally(&layout, &plan, Lent(&observer));
+            let compared = policies.len() > 1;
+            let tally = self.tally(&layout, &plan, compared, Lent(&observer));
             tallies.push(tally.map_err(|error| failed(policy, error))?);
         }
         choose_bins(&mut tallies);
@@ -780,11 +811,21 @@ impl Game {
             let report = self.summarize(&layout, &plan, runs, tally);
             reports.push(report.map_err(|error| failed(policy, ReportError::Groups(error)))?);
         }
+        let seen: Vec<&signals::Tally> = tallies
+            .iter()
+            .filter_map(|tally| tally.signals.as_deref())
+            .collect();
+        let of_policies = signals::reports(&seen, plan.players, plan.campaign.get(), runs);
+        for (report, signals) in reports.iter_mut().zip(of_policies) {
+            report.signals = Some(signals);
+        }
         Ok(Report {
             project: self.name.clone(),
             seed: plan.seed,
             runs,
             campaign: plan.campaign.get(),
+            signals: signals::names(self),
+            gaps: signals::gaps(&seen, &reports),
             policies: reports,
         })
     }
@@ -794,13 +835,14 @@ impl Game {
         &self,
         layout: &Layout,
         plan: &Plan,
+        compared: bool,
         observer: impl Observer,
     ) -> Result<Tally, ReportError> {
         let campaign = plan.campaign.get();
         let tally = self
             .simulate(
                 plan,
-                || Tally::new(self, layout),
+                || Tally::new(self, layout, plan, compared),
                 |tally, run| tally.add(layout, run, campaign),
                 Tally::merge,
                 observer,
@@ -875,6 +917,7 @@ impl Game {
                 .map(|(outcome, seen)| first(outcome.clone(), seen, players))
                 .collect(),
             metrics: metrics.collect::<Result<_, _>>()?,
+            signals: None,
         })
     }
 

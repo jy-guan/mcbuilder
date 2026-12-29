@@ -8,7 +8,7 @@ use crate::check::{Place, choice_nodes, outcomes};
 use crate::formula::{Parameter, Registry};
 use crate::load::reader::{FUNCTIONS, RESERVED, valid_name};
 use crate::load::state::usable;
-use crate::model::{Graph, Project, VarType};
+use crate::model::{Graph, Metric, Project, VarType};
 use crate::module::{Input, Shape, Use};
 
 /// One generated schema.
@@ -60,7 +60,7 @@ pub(crate) fn generate(project: &Project, modules: &Modules) -> Vec<SchemaFile> 
     let names = Names::new(project, modules);
     let files = &project.files;
     let mut schemas = vec![
-        file("game", vec!["game.yaml".into()], game(&names)),
+        file("game", vec!["game.yaml".into()], game(&names, project)),
         file("state", files.state.clone(), state(&names)),
         file("items", files.items.clone(), items(&names)),
         file("statuses", files.statuses.clone(), statuses(&names)),
@@ -245,7 +245,39 @@ fn value(description: &str) -> Json {
     json!({ "type": ["number", "boolean", "string"], "description": description })
 }
 
-fn game(names: &Names) -> Json {
+fn signals(project: &Project) -> Json {
+    let start = project.start.as_ref();
+    let start = start.and_then(|start| project.graphs.get(&start.name));
+    let wins: Vec<&str> = start.map_or_else(Vec::new, |graph| {
+        let names = outcomes(graph).0.into_iter();
+        names.filter(|name| valid_name(name)).collect()
+    });
+    let metrics = |wanted: fn(&Metric) -> bool| {
+        let metrics = project.metrics.iter().filter(|(_, m)| wanted(m));
+        usable(metrics.map(|(name, _)| name))
+    };
+    let at_end = metrics(|m| m.at.as_ref().is_some_and(|at| at.name == "run_end"));
+    let by = metrics(|m| m.by.is_some());
+    let mut schema = object(
+        json!({
+            "win": one_of(&wins, "The outcome that counts as success."),
+            "progress": one_of(&at_end, "A number at run_end: how far a run got."),
+            "margin": one_of(&at_end, "A number at run_end: below 0 is a loss."),
+            "near": {
+                "type": "number",
+                "minimum": 0,
+                "description": "A loss with a margin of this much below 0 is a near miss."
+            },
+            "power": one_of(&by, "A metric whose `by` is the level."),
+        }),
+        &[],
+        "Which outcome and metrics tell whether the game is enticing.",
+    );
+    schema["dependencies"] = json!({ "near": ["margin"] });
+    schema
+}
+
+fn game(names: &Names, project: &Project) -> Json {
     let files = |description: &str| {
         json!({
             "type": ["string", "array"],
@@ -283,6 +315,7 @@ fn game(names: &Names) -> Json {
                 &[],
                 "Exceeding a limit is an error.",
             ),
+            "signals": signals(project),
         }),
         &["version", "start", "include"],
         "An mcbuilder project.",

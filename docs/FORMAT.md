@@ -33,6 +33,26 @@ Text inside a formula takes single quotes: `"tagged(item, 'crit')"`.
 | `include` | Files, relative to this one. Keys: `state`, `items`, `statuses`, `graphs`, `policies`, `metrics`. Each takes one path or a list. `state` and `graphs` are required |
 | `events` | Names of every event the project raises. `run_end` is built in, cannot be declared, and can only be used as a metric's `at` |
 | `limits` | Optional. `steps` per run (default 10000) and `event_depth` (default 10). Exceeding either is an error, and `event_depth` cannot be set above 100. Each node visited is one step, in called graphs too. An event raised by a node is 1 deep, and one raised by a reaction to it is 2 deep |
+| `signals` | Optional. Says which outcome and metrics tell whether the game is enticing; see below |
+
+### Signals
+
+The engine cannot know which outcome is a success, or which metric is how far a run got. With
+this, `mcb run` and the web app report how close losses are, where runs end, how long the wait
+between wins is, and how much the policy matters. [RESULTS.md](RESULTS.md#signals) says how.
+
+```yaml
+signals:
+  win: win                  # an outcome of the start graph
+  progress: floor_reached   # how far the run got
+  margin: final_margin      # by how much it was won or lost: the further below 0, the worse
+  near: 3                   # a loss with a margin of -3 or more is a near miss
+  power: fight_margin       # how strong the player is at each level, which is its `by`
+```
+
+Every field is optional, and what needs a field that is left out is not reported. `progress` and
+`margin` are metrics recorded at `run_end` whose value is a number. `power` is any metric with a
+`by`. `near` is a number, 0 or more, and needs `margin`.
 
 ## State file
 

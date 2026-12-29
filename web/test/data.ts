@@ -53,9 +53,10 @@ export function policy(name: string | null, metrics: MetricReport[] = []): Polic
     ],
     first: [],
     metrics,
+    signals: null,
   };
 }
 
 export function report(policies: PolicyReport[]): Report {
-  return { project: 'Test', seed: 1, runs: 10, campaign: 1, policies };
+  return { project: 'Test', seed: 1, runs: 10, campaign: 1, signals: null, gaps: [], policies };
 }

@@ -11,3 +11,9 @@ include:
   metrics: metrics.yaml
 events: [fight_start, strike, fight_end]
 limits: { steps: 1000, event_depth: 10 }
+signals:
+  win: win
+  progress: floor_reached
+  margin: final_margin
+  near: 3
+  power: fight_margin

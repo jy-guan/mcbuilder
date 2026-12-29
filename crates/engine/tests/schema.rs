@@ -85,6 +85,15 @@ fn wrong_names_and_values_fail() {
         ("game.yaml", "fight_end]", "fight_end, run_end]"),
         ("game.yaml", "version: 1", "version: 2"),
         ("game.yaml", "limits:", "limit:"),
+        // Signals.
+        ("game.yaml", "win: win", "win: lose"),
+        ("game.yaml", "progress: floor_reached", "progress: fight_margin"),
+        ("game.yaml", "margin: final_margin", "margin: nope"),
+        ("game.yaml", "power: fight_margin", "power: gold_left"),
+        ("game.yaml", "near: 3", "near: -1"),
+        ("game.yaml", "near: 3", "near: \"3\""),
+        ("game.yaml", "  margin: final_margin", "  note: without one"),
+        ("game.yaml", "near: 3", "nearly: 3"),
         // Events.
         ("items.yaml", "event: strike", "event: strik"),
         ("items.yaml", "event: strike", "event: run_end"),

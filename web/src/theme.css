@@ -250,6 +250,21 @@ button[aria-pressed='true'],
   padding: 0 0.25rem 0.35rem;
 }
 
+/* Side by side where they fit, all on the same scale from 0 to 100%. */
+.wall {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(23rem, 100%), 1fr));
+  gap: 0 1.5rem;
+  align-items: start;
+}
+
+/* A fixed width for the numbers, so that every bar is as long as the others. */
+@media (width > 48em) {
+  .wall .share-row {
+    grid-template-columns: 2.5rem minmax(0, 1fr) 13rem;
+  }
+}
+
 figure {
   margin: 0.75rem 0 0;
 }

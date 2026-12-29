@@ -182,9 +182,13 @@ fn a_metric_is_recorded_after_reactions_and_before_expiry() {
 #[test]
 fn recording_does_not_change_the_rolls() {
     let with = Tower::new();
-    let without = with
-        .clone()
-        .edit("game.yaml", "  metrics: metrics.yaml\n", "");
+    // The signals name metrics, so they go too.
+    let text = &with.0["game.yaml"];
+    let text = text[..text.find("signals:").unwrap()].to_string();
+    let without =
+        with.clone()
+            .set("game.yaml", &text)
+            .edit("game.yaml", "  metrics: metrics.yaml\n", "");
     let [with, without] = [with, without].map(|t| build(&t.load().into_project().unwrap()));
     for number in 0..200 {
         let policy = with.policy("big_spender");
@@ -800,10 +804,23 @@ fn reports_have_the_documented_shape() {
         keys.sort();
         keys.join(" ")
     };
-    assert_eq!(keys(&json), "campaign policies project runs seed");
+    assert_eq!(
+        keys(&json),
+        "campaign gaps policies project runs seed signals"
+    );
     assert_eq!(json["runs"], 100);
     let policy = &json["policies"][0];
-    assert_eq!(keys(policy), "ends first metrics outcomes policy");
+    assert_eq!(keys(policy), "ends first metrics outcomes policy signals");
+    let names = "margin near power progress win";
+    assert_eq!(keys(&json["signals"]), names);
+    let signals = &policy["signals"];
+    assert_eq!(keys(signals), "losses waits wall");
+    assert_eq!(keys(&signals["losses"]), "margin near");
+    assert_eq!(keys(&signals["losses"]["near"]), "high low runs share");
+    let row = "high low reached reached_share share stopped value";
+    assert_eq!(keys(&signals["wall"][0]), row);
+    let waits = "count cut_off longest quantiles";
+    assert_eq!(keys(&signals["waits"]), waits);
     assert_eq!(keys(&policy["outcomes"][0]), "high low outcome runs share");
     assert_eq!(keys(&policy["ends"][0]), "high low node outcome runs share");
     let first = &policy["first"][0];

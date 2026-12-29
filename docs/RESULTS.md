@@ -58,6 +58,39 @@ A boolean metric counts as 1 when true and 0 when false, so its mean is the shar
 
 `exact` reports only metrics recorded at `run_end`.
 
+### Signals
+
+These are reported if `game.yaml` has [`signals`](FORMAT.md#signals). They describe; they do not
+say whether a number is good. A run that ended with any outcome but `win` is *lost* here.
+
+**Losses** need `win` and `margin`. The distribution of `margin` over the lost runs and, with
+`near`, the share of them that were near misses: a margin of at least `-near`.
+
+**Wall** needs `win` and `progress`. For each value of `progress` at which a run ended: how many
+runs reached it, which are those that ended with this value or a higher one, and what share of
+these ended there and lost. Runs that won there count as reaching it. The values are those of
+every policy in the report. There is no wall if they are more than 50 in all; a coarser metric,
+such as `"floor(distance / 100)"`, then gives one.
+
+**Waits** need `win` and campaigns. The number of runs from one win to the player's next, counting
+the run that has it, so two wins in a row are a wait of 1.
+
+- The last win of each player begins a wait that the campaign cuts off. Leaving those out would
+  make waits look short, since long ones are cut off most. They count for as long as they lasted
+  (the Kaplan-Meier estimate): the chance that a wait ends at its 3rd run is taken from all waits
+  that got that far. So short campaigns give the same quantiles as long ones, as far as they reach.
+- This assumes that a wait which was cut off would have gone on like the others that lasted as long.
+  It need not hold if winning gets easier or harder during a campaign.
+- A quantile that is not reached within the longest wait seen is "more than" that length.
+- No interval is given. The longest waits rest on few players.
+
+**Gaps** need two policies, and `win` or `progress`. For each pair, the difference in the share of
+runs won, and in the mean of `progress`: the first policy less the second.
+
+**Power** is the metric named by `power`, for each of its groups. It is reported with the metrics.
+
+`exact` does not report signals. Losses and the wall can be worked out from its metrics.
+
 ### How accurate it is
 
 - **Intervals** are 95% confidence intervals. They cover sampling error only, not whether
@@ -65,6 +98,9 @@ A boolean metric counts as 1 when true and 0 when false, so its mean is the shar
   need many runs to be trusted.
 - Values recorded in the same campaign are related, so the intervals treat the player, not
   the run or the recording, as the independent unit.
+- In a gap, both policies play with the same random numbers, player by player, and the interval
+  allows for how alike that makes them. For wins it is Newcombe's interval for paired shares, made from
+  those of the two policies, so it is not empty when neither won a run.
 - **Quantiles:** the quantile for 0.05 is the smallest value that at least 5% of the
   recordings do not exceed. They are exact while a metric, or group, has at most 1,024
   different values. Beyond that they are within 0.4% of the true value.
@@ -88,7 +124,7 @@ them. There are none if the numbers are too large for such edges.
 
 ## JSON
 
-`run` prints one object. Numbers that do not exist, such as an interval from one player, or
+`run` prints one object. Numbers that do not exist, such as an interval from one player's recordings, or
 that are too large to represent, are `null`.
 
 ```yaml
@@ -96,6 +132,13 @@ project: Tower            # the name, or null
 seed: 1
 runs: 100000              # for each policy, after rounding
 campaign: 20
+signals:                  # as in game.yaml, with null for what is left out; null without any
+  { win: win, progress: floor_reached, margin: final_margin, near: 3, power: fight_margin }
+gaps:                     # each pair of policies, in order; empty if there are none to give
+  - policy: big_spender
+    other: random
+    win: { difference: 0.05, low: 0.047, high: 0.053 }        # null without `win`
+    progress: { difference: 0.4, low: 0.39, high: 0.41 }      # null without `progress`
 policies:
   - policy: big_spender   # null if the project has no policies
     outcomes:             # in the order of the graph file; outcome is null for ends without one
@@ -126,10 +169,27 @@ policies:
           bins: null      # or { edges: [0, 10, 20], shares: [0.6, 0.39], below: 0, above: 0.01 }
         by: []            # like `all`, each with `group`: a number, boolean or text
         outcomes: []      # like `all`, each with `outcome`; empty unless at run_end
+    signals:              # null if the project has none
+      losses:             # null without `win` and `margin`
+        margin: {}        # like `all` above, bins included
+        near: { runs: 21000, share: 0.24, low: 0.23, high: 0.25 }   # null without `near` or a loss
+      wall:               # null without `win` and `progress`, or with too many values
+        - value: 1
+          reached: 100000         # runs
+          reached_share: 1        # of all runs
+          stopped: 14000          # runs that ended here and lost
+          share: 0.14             # of those that reached it; null, as are low and high, if none did
+          low: 0.137
+          high: 0.143
+      waits:              # null without `win` or campaigns
+        count: 9000       # wins with a run after them, each of which begins a wait
+        cut_off: 4000     # those of them that the campaign cut off
+        longest: 19       # the longest of them, cut off or not; 0 if there are none
+        quantiles: { "0.05": 1, "0.25": 3, "0.5": 6, "0.75": 12, "0.95": null }
 ```
 
-`exact` prints the same shape without `seed`, `runs`, `campaign`, `first`, `low`, `high`,
-`count` and `bins`. In place of each count of runs is only its `share`, and every group of a metric has
+`exact` prints the same shape without `seed`, `runs`, `campaign`, `signals`, `gaps`, `first`, `low`,
+`high`, `count` and `bins`. In place of each count of runs is only its `share`, and every group of a metric has
 the `share` of runs that it covers. Each policy also has `states`, the number followed, and
 `unfinished`, the chance of passing the step limit.
 

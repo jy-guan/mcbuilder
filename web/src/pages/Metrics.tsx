@@ -2,11 +2,10 @@ import { NativeSelect, Table, TextInput } from '@mantine/core';
 import { useMemo, useState } from 'react';
 import type { Report, Summary } from '../api/types.ts';
 import { Compared } from '../components/Compared.tsx';
-import { HistogramPanel } from '../components/Histogram.tsx';
+import { Distributions } from '../components/Histogram.tsx';
 import { ShareRow } from '../components/ShareRow.tsx';
 import * as format from '../lib/format.ts';
 import { ALL, groupParts, metricsNamed, outcomeParts, policyKey, summaries } from '../lib/model.ts';
-import { histogram } from '../lib/scale.ts';
 
 interface Props {
   report: Report;
@@ -188,7 +187,6 @@ function Distribution({
   shown: (Summary | undefined)[];
   boolean: boolean;
 }) {
-  const data = useMemo(() => (boolean ? null : histogram(shown)), [boolean, shown]);
   const recorded = shown.some((s) => s !== undefined && s.count > 0);
   return (
     <section aria-labelledby="distribution">
@@ -214,27 +212,8 @@ function Distribution({
             ),
           )}
         </ul>
-      ) : data === null ? (
-        <p>The values are too far apart to be drawn.</p>
       ) : (
-        names.map((name, p) => (
-          <figure key={p}>
-            {name !== null && <figcaption>{name}</figcaption>}
-            {shown[p] && shown[p].count > 0 && !data.binned && shown[p].values === null ? (
-              <p className="quiet">The values are too far apart to be drawn.</p>
-            ) : shown[p] && shown[p].count > 0 ? (
-              <HistogramPanel
-                data={data}
-                index={p}
-                name={name ?? ''}
-                median={shown[p].quantiles['0.5']}
-                mean={shown[p].mean}
-              />
-            ) : (
-              <p className="quiet">Nothing was recorded here.</p>
-            )}
-          </figure>
-        ))
+        <Distributions names={names} shown={shown} />
       )}
     </section>
   );

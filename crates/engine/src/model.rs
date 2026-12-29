@@ -90,6 +90,23 @@ pub struct Project {
     pub policies: IndexMap<String, Policy>,
     /// Metrics.
     pub metrics: IndexMap<String, Metric>,
+    /// Which outcome and metrics tell whether the game is enticing.
+    pub signals: Option<Signals>,
+}
+
+/// The `signals` of `game.yaml`. Each field may be left out.
+#[derive(Debug)]
+pub struct Signals {
+    /// An outcome of the start graph.
+    pub win: Option<Ref>,
+    /// A number recorded at `run_end`: how far a run got.
+    pub progress: Option<Ref>,
+    /// A number recorded at `run_end`: by how much it was won or lost.
+    pub margin: Option<Ref>,
+    /// A loss with a margin of this much below 0, or less, is a near miss.
+    pub near: Option<f64>,
+    /// A metric with a `by`, which is the level.
+    pub power: Option<Ref>,
 }
 
 /// Included file paths, relative to the project folder.

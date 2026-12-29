@@ -661,9 +661,13 @@ fn included_paths_stay_in_the_project() {
 #[test]
 fn empty_and_odd_files_do_not_panic() {
     // Kinds of file that may be empty.
-    for file in ["policies.yaml", "metrics.yaml"] {
-        project(&Tower::new().set(file, ""));
-    }
+    project(&Tower::new().set("policies.yaml", ""));
+    // Without metrics, those that the signals name are missing.
+    Tower::new().set("metrics.yaml", "").fails(&[
+        ("game.yaml: signals.progress: ", "no metric called"),
+        ("game.yaml: signals.margin: ", "no metric called"),
+        ("game.yaml: signals.power: ", "no metric called"),
+    ]);
     // Without items, the formulas that read their attributes and tags are wrong.
     Tower::new().set("items.yaml", "").fails(&[
         ("graphs/shop.yaml: nodes.stock.draw.weight: ", "'rarity'"),

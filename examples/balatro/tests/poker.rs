@@ -19,6 +19,15 @@ fn read(file: &str) -> String {
         .replace("\r\n", "\n")
 }
 
+/// `game.yaml` without its metrics and the `signals` that name them, for
+/// projects that drop the outcome and state these need.
+fn without_signals(game: &str) -> String {
+    let game = &game[..game.find("signals:").unwrap()];
+    let metrics = "  metrics: metrics.yaml\n";
+    assert!(game.contains(metrics));
+    game.replace(metrics, "")
+}
+
 fn build(loaded: Loaded) -> Game {
     let registry = mcbuilder_example_balatro::registry();
     Game::new(&loaded.into_project().unwrap(), &registry).unwrap()
@@ -35,7 +44,7 @@ fn project(edit: impl Fn(&str, String) -> String) -> Game {
 /// one.
 fn doing(effects: &str, state: &[(&str, &str)]) -> Game {
     project(|file, text| match file {
-        "game.yaml" => text.replace(
+        "game.yaml" => without_signals(&text).replace(
             "[graphs/run.yaml, graphs/round.yaml, graphs/shop.yaml]",
             "[graphs/run.yaml]",
         ),
@@ -159,7 +168,7 @@ fn a_pair_of_aces_scores_64() {
              b: {{ type: call, graph: round, next: {{ beaten: z, lost: z }} }}\n  \
              z: {{ type: end }}\n"
         ),
-        "game.yaml" => text.replace(", graphs/shop.yaml", ""),
+        "game.yaml" => without_signals(&text).replace(", graphs/shop.yaml", ""),
         "policies.yaml" => "random: { type: random }\n".to_string(),
         _ => text,
     });

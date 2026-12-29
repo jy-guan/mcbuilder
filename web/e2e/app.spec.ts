@@ -55,6 +55,131 @@ async function showsOutcomes(page: Page, report: Report) {
   }
 }
 
+const signed = (value: number) => `${value > 0 ? '+' : ''}${format.number(value)}`;
+
+/** The text of each cell of a table's body. */
+async function holds(page: Page, table: string, expected: string[][]) {
+  const rows = page.getByRole('table', { name: table }).locator('tbody tr');
+  await expect(rows).toHaveCount(expected.length);
+  for (const [i, cells] of expected.entries()) {
+    await expect(rows.nth(i).locator('th, td')).toHaveText(cells);
+  }
+}
+
+/** Compares the loss distributions with a report: every bar, median and mean. */
+async function showsLosses(page: Page, report: Report) {
+  const region = page.getByRole('region', { name: 'How close are the losses?' });
+  const margins = report.policies.map((p) => p.signals!.losses!.margin);
+  const binned = margins.some((m) => m.bins !== null);
+  for (const [p, margin] of margins.entries()) {
+    const name = report.policies[p]!.policy!;
+    const near = report.policies[p]!.signals!.losses!.near!;
+    const label = `Losses that were near misses, ${name}: ${format.share(near.share, near.low, near.high)}`;
+    await expect(region.getByRole('group', { name: label, exact: true })).toBeVisible();
+    const figure = region.locator('figure').nth(p);
+    await expect(figure.locator('figcaption')).toHaveText(name);
+    const bins = margin.bins;
+    const bars = binned
+      ? (bins?.shares ?? []).map(
+          (share, i) =>
+            `${format.number(bins!.edges[i])} to under ${format.number(bins!.edges[i + 1])}: ${format.percent(share)}`,
+        )
+      : margin.values!.map((v) => `${format.number(v.value)}: ${format.percent(v.share)}`);
+    // Those outside the bins come first and last, if any policy has any.
+    const outside = (of: 'below' | 'above') => margins.some((m) => (m.bins?.[of] ?? 0) > 0);
+    if (outside('below')) {
+      bars.unshift(`under ${format.number(bins!.edges[0])}: ${format.percent(bins!.below)}`);
+    }
+    if (outside('above')) {
+      bars.push(`${format.number(bins!.edges.at(-1))} and over: ${format.percent(bins!.above)}`);
+    }
+    const found = await figure.locator('rect.hit').evaluateAll((all) =>
+      all.map((rect) => rect.getAttribute('aria-label')),
+    );
+    expect(found).toEqual(bars);
+    const summary = `median ${format.number(margin.quantiles['0.5'])}, mean ${format.number(margin.mean)}.`;
+    await expect(figure.locator('svg')).toHaveAttribute('aria-label', new RegExp(summary.replaceAll('.', '\\.')));
+  }
+}
+
+/** Compares every number of the signals on the page with a report. */
+async function showsSignals(page: Page, report: Report) {
+  const names = report.signals!;
+  await expect(page.getByRole('heading', { name: 'Signals' })).toBeVisible();
+  await showsLosses(page, report);
+
+  for (const policy of report.policies) {
+    const rows = page
+      .getByRole('region', { name: 'Where do runs end?' })
+      .getByRole('list', { name: policy.policy! })
+      .getByRole('group');
+    const wall = policy.signals!.wall!;
+    await expect(rows).toHaveCount(wall.length);
+    const found = await rows.evaluateAll((all) => all.map((r) => r.getAttribute('aria-label')));
+    expect(found).toEqual(
+      wall.map((row) => {
+        const about = `Lost at ${names.progress}, ${policy.policy}, ${format.number(row.value)}`;
+        if (row.share === null) return `${about}: none reached it`;
+        return (
+          `${about}: ${format.share(row.share, row.low!, row.high!)}; ` +
+          `${format.count(row.reached)} reached it, ${format.count(row.stopped)} stopped there and lost`
+        );
+      }),
+    );
+  }
+
+  if (report.campaign > 1) {
+    await holds(
+      page,
+      'Runs from one win to the next',
+      report.policies.map((policy) => {
+        const waits = policy.signals!.waits!;
+        return [
+          policy.policy!,
+          ...(['0.05', '0.25', '0.5', '0.75', '0.95'] as const).map((q) => {
+            if (waits.count === 0) return '-';
+            const runs = waits.quantiles[q];
+            return runs === null ? `more than ${format.count(waits.longest)}` : format.count(runs);
+          }),
+        ];
+      }),
+    );
+  } else {
+    await expect(page.getByText('Set runs per player above 1 to see this.')).toBeVisible();
+  }
+
+  await holds(
+    page,
+    'Gaps between policies',
+    report.gaps.map((gap) => [
+      `${gap.policy} - ${gap.other}`,
+      ...[
+        [gap.win!, 100] as const,
+        [gap.progress!, 1] as const,
+      ].map(
+        ([d, scale]) =>
+          `${signed(d.difference * scale)} (${signed(d.low! * scale)} to ${signed(d.high! * scale)})`,
+      ),
+    ]),
+  );
+
+  const power = report.policies.map((p) => p.metrics.find((m) => m.metric === names.power)!);
+  const levels = [...new Set(power.flatMap((m) => m.by.map((by) => Number(by.group))))];
+  levels.sort((a, b) => a - b);
+  await holds(
+    page,
+    'Power by level',
+    levels.map((level) => [
+      format.number(level),
+      ...power.map((metric) => {
+        const s = metric.by.find((by) => by.group === level);
+        return format.mean(s?.mean ?? null, s?.low ?? null, s?.high ?? null, false);
+      }),
+    ]),
+  );
+  await expect(page.getByRole('link', { name: `See ${names.power} under Metrics` })).toBeVisible();
+}
+
 /** Compares a metric's table with a report. */
 async function showsMetric(page: Page, report: Report, metric: string) {
   await page.getByRole('navigation', { name: 'Pages' }).getByText('Metrics').click();
@@ -83,6 +208,10 @@ test('shows what mcb run prints for tower', async ({ page }) => {
   await expect(result(page)).toContainText('2,000 runs of each policy, campaigns of 20, seed 7');
   const report = printed(example('tower'), settings);
   await showsOutcomes(page, report);
+  await showsSignals(page, report);
+  await page.getByRole('link', { name: 'See fight_margin under Metrics' }).click();
+  await expect(page.getByRole('heading', { level: 2, name: 'fight_margin' })).toBeVisible();
+  await page.goBack();
   await showsMetric(page, report, 'fight_margin');
   await expect(page.getByRole('region', { name: 'Compared' })).toBeVisible();
 });
@@ -94,6 +223,7 @@ test('shows what its own program prints for balatro', async ({ page }) => {
   await expect(result(page)).toContainText('seed 3');
   const report = printed(example('balatro'), settings, MCB_BALATRO);
   await showsOutcomes(page, report);
+  await showsSignals(page, report);
   await showsMetric(page, report, 'hand_score');
 });
 

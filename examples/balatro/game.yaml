@@ -11,3 +11,9 @@ include:
   policies: policies.yaml
   metrics: metrics.yaml
 events: [hand_levels, cards_scored, jokers_scored, cash_out, bought]
+signals:
+  win: win
+  progress: blinds_beaten
+  margin: margin_share
+  near: 0.1
+  power: ante_score

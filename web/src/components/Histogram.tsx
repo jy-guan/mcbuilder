@@ -1,7 +1,8 @@
 import { useElementSize } from '@mantine/hooks';
-import { useState, type KeyboardEvent } from 'react';
+import { useMemo, useState, type KeyboardEvent } from 'react';
+import type { Summary } from '../api/types.ts';
 import * as format from '../lib/format.ts';
-import { column, linear, ticks, type Histogram } from '../lib/scale.ts';
+import { column, histogram, linear, ticks, type Histogram } from '../lib/scale.ts';
 import { useTip } from './Tip.tsx';
 
 const HEIGHT = 170;
@@ -231,4 +232,35 @@ export function HistogramPanel({ data, index, name, median, mean }: Props) {
       )}
     </div>
   );
+}
+
+/** A panel for each policy, on shared axes. */
+export function Distributions({
+  names,
+  shown,
+}: {
+  /** The policies' names; a name is `null` for a project without policies. */
+  names: (string | null)[];
+  shown: (Summary | undefined)[];
+}) {
+  const data = useMemo(() => histogram(shown), [shown]);
+  if (data === null) return <p>The values are too far apart to be drawn.</p>;
+  return names.map((name, p) => (
+    <figure key={p}>
+      {name !== null && <figcaption>{name}</figcaption>}
+      {shown[p] && shown[p].count > 0 && !data.binned && shown[p].values === null ? (
+        <p className="quiet">The values are too far apart to be drawn.</p>
+      ) : shown[p] && shown[p].count > 0 ? (
+        <HistogramPanel
+          data={data}
+          index={p}
+          name={name ?? ''}
+          median={shown[p].quantiles['0.5']}
+          mean={shown[p].mean}
+        />
+      ) : (
+        <p className="quiet">Nothing was recorded here.</p>
+      )}
+    </figure>
+  ));
 }

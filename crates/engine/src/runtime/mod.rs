@@ -87,6 +87,20 @@ pub struct Game {
     lasting_variables: Vec<bool>,
     /// The same for collections.
     lasting_collections: Vec<bool>,
+    pub(crate) signals: Option<Signals>,
+}
+
+/// The `signals` of `game.yaml`, resolved.
+#[derive(Debug)]
+pub(crate) struct Signals {
+    /// Its position among the outcomes of the start graph, in the order of
+    /// first appearance, those without one included; and its name.
+    pub win: Option<(usize, String)>,
+    /// A position among the metrics, as are `margin` and `power`.
+    pub progress: Option<usize>,
+    pub margin: Option<usize>,
+    pub near: Option<f64>,
+    pub power: Option<usize>,
 }
 
 /// A recorded value, ready to work out.

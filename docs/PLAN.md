@@ -5,7 +5,7 @@ a small graph of events. The tool simulates it many times, then shows the result
 as an explorable probability tree and as aggregate statistics.
 
 Status: **milestone 1 is done (steps 0 to 9). Milestone 2, the aggregate view, is
-in progress: steps 10 and 11 are done.**
+in progress: steps 10 to 12 are done.**
 
 ## Principles
 

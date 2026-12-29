@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use super::{Compiler, Expected, ItemId, Registry, Scope, compile, parse};
+use super::{Compiler, Expected, ItemId, Registry, Scope, Type, compile, parse};
 use crate::check::choice_nodes;
 use crate::error::Error;
 use crate::load::Broken;
@@ -95,6 +95,38 @@ impl Walk<'_, '_> {
             }
             if let Some(by) = &metric.by {
                 self.value(by, Scope::NoItem, &Expected::Any);
+            }
+        }
+        self.signals();
+    }
+
+    /// `progress` and `margin` must be numbers. A formula that is wrong anyway
+    /// is left to the metric's own error.
+    fn signals(&mut self) {
+        let project = self.project;
+        let Some(signals) = &project.signals else {
+            return;
+        };
+        for reference in [&signals.progress, &signals.margin].into_iter().flatten() {
+            let metric = project.metrics.get(&reference.name);
+            let boolean = match metric.and_then(|metric| metric.value.as_ref()) {
+                Some(Value::Boolean(_)) => true,
+                Some(Value::Formula(formula)) => {
+                    let expected = Expected::NumberOrBoolean;
+                    let (compiled, errors) = compile::compile(
+                        &mut self.compiler,
+                        &formula.source,
+                        Scope::NoItem,
+                        &expected,
+                    );
+                    errors.is_empty() && compiled.is_some_and(|c| c.ty == Type::Boolean)
+                }
+                _ => false,
+            };
+            if boolean {
+                let name = &reference.name;
+                let message = format!("'{name}' is true or false, and a number is needed");
+                self.report(&reference.origin, message);
             }
         }
     }

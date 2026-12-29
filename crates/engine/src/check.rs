@@ -201,6 +201,68 @@ impl Check<'_> {
                 self.resolve(at, "event", events.chain(["run_end"]));
             }
         }
+        self.signals();
+    }
+
+    /// The names of `signals`. Their metrics' types are checked with the
+    /// formulas.
+    fn signals(&mut self) {
+        let project = self.project;
+        let Some(signals) = &project.signals else {
+            return;
+        };
+        if let Some(win) = &signals.win {
+            self.winning_outcome(win);
+        }
+        if !self.known(Kind::Metrics) {
+            return;
+        }
+        let names = || project.metrics.keys().map(String::as_str);
+        let at_end = [("progress", &signals.progress), ("margin", &signals.margin)];
+        for (field, reference) in at_end {
+            let Some(reference) = reference else { continue };
+            let Some(metric) = project.metrics.get(&reference.name) else {
+                self.resolve(reference, "metric", names());
+                continue;
+            };
+            if metric.at.as_ref().is_some_and(|at| at.name != "run_end") {
+                let name = &reference.name;
+                let message = format!("'{field}' needs a metric at run_end, and '{name}' is not");
+                self.error(&reference.origin, message);
+            }
+        }
+        if let Some(power) = &signals.power {
+            match project.metrics.get(&power.name) {
+                None => self.resolve(power, "metric", names()),
+                Some(metric) if metric.by.is_none() => {
+                    let name = &power.name;
+                    let message =
+                        format!("'power' needs a metric with 'by', and '{name}' has none");
+                    self.error(&power.origin, message);
+                }
+                Some(_) => {}
+            }
+        }
+    }
+
+    fn winning_outcome(&mut self, win: &Ref) {
+        if !self.known(Kind::Graphs) {
+            return;
+        }
+        let project = self.project;
+        let start = project.start.as_ref();
+        let Some(graph) = start.and_then(|start| project.graphs.get(&start.name)) else {
+            return;
+        };
+        // An unreadable node might be an end.
+        let whole = graph
+            .nodes
+            .values()
+            .all(|node| !matches!(node.kind, NodeKind::Invalid));
+        if whole {
+            let (outcomes, _) = outcomes(graph);
+            self.resolve(win, "outcome", outcomes.iter().copied());
+        }
     }
 
     fn modifiers(&mut self, modifiers: &[Modifier], scope: Scope) {

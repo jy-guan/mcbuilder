@@ -37,6 +37,15 @@ fn read(file: &str) -> String {
         .replace("\r\n", "\n")
 }
 
+/// `game.yaml` without its metrics and the `signals` that name them, for
+/// projects that drop the outcome and state these need.
+fn without_signals(game: &str) -> String {
+    let game = &game[..game.find("signals:").unwrap()];
+    let metrics = "  metrics: metrics.yaml\n";
+    assert!(game.contains(metrics));
+    game.replace(metrics, "")
+}
+
 /// The project with each file passed through `edit`.
 fn edited(edit: impl Fn(&str, String) -> String) -> Game {
     build(load(&mcbuilder_example_balatro::registry(), |file| {
@@ -145,7 +154,7 @@ fn scripted(steps: &[Step], stocked: bool, tester: (&str, &str)) -> Game {
     let loaded = load(&mcbuilder_example_balatro::registry(), |file| {
         Ok(match file {
             "game.yaml" => replace(
-                &read(file),
+                &without_signals(&read(file)),
                 "[graphs/run.yaml, graphs/round.yaml, graphs/shop.yaml]",
                 &format!("[{}]", graphs.join(", ")),
             ),

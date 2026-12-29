@@ -29,7 +29,7 @@ export type ByGroup = { group: GroupValue,
  */
 share?: number, count: number, mean: number | null, 
 /**
- * The 95% interval of the mean; `None` with one player.
+ * The 95% interval of the mean; `None` if only one player recorded any.
  */
 low: number | null, high: number | null, 
 /**
@@ -55,7 +55,7 @@ export type ByOutcome = { outcome: string | null,
  */
 share?: number, count: number, mean: number | null, 
 /**
- * The 95% interval of the mean; `None` with one player.
+ * The 95% interval of the mean; `None` if only one player recorded any.
  */
 low: number | null, high: number | null, 
 /**
@@ -71,6 +71,15 @@ values: Array<ValueShare> | null,
  * recorded nothing, or if the numbers are too extreme for finite edges.
  */
 bins: Bins | null, };
+
+/**
+ * A difference with its 95% interval.
+ */
+export type Difference = { difference: number, 
+/**
+ * `None`, as is `high`, if there is only one player.
+ */
+low: number | null, high: number | null, };
 
 /**
  * The runs that ended at a node.
@@ -99,6 +108,19 @@ reached: number, low: number, high: number,
  * the campaign.
  */
 quantiles: Quantiles<number | null>, };
+
+/**
+ * The differences between two policies: the first less the second.
+ */
+export type Gap = { policy: string | null, other: string | null, 
+/**
+ * In the share of runs won; `None` without `win`.
+ */
+win: Difference | null, 
+/**
+ * In the mean of `progress`; `None` without it.
+ */
+progress: Difference | null, };
 
 /**
  * The value of a variable or metric, in its own type.
@@ -131,6 +153,19 @@ export type JobSettings = { kind: JobKind, policies: Array<string>, seed: number
 runs: number, };
 
 /**
+ * The runs that did not end with `win`.
+ */
+export type Losses = { 
+/**
+ * Their values of `margin`.
+ */
+margin: Summary, 
+/**
+ * `None` without `near` or a loss.
+ */
+near: Near | null, };
+
+/**
  * One metric, summarized as a whole and in parts.
  */
 export type MetricReport = { metric: string, 
@@ -150,6 +185,15 @@ by: Array<ByGroup>,
  * For each outcome, if recorded at `run_end`.
  */
 outcomes: Array<ByOutcome>, };
+
+/**
+ * The losses that were near misses.
+ */
+export type Near = { runs: number, 
+/**
+ * Of the losses.
+ */
+share: number, low: number, high: number, };
 
 /**
  * The runs that ended with an outcome.
@@ -183,7 +227,29 @@ ends: Array<EndShare>,
 /**
  * Empty without campaigns.
  */
-first: Array<First>, metrics: Array<MetricReport>, };
+first: Array<First>, metrics: Array<MetricReport>, 
+/**
+ * `None` if the project has no signals.
+ */
+signals: PolicySignals | null, };
+
+/**
+ * The signals of one policy.
+ */
+export type PolicySignals = { 
+/**
+ * `None` without `win` and `margin`.
+ */
+losses: Losses | null, 
+/**
+ * `None` without `win` and `progress`, or with more than 50 values of
+ * `progress` under all the policies together.
+ */
+wall: Array<WallRow> | null, 
+/**
+ * `None` without `win` or campaigns.
+ */
+waits: Waits | null, };
 
 export type ProjectMetric = { metric: string, at: string, };
 
@@ -226,14 +292,27 @@ project: string | null, seed: number,
 /**
  * Runs of each policy.
  */
-runs: number, campaign: number, policies: Array<PolicyReport>, };
+runs: number, campaign: number, 
+/**
+ * `None` if the project has none.
+ */
+signals: Signals | null, 
+/**
+ * Between each pair of policies; empty if there are none to give.
+ */
+gaps: Array<Gap>, policies: Array<PolicyReport>, };
+
+/**
+ * The `signals` of `game.yaml`, with `None` for what is left out.
+ */
+export type Signals = { win: string | null, progress: string | null, margin: string | null, near: number | null, power: string | null, };
 
 /**
  * Sampled recordings. Without any, only `count` and `values` say something.
  */
 export type Summary = { count: number, mean: number | null, 
 /**
- * The 95% interval of the mean; `None` with one player.
+ * The 95% interval of the mean; `None` if only one player recorded any.
  */
 low: number | null, high: number | null, 
 /**
@@ -258,3 +337,46 @@ export type ValueShare = { value: number,
  * Of the recordings summarized.
  */
 share: number, };
+
+/**
+ * The waits from one win to a player's next.
+ */
+export type Waits = { 
+/**
+ * Wins with a run after them.
+ */
+count: number, 
+/**
+ * Those of them with no win after them.
+ */
+cut_off: number, 
+/**
+ * The longest of them, cut off or not; 0 if there are none.
+ */
+longest: number, 
+/**
+ * `None` if not reached within `longest`.
+ */
+quantiles: Quantiles<number | null>, };
+
+/**
+ * What happened to the runs that reached a value of `progress`.
+ */
+export type WallRow = { value: number, 
+/**
+ * Runs that ended with this value or a higher one.
+ */
+reached: number, 
+/**
+ * Of all runs.
+ */
+reached_share: number, 
+/**
+ * Runs that ended with this value and did not win.
+ */
+stopped: number, 
+/**
+ * `stopped` of `reached`; `None`, as are `low` and `high`, if none
+ * reached it.
+ */
+share: number | null, low: number | null, high: number | null, };

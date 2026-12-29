@@ -10,18 +10,23 @@ interface Props {
   high: number | null;
   /** What the tooltip says before the numbers. */
   about: string;
+  /** What it says after them. */
+  detail?: string;
   note?: ReactNode;
   onChoose?: () => void;
   chosen?: boolean;
 }
 
 /** A share on a scale from 0 to 100%, with its interval if it has one. */
-export function ShareRow({ label, share, low, high, about, note, onChoose, chosen }: Props) {
+export function ShareRow(props: Props) {
+  const { label, share, low, high, about, detail, note, onChoose, chosen } = props;
   const tip = useTip();
   const interval = low !== null && high !== null;
   const text = interval ? format.share(share, low, high) : format.percent(share);
   const at = (value: number) => `${Math.max(0, Math.min(1, value)) * 100}%`;
-  const described = `${about}${label === null ? '' : `, ${label}`}: ${text}`;
+  const described =
+    `${about}${label === null ? '' : `, ${label}`}: ${text}` +
+    (detail === undefined ? '' : `; ${detail}`);
   const inside = (
     <>
       {label !== null && (
