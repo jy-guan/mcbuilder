@@ -31,6 +31,10 @@ variables:
     type: text
     values: [high_card, pair, two_pair, three, straight, flush, full_house, four, straight_flush]
     start: high_card
+  out_of_order:
+    type: boolean
+    start: false
+    note: Whether the joker just bought scores before a multiplier held.
   has_pair: { type: boolean, start: false }
   has_straight: { type: boolean, start: false }
   has_flush: { type: boolean, start: false }
@@ -43,7 +47,11 @@ collections:
   offers: { capacity: 2 }
   owned:
     active: true
-    note: Jokers held and planets used, in the order bought. Jokers score in this order.
+    note: >-
+      Jokers held and planets used, in the order bought unless the multipliers have been moved
+      to the end. Jokers score in this order.
+  sold:
+    note: Jokers sold, which react to nothing.
 
 tables:
   hand_rank:

@@ -153,11 +153,9 @@ impl Walk<'_, '_> {
                 }
                 Effect::Add { by, .. } => self.value(by, scope, &Expected::Number),
                 Effect::Module(call) => self.module(call, Use::Effects, scope, &[]),
-                Effect::Emit(_)
-                | Effect::Gain(_)
-                | Effect::Move { .. }
-                | Effect::MoveAll { .. }
-                | Effect::Use(_) => {}
+                // `item` means each item of `from`, whoever runs the effect.
+                Effect::MoveAll { condition, .. } => self.condition(condition, Scope::AnyItem),
+                Effect::Emit(_) | Effect::Gain(_) | Effect::Move { .. } | Effect::Use(_) => {}
             }
         }
     }

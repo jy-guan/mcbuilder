@@ -180,6 +180,7 @@ focused:
 | `{ use: play }` | Run the picked item's ability of that name. Only allowed in a `pick` node's `do`, and only once |
 | `{ move: item, to: owned }` | Move the picked item to the end of a collection. Only allowed in a `pick` node's `do` and in an ability, once in each |
 | `{ move: all, from: discard, to: deck }` | Move every item of a collection to the end of another, keeping their order. Only allowed in a node's `do` and in an ability |
+| `{ move: all, from: owned, to: owned, if: "tagged(item, 'multiplier')" }` | With an `if`, move only the items for which it is true. `item` means each item of `from` in turn, its counters included, and the condition is worked out for all of them before any moves. Both those moved and those left keep their order and their counters. `from` and `to` may then be the same, which moves those items to its end |
 | `{ module: my_rule, with: { size: 2 } }` | Run a [module](#modules), then apply the effects it returns |
 
 The effects in a list run in order, and each sees the changes made before it.
@@ -259,7 +260,8 @@ Numbers, `true`, `false`, `'text'`, variables, `item.attr`, `table[key]`, `+ - *
 | Function | Result |
 |---|---|
 | `count(owned)`, `count(owned, 'crit')` | Items in a collection, or those with a tag |
-| `sum(owned, 'cost')` | Total of an attribute |
+| `sum(owned, 'cost')` | Total of an attribute or counter |
+| `highest(owned, 'cost')`, `lowest(owned, 'cost')` | The largest or smallest value of a number attribute or counter among the items that have it; 0 if none has it |
 | `tagged(item, 'crit')` | Whether the item has a tag |
 | `if(condition, a, b)` | `a` when true, otherwise `b` |
 | `min(a, b)`, `max(a, b)`, `floor(a)` | As usual |
@@ -273,8 +275,9 @@ Numbers, `true`, `false`, `'text'`, variables, `item.attr`, `table[key]`, `+ - *
 - `if`, `and` and `or` work out only the parts they need, so they can guard the rest:
   `"swings > 0 and score / swings > 2"`.
 - `item` is available in an item's modifiers and abilities, a draw's `weight`, a `pick` node's `if` and
-  `do`, and a policy's `pick` score.
-- `item.attr` is an error if that item lacks the attribute. `sum` counts it as 0.
+  `do`, a `move: all`'s `if`, and a policy's `pick` score.
+- `item.attr` is an error if that item lacks the attribute. `sum` counts it as 0, and `highest` and `lowest`
+  leave it out.
 - Dividing by zero, and results too large to represent, are errors.
 
 ## Modules

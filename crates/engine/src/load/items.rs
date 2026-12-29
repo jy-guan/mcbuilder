@@ -146,7 +146,7 @@ pub(super) fn effects(reader: &mut Reader, at: &At) -> Vec<Effect> {
 fn effect(reader: &mut Reader, at: &At) -> Option<Effect> {
     let all: Vec<&str> = KINDS
         .into_iter()
-        .chain(["to", "by", "with", "from"])
+        .chain(["to", "by", "with", "from", "if"])
         .collect();
     let fields = reader.fields(at, &all)?;
     let mut kinds = KINDS.into_iter().filter(|kind| fields.has(kind));
@@ -166,9 +166,9 @@ fn effect(reader: &mut Reader, at: &At) -> Option<Effect> {
     };
     let all =
         kind == "move" && matches!(fields.get(kind)?.node.value, Yaml::Text(ref t) if t == "all");
-    for extra in ["to", "by", "with", "from"] {
+    for extra in ["to", "by", "with", "from", "if"] {
         if Some(extra) != other
-            && !(all && extra == "from")
+            && !(all && (extra == "from" || extra == "if"))
             && let Some(at) = fields.get(extra)
         {
             reader.error(&at, format!("'{kind}' takes no '{extra}'"));
@@ -208,9 +208,11 @@ fn effect(reader: &mut Reader, at: &At) -> Option<Effect> {
             let to = reader
                 .required(&fields, "to")
                 .and_then(|at| reader.reference(&at));
+            let condition = fields.get("if").and_then(|at| reader.condition(&at));
             Some(Effect::MoveAll {
                 from: from?,
                 to: to?,
+                condition,
             })
         }
         _ => {

@@ -10,6 +10,8 @@ spender:
       dig_flush: "if(suited >= 3, suited, 0)"
       dig_straight: "if(in_a_row == 4, 3.5, 0)"
     shop.buy: { pick: "item.cost", pass: "0" }
+    shop.sell: { pick: "-1", pass: "0" }
+    shop.arrange: { as_bought: "1", multipliers_last: "0" }
     shop.reroll_or_leave: { reroll: "1", leave: "0" }
 
 saver:
@@ -24,6 +26,8 @@ saver:
     shop.buy:
       pick: "if(tagged(item, 'joker') and count(owned, 'joker') < 2, 2, if(gold - item.cost >= 25, 1, -1))"
       pass: "0"
+    shop.sell: { pick: "-1", pass: "0" }
+    shop.arrange: { as_bought: "1", multipliers_last: "0" }
     shop.reroll_or_leave: { reroll: "if(gold - reroll_cost >= 25, 1, -1)", leave: "0" }
 
 pair_builder:
@@ -40,6 +44,8 @@ pair_builder:
     shop.buy:
       pick: "if(tagged(item, 'pair'), 2, if(tagged(item, 'joker') and count(owned, 'joker') < 3, 1, -1))"
       pass: "0"
+    shop.sell: { pick: "-1", pass: "0" }
+    shop.arrange: { as_bought: "1", multipliers_last: "0" }
     shop.reroll_or_leave: { reroll: "if(gold - reroll_cost >= 10, 1, -1)", leave: "0" }
 
 flush_builder:
@@ -56,4 +62,35 @@ flush_builder:
     shop.buy:
       pick: "if(tagged(item, 'flush'), 2, if(tagged(item, 'joker') and count(owned, 'joker') < 3, 1, -1))"
       pass: "0"
+    shop.sell: { pick: "-1", pass: "0" }
+    shop.arrange: { as_bought: "1", multipliers_last: "0" }
+    shop.reroll_or_leave: { reroll: "if(gold - reroll_cost >= 10, 1, -1)", leave: "0" }
+
+informed:
+  type: weighted
+  note: >-
+    Plays like someone who has learnt from the tool. Buys jokers by their worth, as measured with
+    mcb options, and sells its weakest to make room for one clearly better. Keeps multipliers last.
+    Buys the planets of its hand, and every planet once it holds constellation. Digs for the hand its
+    jokers favour: pairs if it holds more pair cards than flush cards, otherwise flushes.
+  scores:
+    round.act:
+      play: "if(hand_rank[hand] >= if(count(owned, 'pair') > count(owned, 'flush'), 3, 5), 10, 1)"
+      dig_kind: "if(count(owned, 'pair') > count(owned, 'flush'), 2, 0)"
+      dig_flush: "if(count(owned, 'pair') > count(owned, 'flush'), 0, 2)"
+      dig_straight: "0"
+    shop.buy:
+      pick: >-
+        if(tagged(item, 'planet'),
+          if(sum(owned, 'x_mult') > 0
+             or tagged(item, 'pair') and count(owned, 'pair') > count(owned, 'flush')
+             or tagged(item, 'flush') and count(owned, 'pair') <= count(owned, 'flush'), 5, -1),
+          item.worth)
+      pass: "0"
+    shop.sell:
+      pick: >-
+        if(highest(offers, 'worth') >= item.worth + 3
+           and gold + max(floor(item.cost / 2), 1) >= highest(offers, 'cost'), 100 - item.worth, -1)
+      pass: "0"
+    shop.arrange: { as_bought: "0", multipliers_last: "1" }
     shop.reroll_or_leave: { reroll: "if(gold - reroll_cost >= 10, 1, -1)", leave: "0" }

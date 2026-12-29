@@ -303,6 +303,8 @@ pub enum Effect {
         from: Ref,
         /// The destination.
         to: Ref,
+        /// Which items move, where `item` means each in turn; all if left out.
+        condition: Option<Value>,
     },
     /// Run the picked item's ability of this name.
     Use(Ref),

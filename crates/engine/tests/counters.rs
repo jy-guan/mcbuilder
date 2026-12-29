@@ -473,3 +473,59 @@ b:
         ],
     );
 }
+
+#[test]
+fn highest_and_lowest_read_counters() {
+    let collections = "  owned: { start: { drum: 1, tally: 2, plain: 1 } }
+  none: { start: { plain: 1 } }
+";
+    // Each `do` puts one result in `x`.
+    for (source, expected) in [
+        ("highest(owned, 'n')", 0.0),
+        ("lowest(owned, 'hits')", 0.0),
+        ("highest(none, 'n')", 0.0),
+    ] {
+        let set = format!("{{ set: x, to: \"{source}\" }}");
+        let game = game(collections, &effects(&[&set]), "");
+        assert_eq!(number(&game, &end(&game), "x"), expected, "{source}");
+    }
+    // Two tallies, one ticked while the other was away, and a drum.
+    let collections = "  owned: { active: true, start: { tally: 1, drum: 1 } }
+  bench: { start: { tally: 1, plain: 1 } }
+";
+    let join = "{ move: all, from: bench, to: owned }";
+    for (source, expected) in [
+        ("highest(owned, 'n')", 2.0),
+        ("lowest(owned, 'n')", 1.0),
+        ("sum(owned, 'n')", 3.0),
+        ("highest(owned, 'hits')", 2.0),
+    ] {
+        let set = format!("{{ set: x, to: \"{source}\" }}");
+        let game = game(collections, &effects(&[TICK, join, TICK, &set]), "");
+        assert_eq!(number(&game, &end(&game), "x"), expected, "{source}");
+    }
+}
+
+#[test]
+fn move_all_with_an_if_reads_each_copys_counters() {
+    let collections = "  owned: { active: true, start: { tally: 1 } }
+  bench: { start: { tally: 1, plain: 1 } }
+";
+    let join = "{ move: all, from: bench, to: owned }";
+    // The tally that has counted twice goes to the end.
+    let back = "{ move: all, from: owned, to: owned, \
+                if: \"tagged(item, 'counted') and item.n > 1\" }";
+    let items = ITEMS.replace("tally:\n", "tally:\n  tags: [counted]\n");
+    let nodes = effects(&[TICK, join, TICK, back]);
+    let state = state(collections);
+    let game = Small {
+        state: &state,
+        items: &items,
+        nodes: &nodes,
+        ..Small::default()
+    }
+    .build();
+    let state = end(&game);
+    assert_eq!(held(&game, &state, "owned"), ["tally", "plain", "tally"]);
+    assert_eq!(counts(&game, &state, "owned"), [1.0, -1.0, 2.0]);
+}

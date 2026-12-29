@@ -123,6 +123,26 @@ impl State {
         }
     }
 
+    /// Moves the copies of `from` marked in `moved`, one for each, to the end
+    /// of `to`, which may be `from`. Both groups keep their order, and every
+    /// copy keeps its counters.
+    pub(crate) fn move_some(&mut self, from: usize, to: usize, moved: &[bool]) {
+        let items = std::mem::take(&mut self.collections[from]);
+        let counters = match self.counters.get_mut(from) {
+            Some(counters) => std::mem::take(counters),
+            None => Vec::new(),
+        };
+        let stride = self.stride;
+        for (goes, target) in [(false, from), (true, to)] {
+            for (index, &item) in items.iter().enumerate() {
+                if moved[index] == goes {
+                    let held = counters.get(index * stride..(index + 1) * stride);
+                    self.push(target, item, held.unwrap_or_default());
+                }
+            }
+        }
+    }
+
     /// Moves everything in `from` to the end of `to`.
     pub(crate) fn move_all(&mut self, from: usize, to: usize) {
         fn append<T>(all: &mut [Vec<T>], from: usize, to: usize) {

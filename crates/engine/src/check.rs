@@ -48,13 +48,18 @@ pub(crate) fn misplaced(place: Place, effects: &[Effect]) -> Vec<(&Ref, &'static
                 }
                 moved = true;
             }
-            Effect::MoveAll { from, to } => {
+            Effect::MoveAll {
+                from,
+                to,
+                condition,
+            } => {
                 if place == Place::Modifier {
                     let message = "'move: all' cannot be used in a modifier, which runs while \
                                    collections are walked";
                     problems.push((from, message));
-                } else if from.name == to.name {
-                    problems.push((to, "'from' and 'to' are the same collection"));
+                } else if from.name == to.name && condition.is_none() {
+                    let message = "'from' and 'to' are the same collection, which needs an 'if'";
+                    problems.push((to, message));
                 }
             }
             Effect::Use(name) => {
@@ -441,7 +446,7 @@ impl Check<'_> {
                     }
                 }
                 Effect::Move { to } => self.collection(to),
-                Effect::MoveAll { from, to } => {
+                Effect::MoveAll { from, to, .. } => {
                     self.collection(from);
                     self.collection(to);
                 }

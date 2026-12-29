@@ -1,13 +1,13 @@
 joker:
   tags: [joker]
-  attrs: { kind: joker, cost: 2, rarity: common }
+  attrs: { kind: joker, cost: 2, rarity: common, worth: 6 }
   modifiers:
     - event: jokers_scored
       do: [{ add: mult, by: 4 }]
 
 jolly_joker:
   tags: [joker, pair, pair_bonus]
-  attrs: { kind: joker, cost: 3, rarity: common }
+  attrs: { kind: joker, cost: 3, rarity: common, worth: 3 }
   modifiers:
     - event: jokers_scored
       if: "has_pair"
@@ -15,7 +15,7 @@ jolly_joker:
 
 sly_joker:
   tags: [joker, pair, pair_bonus]
-  attrs: { kind: joker, cost: 3, rarity: common }
+  attrs: { kind: joker, cost: 3, rarity: common, worth: 2 }
   modifiers:
     - event: jokers_scored
       if: "has_pair"
@@ -23,7 +23,7 @@ sly_joker:
 
 droll_joker:
   tags: [joker, flush]
-  attrs: { kind: joker, cost: 4, rarity: common }
+  attrs: { kind: joker, cost: 4, rarity: common, worth: 8 }
   modifiers:
     - event: jokers_scored
       if: "has_flush"
@@ -31,7 +31,7 @@ droll_joker:
 
 crafty_joker:
   tags: [joker, flush]
-  attrs: { kind: joker, cost: 4, rarity: common }
+  attrs: { kind: joker, cost: 4, rarity: common, worth: 7 }
   modifiers:
     - event: jokers_scored
       if: "has_flush"
@@ -39,42 +39,42 @@ crafty_joker:
 
 scholar:
   tags: [joker]
-  attrs: { kind: joker, cost: 4, rarity: common }
+  attrs: { kind: joker, cost: 4, rarity: common, worth: 4 }
   modifiers:
     - event: cards_scored
       do: [{ add: chips, by: "20 * aces" }, { add: mult, by: "4 * aces" }]
 
 banner:
   tags: [joker]
-  attrs: { kind: joker, cost: 5, rarity: common }
+  attrs: { kind: joker, cost: 5, rarity: common, worth: 3 }
   modifiers:
     - event: jokers_scored
       do: [{ add: chips, by: "30 * discards_left" }]
 
 abstract_joker:
   tags: [joker]
-  attrs: { kind: joker, cost: 4, rarity: common }
+  attrs: { kind: joker, cost: 4, rarity: common, worth: 10 }
   modifiers:
     - event: jokers_scored
       do: [{ add: mult, by: "3 * count(owned, 'joker')" }]
 
 golden_joker:
   tags: [joker, money]
-  attrs: { kind: joker, cost: 6, rarity: common }
+  attrs: { kind: joker, cost: 6, rarity: common, worth: -1 }
   modifiers:
     - event: cash_out
       do: [{ add: payout, by: 4 }]
 
 to_the_moon:
   tags: [joker, money]
-  attrs: { kind: joker, cost: 5, rarity: uncommon }
+  attrs: { kind: joker, cost: 5, rarity: uncommon, worth: -1 }
   modifiers:
     - event: cash_out
       do: [{ add: payout, by: "interest" }]
 
 rocket:
   tags: [joker, money]
-  attrs: { kind: joker, cost: 6, rarity: uncommon }
+  attrs: { kind: joker, cost: 6, rarity: uncommon, worth: -1 }
   counters: { pay: 1 }
   modifiers:
     - event: cash_out
@@ -85,14 +85,14 @@ rocket:
 
 bull:
   tags: [joker]
-  attrs: { kind: joker, cost: 6, rarity: uncommon }
+  attrs: { kind: joker, cost: 6, rarity: uncommon, worth: 4 }
   modifiers:
     - event: jokers_scored
       do: [{ add: chips, by: "2 * gold" }]
 
 constellation:
-  tags: [joker]
-  attrs: { kind: joker, cost: 6, rarity: uncommon }
+  tags: [joker, multiplier]
+  attrs: { kind: joker, cost: 6, rarity: uncommon, worth: 12 }
   counters: { x_mult: 1 }
   modifiers:
     - event: bought
@@ -102,24 +102,24 @@ constellation:
       do: [{ set: mult, to: "mult * item.x_mult" }]
 
 the_duo:
-  tags: [joker, pair, duo]
-  attrs: { kind: joker, cost: 8, rarity: rare }
+  tags: [joker, pair, duo, multiplier]
+  attrs: { kind: joker, cost: 8, rarity: rare, worth: 2 }
   modifiers:
     - event: jokers_scored
       if: "has_pair"
       do: [{ set: mult, to: "mult * 2" }]
 
 the_tribe:
-  tags: [joker, flush]
-  attrs: { kind: joker, cost: 8, rarity: rare }
+  tags: [joker, flush, multiplier]
+  attrs: { kind: joker, cost: 8, rarity: rare, worth: 9 }
   modifiers:
     - event: jokers_scored
       if: "has_flush"
       do: [{ set: mult, to: "mult * 2" }]
 
 the_order:
-  tags: [joker, straight]
-  attrs: { kind: joker, cost: 8, rarity: rare }
+  tags: [joker, straight, multiplier]
+  attrs: { kind: joker, cost: 8, rarity: rare, worth: 1 }
   modifiers:
     - event: jokers_scored
       if: "has_straight"

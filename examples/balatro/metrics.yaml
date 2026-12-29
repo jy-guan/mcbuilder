@@ -8,6 +8,7 @@ margin_share:
 gold_left: { value: "gold", at: run_end }
 jokers_held: { value: "count(owned, 'joker')", at: run_end }
 planets_used: { value: "count(owned, 'planet')", at: run_end }
+jokers_sold: { value: "count(sold)", at: run_end }
 saw_rare: { value: "rare_seen", at: run_end, note: Whether a shop ever rolled a rare slot. }
 pair_combo:
   value: "count(owned, 'duo') > 0 and count(owned, 'pair_bonus') > 0"

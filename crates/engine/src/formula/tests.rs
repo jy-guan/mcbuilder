@@ -179,6 +179,43 @@ fn items() {
 }
 
 #[test]
+fn highest_and_lowest() {
+    // The bag holds a, b and b. Only b has `only`.
+    for (source, expected) in [
+        ("highest(bag, 'cost')", 6.0),
+        ("lowest(bag, 'cost')", 4.0),
+        ("highest(bag, 'only')", 1.0),
+        ("lowest(bag, 'only')", 1.0),
+        ("highest(shelf, 'cost')", 0.0),
+        ("lowest(shelf, 'cost')", 0.0),
+        // Copies are counted.
+        ("sum(bag, 'cost')", 16.0),
+    ] {
+        assert_eq!(value(source), number(expected), "{source}");
+    }
+}
+
+#[test]
+fn highest_and_lowest_of_nothing_that_has_it_are_0() {
+    let project = project();
+    let registry = Registry::default();
+    let mut compiler = Compiler::new(&project, &registry);
+    for source in ["highest(bag, 'only')", "lowest(bag, 'only')"] {
+        let compiled = compiler
+            .compile(source, Scope::NoItem, &Expected::Number)
+            .unwrap();
+        let mut state = compiler.start_state();
+        state.collections[0] = vec![A, C];
+        let env = Env {
+            state: &state,
+            item: None,
+            counters: &[],
+        };
+        assert_eq!(compiled.eval(&env), Ok(0.0), "{source}");
+    }
+}
+
+#[test]
 fn only_the_needed_parts_are_worked_out() {
     for source in [
         "false and 1 / zero > 0",
@@ -292,6 +329,26 @@ fn names_and_types_are_checked() {
             "'kind' is text, so 'sum' cannot add it up",
         ),
         ("sum(bag, 'rare')", "'rare' is a boolean"),
+        ("highest(bag)", "'highest' needs 2 values, not 1"),
+        ("lowest(bag, 'cost', 1)", "'lowest' needs 2 values, not 3"),
+        ("highest(n, 'cost')", "'n' is not a collection"),
+        (
+            "lowest(1, 'cost')",
+            "the first value of 'lowest' must be the name",
+        ),
+        (
+            "highest(bag, color)",
+            "the second value of 'highest' must be a name",
+        ),
+        (
+            "lowest(bag, 'cots')",
+            "no item has an attribute 'cots' (did you mean 'cost'?)",
+        ),
+        (
+            "highest(bag, 'kind')",
+            "'kind' is text, so 'highest' cannot compare it",
+        ),
+        ("lowest(bag, 'rare')", "'rare' is a boolean, so 'lowest'"),
         ("min(1)", "'min' needs 2 values, not 1"),
         ("max(1, 2, 3)", "'max' needs 2 values, not 3"),
         ("floor()", "'floor' needs 1 value, not 0"),

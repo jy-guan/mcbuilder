@@ -611,6 +611,7 @@ fn effects(names: &Names, place: Place, has_item: bool) -> Json {
                 "move": { "const": "all", "description": "Every item of a collection." },
                 "from": one_of(&names.collections, "The collection emptied."),
                 "to": destination(),
+                "if": condition("Move only the items for which this is true."),
             }),
             &["move", "from", "to"],
             "Move every item of a collection to the end of another.",

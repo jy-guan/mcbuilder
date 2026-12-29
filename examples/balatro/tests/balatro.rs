@@ -102,10 +102,40 @@ fn without_round(policies: &str) -> String {
     lines.map(|line| format!("{line}\n")).collect()
 }
 
-/// The project running these steps. The shop starts at `buy` if `stocked` is
+/// The policy named `tester` of a [`scripted`] project, and what to change in
+/// its items.
+struct Tester<'a> {
+    /// The score of each item that can be bought; passing scores 0.
+    buy: &'a str,
+    reroll: &'a str,
+    /// The score of each joker that can be sold; passing scores 0.
+    sell: &'a str,
+    multipliers_last: bool,
+    items: fn(String) -> String,
+}
+
+/// Buys whatever it can, and never rerolls, sells or rearranges.
+const PLAIN: Tester = Tester {
+    buy: "1",
+    reroll: "-1",
+    sell: "-1",
+    multipliers_last: false,
+    items: |items| items,
+};
+
+/// The project running these steps. The shop starts at `room` if `stocked` is
 /// false, so that the offers are the ones the steps gave. `tester` is the pick
 /// score and the reroll score of a policy of that name.
 fn scripted(steps: &[Step], stocked: bool, tester: (&str, &str)) -> Game {
+    let tester = Tester {
+        buy: tester.0,
+        reroll: tester.1,
+        ..PLAIN
+    };
+    scripted_as(steps, stocked, &tester)
+}
+
+fn scripted_as(steps: &[Step], stocked: bool, tester: &Tester) -> Game {
     let real = read("graphs/run.yaml");
     let from = real.find("  cash_out:\n").unwrap();
     let to = real.find("  visit_shop:\n").unwrap();
@@ -158,7 +188,7 @@ fn scripted(steps: &[Step], stocked: bool, tester: (&str, &str)) -> Game {
                 "[graphs/run.yaml, graphs/round.yaml, graphs/shop.yaml]",
                 &format!("[{}]", graphs.join(", ")),
             ),
-            "items.yaml" => named(&read(file)),
+            "items.yaml" => named(&(tester.items)(read(file))),
             "graphs/run.yaml" => run.clone(),
             "graphs/score_only.yaml" => score_only.clone(),
             "graphs/shop.yaml" if calls_shop && !stocked => {
@@ -166,15 +196,20 @@ fn scripted(steps: &[Step], stocked: bool, tester: (&str, &str)) -> Game {
                 let from = text.find("  open:\n").unwrap();
                 let to = text.find("  kind:\n").unwrap();
                 let text = format!("{}{}", &text[..from], &text[to..]);
-                replace(&text, "entry: open", "entry: buy")
+                replace(&text, "entry: open", "entry: room")
             }
             "policies.yaml" => format!(
                 "{}\ntester:\n  type: weighted\n  scores:\n    \
                  shop.buy: {{ pick: \"{}\", pass: \"0\" }}\n    \
+                 shop.sell: {{ pick: \"{}\", pass: \"0\" }}\n    \
+                 shop.arrange: {{ as_bought: \"{}\", multipliers_last: \"{}\" }}\n    \
                  shop.reroll_or_leave: {{ reroll: \"{}\", leave: \"0\" }}\n",
                 without_round(&read(file)),
-                tester.0,
-                tester.1
+                tester.buy,
+                tester.sell,
+                u8::from(!tester.multipliers_last),
+                u8::from(tester.multipliers_last),
+                tester.reroll
             ),
             _ => read(file),
         })
@@ -192,9 +227,9 @@ fn end(game: &Game, policy: Option<PolicyId>, seed: u64, run: u64) -> Snapshot {
 /// Buys whatever it can and never rerolls.
 const BUYER: (&str, &str) = ("1", "-1");
 
-/// The score of one hand with these items, held in this order. `setup` comes
-/// after the hand's cards.
-fn score(owned: &[&str], hand: &str, setup: &str) -> f64 {
+/// The effects that set up one hand of this kind for `score_only`, followed by
+/// `setup`.
+fn hand_setup(hand: &str, setup: &str) -> String {
     // Chips and aces of cards that make such a hand; none for the last three.
     let (card_chips, aces) = match hand {
         "high_card" => (11, 1),
@@ -217,6 +252,13 @@ fn score(owned: &[&str], hand: &str, setup: &str) -> f64 {
     if !setup.is_empty() {
         effects += &format!(", {setup}");
     }
+    effects
+}
+
+/// The score of one hand with these items, held in this order. `setup` comes
+/// after the hand's cards.
+fn score(owned: &[&str], hand: &str, setup: &str) -> f64 {
+    let effects = hand_setup(hand, setup);
     let mut steps: Vec<Step> = owned.iter().map(|n| Step::Give(n, "owned")).collect();
     steps.push(Step::Do(&effects));
     steps.push(Step::Call("score_only"));
@@ -532,6 +574,224 @@ fn planets_can_be_bought_with_every_joker_slot_full() {
     assert_eq!(held(&game, end.state(), "owned").len(), 6);
 }
 
+/// Five jokers that add nothing to a pair, but for `first`.
+fn five(first: &'static str) -> [&'static str; 5] {
+    let fillers = [
+        "golden_joker",
+        "to_the_moon",
+        "rocket",
+        "droll_joker",
+        "crafty_joker",
+    ];
+    let mut owned = [first; 5];
+    let others = fillers.iter().filter(|&&name| name != first);
+    for (slot, name) in owned[1..].iter_mut().zip(others) {
+        *slot = name;
+    }
+    owned
+}
+
+/// Gives these jokers, offers The Tribe, which no sale pays for, takes all the
+/// money, and visits the shop once.
+fn visit<'a>(owned: &[&'a str]) -> Vec<Step<'a>> {
+    let mut steps: Vec<Step> = owned.iter().map(|n| Step::Give(n, "owned")).collect();
+    steps.extend([
+        Step::Give("the_tribe", "offers"),
+        Step::Do("{ set: gold, to: 0 }"),
+        Step::Call("shop"),
+    ]);
+    steps
+}
+
+/// Sells the joker named, if it can.
+fn seller(sell: &str) -> Tester<'_> {
+    Tester { sell, ..PLAIN }
+}
+
+#[test]
+fn selling_pays_half_the_cost_rounded_down_and_at_least_one_dollar() {
+    for (joker, sell, price) in [
+        ("joker", "if(tagged(item, 'is_joker'), 1, -1)", 1.0), // $2
+        (
+            "jolly_joker",
+            "if(tagged(item, 'is_jolly_joker'), 1, -1)",
+            1.0,
+        ), // $3
+        ("banner", "if(tagged(item, 'is_banner'), 1, -1)", 2.0), // $5
+        ("the_duo", "if(tagged(item, 'is_the_duo'), 1, -1)", 4.0), // $8
+    ] {
+        let game = scripted_as(&visit(&five(joker)), false, &seller(sell));
+        let end = end(&game, game.policy("tester"), 1, 0);
+        assert_eq!(number(&game, end.state(), "gold"), price, "{joker}");
+        assert_eq!(held(&game, end.state(), "sold"), [joker]);
+        let owned = held(&game, end.state(), "owned");
+        assert!(owned.len() == 4 && !owned.contains(&joker), "{owned:?}");
+    }
+    // A joker costing $1 would fetch half of it, rounded down to nothing.
+    let tester = Tester {
+        items: |items| replace(&items, "cost: 5, rarity: common", "cost: 1, rarity: common"),
+        ..seller("if(tagged(item, 'is_banner'), 1, -1)")
+    };
+    let game = scripted_as(&visit(&five("banner")), false, &tester);
+    let end = end(&game, game.policy("tester"), 1, 0);
+    assert_eq!(number(&game, end.state(), "gold"), 1.0);
+}
+
+#[test]
+fn a_sold_joker_no_longer_counts() {
+    let owned = five("abstract_joker");
+    let effects = hand_setup("pair", "");
+    let mut steps = visit(&owned);
+    steps.extend([Step::Do(&effects), Step::Call("score_only")]);
+    let sell = "if(tagged(item, 'is_golden_joker'), 1, -1)";
+    let game = scripted_as(&steps, false, &seller(sell));
+    let end = end(&game, game.policy("tester"), 1, 0);
+    // 32 x (2 + 3 x 4), where five jokers would give 32 x (2 + 3 x 5).
+    assert_eq!(number(&game, end.state(), "score"), 448.0);
+}
+
+#[test]
+fn jokers_are_sold_only_with_every_slot_full_and_a_joker_on_offer() {
+    for held_at_start in [4, 5] {
+        let owned = &five("joker")[..held_at_start];
+        let game = scripted_as(&visit(owned), false, &seller("1"));
+        let end = end(&game, game.policy("tester"), 1, 0);
+        let sold = held(&game, end.state(), "sold").len();
+        assert_eq!(sold, held_at_start - 4, "{held_at_start}");
+    }
+    // With only a planet on offer there is nothing to make room for.
+    let mut steps: Vec<Step> = five("joker")
+        .iter()
+        .map(|n| Step::Give(n, "owned"))
+        .collect();
+    steps.extend([
+        Step::Give("jupiter", "offers"),
+        Step::Do("{ set: gold, to: 0 }"),
+        Step::Call("shop"),
+    ]);
+    let game = scripted_as(&steps, false, &seller("1"));
+    let end = end(&game, game.policy("tester"), 1, 0);
+    assert_eq!(held(&game, end.state(), "sold").len(), 0);
+}
+
+#[test]
+fn a_sold_joker_can_be_offered_and_bought_afresh() {
+    let owned = five("constellation");
+    let mut steps: Vec<Step> = owned.iter().map(|n| Step::Give(n, "owned")).collect();
+    steps.extend([
+        Step::Do(
+            "{ set: bought, to: \"'planet'\" }, { emit: bought }, { emit: bought }, \
+             { set: gold, to: 0 }",
+        ),
+        Step::Give("the_tribe", "offers"),
+        Step::Call("shop"),
+        Step::Give("constellation", "offers"),
+        Step::Do("{ set: gold, to: 6 }"),
+        Step::Call("shop"),
+    ]);
+    // Sells only a Constellation that has grown.
+    let sell = "if(tagged(item, 'is_constellation') and item.x_mult > 1.1, 1, -1)";
+    let game = scripted_as(&steps, false, &seller(sell));
+    let end = end(&game, game.policy("tester"), 1, 0);
+    let counter = |collection: &str, name: &str| {
+        let items = held(&game, end.state(), collection);
+        let mut counters = game.counters(end.state(), collection).unwrap();
+        let at = items.iter().position(|&item| item == name).unwrap();
+        counters.nth(at).unwrap()[0].1
+    };
+    assert!((counter("sold", "constellation") - 1.2).abs() < 1e-12);
+    assert_eq!(counter("owned", "constellation"), 1.0);
+
+    // The shop can roll what has been sold.
+    let game = scripted(
+        &[
+            Step::Give("banner", "sold"),
+            Step::Do("{ set: gold, to: 0 }"),
+            Step::Call("shop"),
+        ],
+        true,
+        BUYER,
+    );
+    let offered = (0..500).any(|run| {
+        let end = self::end(&game, game.policy("tester"), 1, run);
+        held(&game, end.state(), "offers").contains(&"banner")
+    });
+    assert!(offered);
+}
+
+/// What is held after buying `buy` while holding `owned`, and whether the
+/// player was asked to arrange the jokers.
+fn bought(owned: &[&str], buy: &str, multipliers_last: bool) -> (Vec<String>, bool) {
+    let mut steps: Vec<Step> = owned.iter().map(|n| Step::Give(n, "owned")).collect();
+    steps.extend([
+        Step::Give(buy, "offers"),
+        Step::Do("{ set: gold, to: 8 }"),
+        Step::Call("shop"),
+    ]);
+    let tester = Tester {
+        multipliers_last,
+        ..PLAIN
+    };
+    let game = scripted_as(&steps, false, &tester);
+    let trace = game.trace(game.policy("tester"), 1, 0, NonZeroU64::MIN);
+    assert_eq!(trace.error, None);
+    let asked = trace.steps.iter().any(|step| step.node == "shop.arrange");
+    let end = end(&game, game.policy("tester"), 1, 0);
+    let owned = held(&game, end.state(), "owned");
+    (owned.into_iter().map(String::from).collect(), asked)
+}
+
+#[test]
+fn multipliers_can_be_moved_to_the_end_in_their_order() {
+    let owned = ["the_duo", "mercury", "constellation", "scholar"];
+    let (held, asked) = bought(&owned, "joker", true);
+    assert!(asked);
+    assert_eq!(
+        held,
+        ["mercury", "scholar", "joker", "the_duo", "constellation"]
+    );
+    let (held, asked) = bought(&owned, "joker", false);
+    assert!(asked);
+    assert_eq!(
+        held,
+        ["the_duo", "mercury", "constellation", "scholar", "joker"]
+    );
+    // The order that the player chooses changes what a pair scores.
+    for (multipliers_last, expected) in [(false, 256.0), (true, 384.0)] {
+        let effects = hand_setup("pair", "");
+        let steps = [
+            Step::Give("the_duo", "owned"),
+            Step::Give("joker", "offers"),
+            Step::Do("{ set: gold, to: 2 }"),
+            Step::Call("shop"),
+            Step::Do(&effects),
+            Step::Call("score_only"),
+        ];
+        let tester = Tester {
+            multipliers_last,
+            ..PLAIN
+        };
+        let game = scripted_as(&steps, false, &tester);
+        let end = end(&game, game.policy("tester"), 1, 0);
+        assert_eq!(number(&game, end.state(), "score"), expected);
+    }
+}
+
+#[test]
+fn arranging_is_offered_only_after_a_joker_that_is_not_a_multiplier() {
+    for (owned, buy, expected) in [
+        (&["the_duo"][..], "joker", true),
+        (&["constellation"], "scholar", true),
+        (&["the_duo"], "the_tribe", false),
+        (&["the_duo"], "pluto", false),
+        (&["joker"], "scholar", false),
+        (&[], "joker", false),
+    ] {
+        let (_, asked) = bought(owned, buy, true);
+        assert_eq!(asked, expected, "{buy} with {owned:?}");
+    }
+}
+
 #[test]
 fn every_policy_plays_and_never_holds_more_than_five_jokers() {
     let game = edited(|_, text| text);
@@ -542,6 +802,7 @@ fn every_policy_plays_and_never_holds_more_than_five_jokers() {
         "saver",
         "pair_builder",
         "flush_builder",
+        "informed",
     ];
     assert_eq!(policies, all);
     for policy in policies {

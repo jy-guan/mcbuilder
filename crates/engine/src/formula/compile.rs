@@ -569,7 +569,16 @@ impl Check<'_, '_> {
     fn call(&mut self, name: &str, arguments: &[Expr]) -> Term {
         match name {
             "count" => self.count(arguments),
-            "sum" => self.sum(arguments),
+            // Items without the value are left out of all three, and none gives 0.
+            "sum" => self.over("sum", arguments, |total, value| {
+                total.unwrap_or(0.0) + value
+            }),
+            "highest" => self.over("highest", arguments, |best, value| {
+                best.map_or(value, |best| best.max(value))
+            }),
+            "lowest" => self.over("lowest", arguments, |best, value| {
+                best.map_or(value, |best| best.min(value))
+            }),
             "tagged" => self.tagged(arguments),
             "if" => self.choose(arguments),
             "min" => self.extreme(name, arguments, f64::min),
@@ -666,11 +675,19 @@ impl Check<'_, '_> {
         }
     }
 
-    fn sum(&mut self, arguments: &[Expr]) -> Term {
-        if !self.arity("sum", arguments, 2) {
+    /// `sum`, `highest` or `lowest`: the values of an attribute or counter
+    /// among the items of a collection, combined in order by `fold`, which is
+    /// given nothing before the first. With no values the result is 0.
+    fn over(
+        &mut self,
+        function: &'static str,
+        arguments: &[Expr],
+        fold: impl Fn(Option<f64>, f64) -> f64 + Send + Sync + Copy + 'static,
+    ) -> Term {
+        if !self.arity(function, arguments, 2) {
             return Term::unknown();
         }
-        let collection = self.collection("sum", &arguments[0]);
+        let collection = self.collection(function, &arguments[0]);
         if let Expr::Text(name) = &arguments[1]
             && !self.compiler.attributes.contains_key(name.as_str())
             && let Some(slots) = self.compiler.counters.get(name.as_str()).cloned()
@@ -678,31 +695,34 @@ impl Check<'_, '_> {
             return match collection {
                 Some(index) => Term::new(Ty::Number, move |env| {
                     let items = env.state.collections[index].iter().enumerate();
-                    // Items without the counter count as 0.
+                    // Items without the counter are left out.
                     let values = items.filter_map(|(place, item)| {
                         let slot = slots.get(item.0).copied().flatten()?;
                         env.state.counters_at(index, place).get(slot)
                     });
-                    finite(values.fold(0.0, |total, value| total + value))
+                    let result = values.fold(None, |found, &value| Some(fold(found, value)));
+                    finite(result.unwrap_or(0.0))
                 }),
                 None => Term::unusable(Ty::Number),
             };
         }
-        let column = self.summed(&arguments[1]);
+        let column = self.numbers(function, &arguments[1]);
         match (collection, column) {
             (Some(index), Some(column)) => Term::new(Ty::Number, move |env| {
                 let items = env.state.collections[index].iter();
-                // Items without the attribute count as 0.
-                let values = items.map(|item| column.get(item.0).copied().flatten());
-                finite(values.flatten().fold(0.0, |total, value| total + value))
+                // Items without the attribute are left out.
+                let values = items.filter_map(|item| column.get(item.0).copied().flatten());
+                let result = values.fold(None, |found, value| Some(fold(found, value)));
+                finite(result.unwrap_or(0.0))
             }),
             _ => Term::unusable(Ty::Number),
         }
     }
 
-    /// The values of the attribute that `sum` adds up.
-    fn summed(&mut self, argument: &Expr) -> Option<Arc<[Option<f64>]>> {
-        let name = self.literal("sum", argument)?;
+    /// The values of the attribute named by the second value of `function`,
+    /// which must be numbers.
+    fn numbers(&mut self, function: &str, argument: &Expr) -> Option<Arc<[Option<f64>]>> {
+        let name = self.literal(function, argument)?;
         let Some(attribute) = self.compiler.attributes.get(name) else {
             if self.complete(FileKind::Items) {
                 let hint = suggestion(name, self.compiler.attributes.keys().copied());
@@ -716,7 +736,13 @@ impl Check<'_, '_> {
             Kind::Text => "text",
             Kind::Mixed => return None,
         };
-        self.error(format!("'{name}' is {kind}, so 'sum' cannot add it up"));
+        let use_of = match function {
+            "sum" => "add it up",
+            _ => "compare it",
+        };
+        self.error(format!(
+            "'{name}' is {kind}, so '{function}' cannot {use_of}"
+        ));
         None
     }
 

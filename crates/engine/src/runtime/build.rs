@@ -1030,11 +1030,26 @@ impl<'a> Builder<'a> {
                     origin: to.origin.clone(),
                 });
             }
-            model::Effect::MoveAll { from, to } => {
+            model::Effect::MoveAll {
+                from,
+                to,
+                condition,
+            } => {
                 let (from_index, to_index) = (self.collection(from), self.collection(to));
+                let condition = match condition {
+                    // `item` means each item in turn.
+                    Some(value) => Some(Box::new(self.scoped(
+                        value,
+                        Scope::AnyItem,
+                        &Expected::Boolean,
+                        &to.origin,
+                    )?)),
+                    None => None,
+                };
                 return Some(Effect::MoveAll {
                     from: from_index?,
                     to: to_index?,
+                    condition,
                     origin: to.origin.clone(),
                 });
             }

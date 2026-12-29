@@ -355,6 +355,52 @@ impl<'g> Run<'g> {
         Ok(())
     }
 
+    /// Moves the items of one collection for which `condition` is true to the
+    /// end of another, or of the same one. It is worked out for every item
+    /// before any moves.
+    pub(super) fn move_some(
+        &mut self,
+        from: usize,
+        to: usize,
+        condition: &Formula,
+        origin: &Origin,
+    ) -> Result<(), Error> {
+        let outer = self.spot;
+        let held = self.snapshot.state.collections[from].len();
+        let mut moved = Vec::with_capacity(held);
+        for index in 0..held {
+            let item = self.snapshot.state.collections[from][index];
+            self.spot = Spot::At(from, index);
+            moved.push(self.value(condition, Some(item))? != 0.0);
+        }
+        self.spot = outer;
+        let number = moved.iter().filter(|&&moves| moves).count();
+        if from != to {
+            self.fits(to, number, "nothing was moved", origin)?;
+        }
+        if self.log.is_some() {
+            self.log_changes();
+        }
+        // The picked copy is still followed, wherever it ends up.
+        let (at, index) = self.place.at;
+        if at == from {
+            let before = moved.iter().take(index).filter(|&&moves| moves).count();
+            self.place.at = if moved.get(index) == Some(&true) {
+                // After what `to` holds once the others have left it.
+                let kept = self.snapshot.state.collections[to].len();
+                let kept = if from == to { held - number } else { kept };
+                (to, kept + before)
+            } else {
+                (from, index - before)
+            };
+        }
+        self.snapshot.state.move_some(from, to, &moved);
+        if self.log.is_some() {
+            self.log_changes();
+        }
+        Ok(())
+    }
+
     /// Fails if `number` more items do not fit in a collection.
     fn fits(&self, to: usize, number: usize, then: &str, origin: &Origin) -> Result<(), Error> {
         let held = self.snapshot.state.collections[to].len();

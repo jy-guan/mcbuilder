@@ -304,6 +304,8 @@ enum Effect {
     MoveAll {
         from: usize,
         to: usize,
+        /// Which items move; all if none.
+        condition: Option<Box<Formula>>,
         origin: Origin,
     },
     /// Runs an ability of the picked item, by its position among

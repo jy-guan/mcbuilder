@@ -655,3 +655,105 @@ fn the_deck_gains_cards_only_from_rewards() {
         }
     }
 }
+
+/// Sorts the collection `hand` with these `do` lists, from the items given to
+/// it, and returns what `hand` and `other` hold.
+fn moved(start: &str, lists: &[&str]) -> (Vec<String>, Vec<String>) {
+    let state = format!(
+        "variables:\n  x: {{ type: number, start: 0 }}\ncollections:\n  \
+         hand: {{ start: {start} }}\n  other: {{ start: {{ d: 1 }} }}\n  small: {{ capacity: 1 }}\n"
+    );
+    let game = Small {
+        state: &state,
+        items: SORTED,
+        nodes: &common::chain(lists),
+        ..Small::default()
+    }
+    .build();
+    let end = common::finish(&game, 1, 0);
+    let names = |collection| {
+        let held = held(&game, end.state(), collection);
+        held.into_iter().map(String::from).collect()
+    };
+    (names("hand"), names("other"))
+}
+
+const SORTED: &str = "a: { tags: [up] }
+b: { tags: [up] }
+c: {}
+d: {}
+";
+
+#[test]
+fn move_all_with_an_if_moves_some_and_keeps_their_order() {
+    let up = |from: &str, to: &str| {
+        format!("{{ move: all, from: {from}, to: {to}, if: \"tagged(item, 'up')\" }}")
+    };
+    let start = "{ a: 1, c: 1, b: 1, d: 1 }";
+    let (hand, other) = moved(start, &[&up("hand", "other")]);
+    assert_eq!(
+        (hand, other),
+        (
+            vec!["c".into(), "d".into()],
+            vec!["d".into(), "a".into(), "b".into()]
+        )
+    );
+    // Within one collection, those moved go to its end.
+    let (hand, other) = moved(start, &[&up("hand", "hand")]);
+    assert_eq!(hand, ["c", "d", "a", "b"]);
+    assert_eq!(other, ["d"]);
+    // True for none, or for all.
+    let none = "{ move: all, from: hand, to: hand, if: false }";
+    let all = "{ move: all, from: hand, to: hand, if: true }";
+    assert_eq!(moved(start, &[none, all]).0, ["a", "c", "b", "d"]);
+    // All are tried before any moves.
+    let few = "{ move: all, from: hand, to: other, if: \"count(other) < 2\" }";
+    assert_eq!(moved(start, &[few]).1, ["d", "a", "c", "b", "d"]);
+}
+
+#[test]
+fn only_what_moves_needs_to_fit() {
+    let one = "{ move: all, from: hand, to: small, if: \"tagged(item, 'up')\" }";
+    assert_eq!(moved("{ c: 1, a: 1, d: 1 }", &[one]).0, ["c", "d"]);
+    let state = "variables:\n  x: { type: number, start: 0 }\ncollections:\n  \
+                 hand: { start: { a: 1, b: 1 } }\n  small: { capacity: 1 }\n";
+    let game = Small {
+        state,
+        items: SORTED,
+        nodes: &common::chain(&[one]),
+        ..Small::default()
+    }
+    .build();
+    let mut run = game.start(None, 1, 0);
+    let error = run.finish().unwrap_err().to_string();
+    assert!(error.contains("'small' is full"), "{error}");
+}
+
+#[test]
+fn a_bad_if_on_move_all_is_reported() {
+    let collections = "  hand: {}\n  other: {}\n";
+    let nodes = "  a: { type: effect, do: [{ move: all, from: hand, to: other, if: \"count(hand)\" }], next: b }
+  b: { type: effect, do: [{ move: all, from: hand, to: hand, if: 1 }], next: c }
+  c: { type: effect, do: [{ set: x, to: 1, if: true }], next: d }
+  d: { type: effect, do: [{ move: all, from: hand, to: hand }], next: e }
+  e: { type: end }
+";
+    fails(
+        ITEMS,
+        collections,
+        nodes,
+        &[
+            ("main.yaml: nodes.a.do[0].if", "needs true or false"),
+            ("main.yaml: nodes.b.do[0].if", "true, false or a formula"),
+            (
+                "main.yaml: nodes.b.do[0].to",
+                "the same collection, which needs an 'if'",
+            ),
+            ("main.yaml: nodes.c.do[0].if", "'set' takes no 'if'"),
+            (
+                "main.yaml: nodes.d.do[0].to",
+                "the same collection, which needs an 'if'",
+            ),
+        ],
+    );
+}

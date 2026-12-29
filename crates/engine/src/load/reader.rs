@@ -100,7 +100,9 @@ pub(crate) const RESERVED: [&str; 6] = ["item", "and", "or", "not", "true", "fal
 
 /// The functions of formulas. State may share these names, since a call is told
 /// apart by its `(`, but modules are called in the same way and may not.
-pub(crate) const FUNCTIONS: [&str; 7] = ["count", "sum", "tagged", "if", "min", "max", "floor"];
+pub(crate) const FUNCTIONS: [&str; 9] = [
+    "count", "sum", "highest", "lowest", "tagged", "if", "min", "max", "floor",
+];
 
 /// The problems found so far.
 #[derive(Default)]

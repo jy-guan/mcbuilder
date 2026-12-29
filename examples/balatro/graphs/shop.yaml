@@ -56,7 +56,23 @@ nodes:
   full:
     type: check
     cases: [{ if: "slots_rolled < 2", next: kind }]
+    else: room
+  room:
+    type: check
+    note: >-
+      A joker can be sold only to make room, so only while every slot is full and a joker is on
+      offer.
+    cases: [{ if: "count(owned, 'joker') >= joker_slots and count(offers, 'joker') > 0", next: sell }]
     else: buy
+  sell:
+    type: choice
+    note: Sells a joker for half its cost, rounded down, and at least $1.
+    pick: { from: owned, if: "tagged(item, 'joker')" }
+    do:
+      - { add: gold, by: "max(floor(item.cost / 2), 1)" }
+      - { move: item, to: sold }
+    next: buy
+    pass: buy
   buy:
     type: choice
     pick:
@@ -65,12 +81,28 @@ nodes:
         item.cost <= gold and (tagged(item, 'planet')
         or tagged(item, 'joker') and count(owned, 'joker') < joker_slots)
     do:
+      - set: out_of_order
+        to: >-
+          tagged(item, 'joker') and not tagged(item, 'multiplier')
+          and count(owned, 'multiplier') > 0
       - { add: gold, by: "-item.cost" }
       - { set: bought, to: "if(item.kind == 'joker', 'joker', 'planet')" }
       - { move: item, to: owned }
       - { emit: bought }
-    next: buy
+    next: bought_one
     pass: reroll_or_leave
+  bought_one:
+    type: check
+    cases: [{ if: "out_of_order", next: arrange }]
+    else: room
+  arrange:
+    type: choice
+    note: Jokers score from left to right, so added mult counts for more before a multiplier.
+    options:
+      as_bought: { next: room }
+      multipliers_last:
+        do: [{ move: all, from: owned, to: owned, if: "tagged(item, 'multiplier')" }]
+        next: room
   reroll_or_leave:
     type: choice
     options:

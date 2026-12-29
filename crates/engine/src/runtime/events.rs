@@ -27,7 +27,15 @@ impl<'g> Run<'g> {
                 let item = item.expect("only a picked item is moved");
                 self.move_picked(item, *to, origin)
             }
-            Effect::MoveAll { from, to, origin } => self.move_all(*from, *to, origin),
+            Effect::MoveAll {
+                from,
+                to,
+                condition,
+                origin,
+            } => match condition {
+                Some(condition) => self.move_some(*from, *to, condition, origin),
+                None => self.move_all(*from, *to, origin),
+            },
             Effect::Use { ability } => {
                 let item = item.expect("only a picked item is used");
                 self.use_ability(*ability, item, depth)

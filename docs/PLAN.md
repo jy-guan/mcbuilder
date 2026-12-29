@@ -283,11 +283,12 @@ cards themselves are two number variables, each a set of 52 bits, so the engine 
 nothing of them.
 
 Money, shops, progress and the mix of hands played agree with a separate Python simulation
-of the same rules, under all five policies.
+of the same rules, under all five policies of the time. Selling and arranging came later, in step 15.
 
-**Hardly any run wins:** at most 3 in 100,000, by the random player. The other
+**Hardly any run wins:** at most 3 in 100,000, by the random player, before step 15. The other
 policies mostly end at antes 3 to 5. They never swap out a joker, never choose a hand to suit their jokers, and do
-without the parts left out above. Finding out which of these matters is a use for the tool.
+without the parts left out above. Step 15 asks how much a better player changes this: see
+[a better player](#a-better-player).
 
 **Win rate is reported, but is not a check.** It depends on the policy and on the
 parts left out, so it will not match real players' win rates.
@@ -405,9 +406,107 @@ exact model agreeing; why is not yet known.
 On `balatro`, measured by `blinds_beaten`, most pairs of jokers are worth less together than apart: two strong jokers
 overlap, and a run can only go so far. The pairs that do work point at step 15. `abstract_joker`, which grows with the
 jokers held, gains from almost any partner. With `constellation` it adds about 2 blinds for `saver`, yet `saver`'s runs
-hold both only 7% of the time. For `random`, `abstract_joker` + `bull` adds 1.6 blinds.
+hold both only 7% of the time. For `random`, `abstract_joker` + `bull` added 1.6 blinds, before it could sell.
 `balatro`'s `mcb combos` with the defaults plays 4,070,000 runs for its five policies and takes 31 to 33 seconds in
-release on 10 threads, about 130,000 runs a second; `tower`'s takes 0.3 seconds.
+release on 10 threads, about 130,000 runs a second; `tower`'s takes 0.3 seconds. With `informed`, step 15's sixth
+policy, `balatro`'s takes 45 seconds.
+
+### A better player
+
+**The question.** Hardly any `balatro` run wins. From experience of the real game, a player who plays well survives
+antes 1 to 5, needs an OK build for ante 6, and needs a good one to beat ante 8; most runs end at ante 7 or 8. The
+example's policies fall well short: the best reaches ante 6 in 3.5% of runs. Real players learn which jokers to keep,
+so step 15 tests the player, not the rules. Scoring, blind targets and the shop stay as they are. If a better player
+still falls short, the gap is reported, and changing the rules is left to the designer.
+
+**What a first look found.** These numbers come from scratch copies of the project, before any of this was built:
+
+- Buying jokers in the order `mcb options` ranks them, and digging for flushes, raises the share reaching ante 5 from
+  31% to 50%. The share reaching ante 6 stays at about 4%.
+- `constellation` looks bad to `flush_builder`, by -0.55 blinds, only because that policy buys no planets besides
+  jupiter. An option is measured by how the policy plays afterwards, so an item that needs a different follow-up
+  looks worse than it is.
+- Runs that start with the five best jokers, held in the order bought, reach ante 8 1.4% of the time. With the
+  multipliers moved to the end, they reach it 14.7% of the time, and 2.7% win. Jokers score from left to right, and
+  the model cannot rearrange them.
+
+So even a perfect start rarely wins: the ceiling seems to lie in the rules. Step 15 measures this properly.
+
+**What the player gains.** These are moves the real game allows and the model left out:
+
+- **Selling a joker** for half its cost, rounded down, at least $1. It is offered only in the shop, and only while
+  every joker slot is full and a joker is on offer, so that a policy can make room for a better one. Selling for money alone is left out. The
+  joker goes to a `sold` collection, which does not react to events, and a later shop can offer it again as a fresh copy.
+- **Arranging jokers:** after buying a joker that is not a multiplier while holding one, the player may move the
+  multipliers to the end, keeping their order. The jokers that multiply the mult are tagged `x_mult`.
+
+The five policies there already never sell and keep the order bought, so their numbers do not change. `random` may
+now do either, so its numbers move a little.
+
+**Two general additions to the engine:**
+
+- `highest(c, 'attr')` and `lowest(c, 'attr')`: the largest or smallest value of an attribute or counter among the
+  items of a collection that have it, or 0 if none has it.
+- `move: all` takes an optional `if`, a condition on `item`: only the items for which it is true move. With an `if`,
+  `from` and `to` may be the same collection, which moves those items to its end.
+
+**The `informed` policy** plays like a player who has learnt from the tool:
+
+- **It buys by worth:** each joker has a `worth` attribute, its value to this policy as measured by `mcb options`, and
+  refined by measuring again. `worth` is the player's opinion, not a rule of the game.
+- **It keeps the right jokers:** when the slots are full and an offer is clearly worth more than its weakest joker, it
+  sells that joker to buy the offer.
+- **It arranges its jokers**, multipliers last.
+- **It buys planets for its hand**, and every planet once it holds `constellation`.
+- **It plays to suit its jokers:** it digs for the hand its jokers favour.
+
+Each skill is measured alone and with the others, against the target above, by the share of runs reaching each
+ante, wins and blinds beaten. The ceiling is measured too: runs that start with the best jokers.
+
+**Results** (20,000 runs of each, seed 1). The ladder adds one skill at a time, in an order a player might learn
+them. Reaching ante 6 means surviving ante 5:
+
+| Player | Ante 4 | 5 | 6 | 7 | 8 | Wins | Blinds beaten |
+|---|---|---|---|---|---|---|---|
+| `flush_builder` | 77.5% | 31.3% | 3.5% | 0.1% | 0% | 0% | 10.21 |
+| + buys by worth | 89.8% | 43.0% | 1.7% | 0% | 0% | 0% | 11.04 |
+| + every planet with `constellation` | 92.2% | 49.6% | 3.8% | 0.2% | 0% | 0% | 11.40 |
+| + multipliers last | 92.9% | 54.2% | 7.4% | 0.6% | 0% | 0% | 11.71 |
+| + sells to make room | 96.4% | 89.0% | 47.3% | 12.7% | 1.7% | 0.20% | 14.56 |
+| + digs for its jokers' hand: `informed` | 96.6% | 89.0% | 46.8% | 12.5% | 1.6% | 0.19% | 14.55 |
+| `informed`, starting with the best five jokers in order | 99.8% | 97.1% | 87.6% | 55.7% | 14.5% | 2.70% | 18.01 |
+
+- **Keeping the right jokers is the skill that matters.** Without selling, `informed` reaches ante 6 in 8.9% of runs;
+  with it, 47%. Buying everything worth something fills the slots early, and only selling frees them for the rare
+  jokers that arrive later. This is what the designer expected real players to learn.
+- **Arranging matters once the build is good:** without it, `informed` reaches ante 8 in 0.5% of runs instead of 1.6%.
+- **Digging for the hand its jokers favour adds nothing:** `informed` almost always holds more flush cards than pair cards.
+- Under `informed`, its own buying is close to the best: no joker beats its choice by more than 0.03 blinds, and no
+  pair of jokers adds more than noise in `mcb combos`.
+
+**The answer.** The player was most of the problem below ante 6, and the rules are the problem above it. A better
+player survives antes 1 to 4 in 89% of runs, ante 5 in about half of those, and wins 0.2% of runs. The target asks for
+most runs to reach ante 7 or 8. Even the best five jokers held from the first blind win only 2.7%. Their median hand
+grows only about 3 times from ante 1 to ante 8, from about 9,000 to 27,000, while the blinds grow 167 times. In
+this model little grows during a run but planets, and the shop is their only source. That is consistent with the
+parts left out: packs, tarots, vouchers, and the many jokers of the real game that grow. Which of those to add is
+the designer's choice.
+
+**What was awkward to use:**
+
+- `mcb options` values an item by how the policy plays afterwards, so `worth` had to be measured under `informed`
+  itself, starting from guesses.
+- The worths were copied by hand from the report into `items.yaml`. A policy cannot name an item, so its opinion
+  has to be an attribute of the items. It finds `constellation` by its counter: `sum(owned, 'x_mult') > 0`.
+- There is no way to switch one skill of a policy off. The ladder and the variants without each skill needed 16
+  policies written by a script into a scratch copy, and the ceiling another copy with a different start.
+- The target cannot be stated in the tool, and the share reaching each ante was worked out by a script from
+  `ante_reached`.
+- Hand scores by ante come only from runs that got that far, so they flatter the later antes.
+
+**`random` changed.** It now sells and arranges at random too. It reaches ante 5 in 1.4% of runs instead of 8.1%,
+beats 5.1 blinds instead of 5.65, and won none of 100,000. Its best pair is now `golden_joker` + `bull`, +0.30
+blinds. The other four policies never sell and keep the order bought; their results are unchanged.
 
 ### Technical choices
 
@@ -432,7 +531,7 @@ React Flow is not needed until the tree view.
 | 12 | Signals, in the engine, the CLI and Overview | `tower` matches the exact solver where it applies, and a separate simulation elsewhere; the wait between wins matches a coin's known distribution, short campaigns included |
 | 13 | Choices: option counts and `mcb options` | A small game with a known best option gives the calculated difference; on `tower`, options match the exact solver's values from the same moments; `mcb run` is no more than 3% slower |
 | 14 | Combos: `mcb combos` and its page | `tower` pairs match exact values from the solver; in a made-up game with one planted combo among items that do nothing together, it ranks first and the intervals of the others hold 0 about as often as they should; `balatro` finishes and its time is recorded here |
-| 15 | Try it on a real question: why does hardly any Balatro run win? | The answer is recorded here, with what was awkward to use |
+| 15 | A better player for `balatro`: `informed`, with selling, arranging and two new formula functions | Each of its skills is measured alone and together against the target in [a better player](#a-better-player); the answer, and what was awkward to use, are recorded there |
 
 Steps 10 and 11 come first so that there is something to look at early. The later steps each
 add a command and its page together.
@@ -447,6 +546,10 @@ limits, combos of three or more, and use over a network.
 4. **Editing:** graph canvas, item and event forms, save to files, before/after
    comparison. Node positions live in a separate layout file.
 5. **Balance targets:** pass/fail rules, then possibly automatic tuning.
+6. **Skill ladder:** policies in a declared order, from a new player to an expert, and skills that a policy can
+   switch on and off. The report gives what each rung adds, and how much of a run's result is skill and how much
+   luck. With the graph [between runs](#between-runs), it shows how a player who climbs the ladder is rewarded over
+   a campaign. Step 15's ladder was built by hand.
 
 ### Between runs
 
