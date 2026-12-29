@@ -7,8 +7,8 @@ use axum::Router;
 use axum::body::Bytes;
 use axum::extract::rejection::{BytesRejection, PathRejection};
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
 use axum::http::header::CONTENT_TYPE;
+use axum::http::{Method, StatusCode, Uri};
 use axum::middleware::from_fn_with_state;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -18,38 +18,50 @@ use serde::{Deserialize, Serialize};
 
 use crate::App;
 use crate::access::guard;
+use crate::app;
 use crate::jobs::{Job, Kind, Settings, Work, panic_message};
 use crate::project::{Metric, Project};
 
 /// The largest whole number a browser keeps exact.
 const MOST_SEED: u64 = (1 << 53) - 1;
 
-const NOTE: &str = "mcbuilder is running. The web app is not built yet; \
-                    the API is described in docs/SERVER.md.\n";
-
 pub(crate) fn router(app: Arc<App>) -> Router {
     Router::new()
-        .route("/", get(async || NOTE))
+        .route("/", get(app::root))
         .route("/api/project", get(project))
         .route("/api/jobs", get(list).post(start))
         .route("/api/jobs/{id}", get(job).delete(cancel))
-        .fallback(async || Refused::new(StatusCode::NOT_FOUND, "there is nothing here"))
-        .method_not_allowed_fallback(async || {
-            let message = "this cannot be done here with that method";
-            Refused::new(StatusCode::METHOD_NOT_ALLOWED, message)
-        })
+        .fallback(elsewhere)
+        .method_not_allowed_fallback(async || not_allowed())
         .layer(from_fn_with_state(Arc::clone(&app), guard))
         .with_state(app)
 }
 
+/// Any other address: a file of the web app, or nothing.
+async fn elsewhere(method: Method, uri: Uri) -> Response {
+    match app::file(uri.path()) {
+        Some(file) if method == Method::GET || method == Method::HEAD => file,
+        Some(_) => not_allowed().into_response(),
+        None => Refused::new(StatusCode::NOT_FOUND, "there is nothing here").into_response(),
+    }
+}
+
+fn not_allowed() -> Refused {
+    let message = "this cannot be done here with that method";
+    Refused::new(StatusCode::METHOD_NOT_ALLOWED, message)
+}
+
 /// An answer that says what is wrong.
 #[derive(Serialize)]
+#[cfg_attr(any(test, feature = "ts"), derive(ts_rs::TS))]
+#[cfg_attr(any(test, feature = "ts"), ts(rename = "ErrorBody"))]
 pub(crate) struct Refused {
     #[serde(skip)]
     status: StatusCode,
     message: String,
     /// The mistakes of the project, if it has any.
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(any(test, feature = "ts"), ts(as = "Option<Vec<Error>>", optional))]
     errors: Vec<Error>,
 }
 
@@ -93,7 +105,9 @@ async fn load(app: &Arc<App>) -> Result<Project, Refused> {
 }
 
 #[derive(Serialize)]
-struct Overview<'a> {
+#[cfg_attr(any(test, feature = "ts"), derive(ts_rs::TS))]
+#[cfg_attr(any(test, feature = "ts"), ts(rename = "ProjectOverview"))]
+pub(crate) struct Overview<'a> {
     fingerprint: &'a str,
     name: Option<&'a str>,
     errors: &'a [Error],
@@ -121,15 +135,21 @@ async fn project(State(app): State<Arc<App>>) -> Result<Response, Refused> {
 /// The body of a request to start a job.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Asked {
+#[cfg_attr(any(test, feature = "ts"), derive(ts_rs::TS))]
+#[cfg_attr(any(test, feature = "ts"), ts(rename = "JobRequest"))]
+pub(crate) struct Asked {
     kind: Kind,
     #[serde(default)]
+    #[cfg_attr(any(test, feature = "ts"), ts(as = "Option<Vec<String>>", optional))]
     policies: Vec<String>,
     #[serde(default = "seed")]
+    #[cfg_attr(any(test, feature = "ts"), ts(as = "Option<u64>", optional))]
     seed: u64,
     #[serde(default = "campaign")]
+    #[cfg_attr(any(test, feature = "ts"), ts(as = "Option<u64>", optional))]
     campaign: NonZeroU64,
     #[serde(default = "runs")]
+    #[cfg_attr(any(test, feature = "ts"), ts(as = "Option<u64>", optional))]
     runs: NonZeroU64,
 }
 

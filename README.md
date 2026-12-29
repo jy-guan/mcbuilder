@@ -5,7 +5,8 @@ A general tool for modelling games of chance and choice.
 **Status: early development.** The engine can simulate every kind of node, with
 choices made by policies, items, statuses, events and Rust modules, records metrics and
 campaigns, and can solve small projects exactly. The `mcb` command reports the statistics
-of many runs, works out exact chances and explains single runs. There is no web app yet.
+of many runs, works out exact chances and explains single runs. A first version of the web
+app shows the results of many runs.
 
 ## The idea
 
@@ -54,11 +55,14 @@ statistics and the JSON.
 ## Serving a project
 
 ```sh
+(cd web && npm ci && npm run build)   # once, with Node 24 or later
 cargo run --release -p mcbuilder-cli -- serve examples/tower
 ```
 
-`mcb serve <project>` starts a local server with the same results as `mcb run`, for the web
-app that is not built yet. [The local server](docs/SERVER.md) describes its requests.
+`mcb serve <project>` starts a local server and prints its address. Open it in a browser to
+run the project and see the results, which are those of `mcb run`. The app is part of the
+program, so build it before the program; without it, the server offers only its requests.
+[The local server](docs/SERVER.md) describes them, and how to work on the app.
 
 ## Checking a project
 
@@ -86,6 +90,11 @@ cargo build --workspace
 cargo test --workspace
 cargo run -p mcbuilder-cli -- --help
 ```
+
+The web app is in `web`. After `npm ci` there, `npm run typecheck` and `npm test` check it.
+To test it in a browser, run `npm run build`, then
+`cargo build -p mcbuilder-cli -p mcbuilder-example-balatro`, then, in `web`,
+`npx playwright install chromium` once and `npm run e2e`.
 
 ## License
 

@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use axum::body::HttpBody;
 use axum::extract::{Request, State};
-use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, HOST, ORIGIN};
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, HOST, ORIGIN, X_CONTENT_TYPE_OPTIONS};
 use axum::http::{HeaderValue, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
@@ -12,15 +12,18 @@ use axum::response::{IntoResponse, Response};
 use crate::App;
 use crate::api::Refused;
 
-/// Refuses requests that are not the app's own, and keeps every answer out of
-/// caches.
+/// Refuses requests that are not the app's own. Answers are kept out of caches
+/// unless they say otherwise, and browsers are told not to guess their types.
 pub(crate) async fn guard(State(app): State<Arc<App>>, request: Request, next: Next) -> Response {
     let mut response = match check(app.port, &request) {
         Ok(()) => next.run(request).await,
         Err(refused) => refused.into_response(),
     };
+    let headers = response.headers_mut();
     let no_store = HeaderValue::from_static("no-store");
-    response.headers_mut().insert(CACHE_CONTROL, no_store);
+    headers.entry(CACHE_CONTROL).or_insert(no_store);
+    let as_sent = HeaderValue::from_static("nosniff");
+    headers.insert(X_CONTENT_TYPE_OPTIONS, as_sent);
     response
 }
 

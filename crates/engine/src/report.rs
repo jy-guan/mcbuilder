@@ -1,13 +1,15 @@
 //! The statistics of many runs, or their exact values. See `docs/RESULTS.md`
 //! for what each part means. Serialized, a report is the JSON described there.
 
+mod bins;
 mod stats;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use serde::Serialize;
 
+pub use self::bins::Bins;
 use self::stats::{Clusters, Dist, Moments, effective, key, normal, value_of, wilson};
 use crate::error::Error;
 pub use crate::runtime::Value;
@@ -24,6 +26,7 @@ const VALUES: usize = 50;
 
 /// The statistics of a simulation.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Report {
     /// The project's name, if it has one.
     pub project: Option<String>,
@@ -36,6 +39,7 @@ pub struct Report {
 
 /// What one policy did.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct PolicyReport {
     /// `None` if the project has no policies.
     pub policy: Option<String>,
@@ -50,6 +54,7 @@ pub struct PolicyReport {
 
 /// The runs that ended with an outcome.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct OutcomeShare {
     /// `None` for `end` nodes without one.
     pub outcome: Option<String>,
@@ -62,6 +67,7 @@ pub struct OutcomeShare {
 
 /// The runs that ended at a node.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct EndShare {
     pub node: String,
     pub outcome: Option<String>,
@@ -73,6 +79,7 @@ pub struct EndShare {
 
 /// How long players take to see an outcome.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct First {
     pub outcome: Option<String>,
     pub players: u64,
@@ -87,6 +94,7 @@ pub struct First {
 
 /// The values at 5%, 25%, 50%, 75% and 95%.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Quantiles<T> {
     #[serde(rename = "0.05")]
     pub p5: T,
@@ -115,12 +123,15 @@ impl<T> Quantiles<T> {
 
 /// One metric, summarized as a whole and in parts.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(concrete(S = Summary)))]
 pub struct MetricReport<S> {
     pub metric: String,
     /// The event it is recorded at, or `run_end`.
     pub at: String,
     /// `number` or `boolean`.
     #[serde(rename = "type")]
+    #[cfg_attr(feature = "ts", ts(type = "\"number\" | \"boolean\""))]
     pub kind: &'static str,
     pub all: S,
     /// For each value of `by`, in order.
@@ -131,10 +142,13 @@ pub struct MetricReport<S> {
 
 /// The recordings with one value of `by`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(concrete(S = Summary)))]
 pub struct ByGroup<S> {
     pub group: Value,
     /// In an exact report, the chance it covers.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub share: Option<f64>,
     #[serde(flatten)]
     pub summary: S,
@@ -142,10 +156,13 @@ pub struct ByGroup<S> {
 
 /// The recordings of runs with one outcome.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(concrete(S = Summary)))]
 pub struct ByOutcome<S> {
     pub outcome: Option<String>,
     /// In an exact report, the chance it covers.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub share: Option<f64>,
     #[serde(flatten)]
     pub summary: S,
@@ -153,6 +170,7 @@ pub struct ByOutcome<S> {
 
 /// Sampled recordings. Without any, only `count` and `values` say something.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Summary {
     pub count: u64,
     pub mean: Option<f64>,
@@ -166,6 +184,9 @@ pub struct Summary {
     pub quantiles: Quantiles<Option<f64>>,
     /// `None` if there are more than 50 different values.
     pub values: Option<Vec<ValueShare>>,
+    /// `None` if every policy has at most 50 different values here, if this one
+    /// recorded nothing, or if the numbers are too extreme for finite edges.
+    pub bins: Option<Bins>,
 }
 
 /// The exact distribution of what is recorded.
@@ -182,6 +203,7 @@ pub struct ExactSummary {
 
 /// How often a value was recorded.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ValueShare {
     pub value: f64,
     /// Of the recordings summarized.
@@ -354,6 +376,8 @@ struct Cell {
     /// The sum and number of the current player's recordings.
     sum: f64,
     count: f64,
+    /// Chosen once every policy has been simulated.
+    bins: Option<Bins>,
 }
 
 impl Cell {
@@ -410,6 +434,7 @@ impl Cell {
             max: spread.max,
             quantiles: spread.quantiles,
             values: spread.values,
+            bins: self.bins.clone(),
         }
     }
 }
@@ -645,6 +670,43 @@ fn groups<S>(
     Ok(groups)
 }
 
+/// Chooses the bins of every part of every metric, from the tallies of all the
+/// policies.
+fn choose_bins(tallies: &mut [Tally]) {
+    let metrics = tallies.first().map_or(0, |tally| tally.metrics.len());
+    for metric in 0..metrics {
+        let recorded: Vec<&Recorded> = tallies.iter().map(|t| &t.metrics[metric]).collect();
+        // The cell of each policy that has a part: all, each outcome, each group.
+        let fixed = recorded[0].cells.len() - recorded[0].groups.len();
+        let mut parts: Vec<Vec<(usize, usize)>> = (0..fixed)
+            .map(|cell| (0..recorded.len()).map(|p| (p, cell)).collect())
+            .collect();
+        let groups: BTreeSet<i64> = recorded
+            .iter()
+            .flat_map(|r| r.groups.keys().copied())
+            .collect();
+        parts.extend(groups.iter().map(|by| {
+            let cells = recorded.iter().enumerate();
+            cells
+                .filter_map(|(p, r)| Some((p, *r.groups.get(by)?)))
+                .collect()
+        }));
+        for part in parts {
+            let held: Vec<_> = part
+                .iter()
+                .map(|&(p, cell)| {
+                    let cell = &tallies[p].metrics[metric].cells[cell];
+                    (&cell.dist, &cell.moments)
+                })
+                .collect();
+            let chosen = bins::choose(&held, VALUES);
+            for (&(p, cell), bins) in part.iter().zip(chosen) {
+                tallies[p].metrics[metric].cells[cell].bins = bins;
+            }
+        }
+    }
+}
+
 /// The report of one metric.
 fn metric_report<S>(
     game: &Game,
@@ -682,14 +744,64 @@ impl Game {
     /// Simulates a plan and reports its statistics; see [`Game::simulate`].
     /// The report holds the one policy of the plan.
     pub fn report(&self, plan: &Plan, observer: impl Observer) -> Result<Report, ReportError> {
-        let runs = plan.runs().ok_or(ReportError::TooManyRuns)?;
-        let campaign = plan.campaign.get();
+        self.report_policies(plan, &[plan.policy], observer)
+            .map_err(|error| error.error)
+    }
+
+    /// One report of several policies, each simulated as [`Game::report`] does
+    /// with `plan`, whose own policy is not used. The observer's progress adds
+    /// up over all of them.
+    pub fn report_policies(
+        &self,
+        plan: &Plan,
+        policies: &[Option<PolicyId>],
+        observer: impl Observer,
+    ) -> Result<Report, Box<PolicyError>> {
+        let failed = |policy: Option<PolicyId>, error| {
+            Box::new(PolicyError {
+                policy,
+                name: policy.map(|id| self.policy_name(id).to_string()),
+                error,
+            })
+        };
+        let runs = plan.runs();
+        let runs = runs.ok_or_else(|| failed(None, ReportError::TooManyRuns))?;
         let layout = Layout::new(self);
+        let mut tallies = Vec::with_capacity(policies.len());
+        for &policy in policies {
+            let plan = Plan { policy, ..*plan };
+            let tally = self.tally(&layout, &plan, Lent(&observer));
+            tallies.push(tally.map_err(|error| failed(policy, error))?);
+        }
+        choose_bins(&mut tallies);
+        let mut reports = Vec::with_capacity(policies.len());
+        for (&policy, tally) in policies.iter().zip(&tallies) {
+            let plan = Plan { policy, ..*plan };
+            let report = self.summarize(&layout, &plan, runs, tally);
+            reports.push(report.map_err(|error| failed(policy, ReportError::Groups(error)))?);
+        }
+        Ok(Report {
+            project: self.name.clone(),
+            seed: plan.seed,
+            runs,
+            campaign: plan.campaign.get(),
+            policies: reports,
+        })
+    }
+
+    /// Everything seen in the runs of a plan.
+    fn tally(
+        &self,
+        layout: &Layout,
+        plan: &Plan,
+        observer: impl Observer,
+    ) -> Result<Tally, ReportError> {
+        let campaign = plan.campaign.get();
         let tally = self
             .simulate(
                 plan,
-                || Tally::new(self, &layout),
-                |tally, run| tally.add(&layout, run, campaign),
+                || Tally::new(self, layout),
+                |tally, run| tally.add(layout, run, campaign),
                 Tally::merge,
                 observer,
             )
@@ -697,6 +809,24 @@ impl Game {
                 SimulateError::Failed(failure) => ReportError::Failed(failure),
                 SimulateError::Stopped => ReportError::Stopped,
             })?;
+        // Found now, before any later policy is simulated.
+        for (index, recorded) in tally.metrics.iter().enumerate() {
+            if recorded.too_many {
+                groups(self, index, recorded, |_| (None, ())).map_err(ReportError::Groups)?;
+            }
+        }
+        Ok(tally)
+    }
+
+    /// The report of one policy, from what its runs showed.
+    fn summarize(
+        &self,
+        layout: &Layout,
+        plan: &Plan,
+        runs: u64,
+        tally: &Tally,
+    ) -> Result<PolicyReport, Error> {
+        let campaign = plan.campaign.get();
         let players = plan.players;
         let share = |index: usize| {
             let seen = &tally.seen[index];
@@ -732,11 +862,11 @@ impl Game {
         });
         let firsts = layout.outcomes.iter().zip(&tally.firsts);
         let metrics = tally.metrics.iter().enumerate().map(|(index, recorded)| {
-            metric_report(self, &layout, index, recorded, |cell| {
+            metric_report(self, layout, index, recorded, |cell| {
                 (None, cell.summary(players))
             })
         });
-        let policy = PolicyReport {
+        Ok(PolicyReport {
             policy: plan.policy.map(|id| self.policy_name(id).to_string()),
             outcomes: outcomes.collect(),
             ends: ends.collect(),
@@ -744,50 +874,8 @@ impl Game {
                 .filter(|_| campaign > 1)
                 .map(|(outcome, seen)| first(outcome.clone(), seen, players))
                 .collect(),
-            metrics: metrics
-                .collect::<Result<_, _>>()
-                .map_err(ReportError::Groups)?,
-        };
-        Ok(Report {
-            project: self.name.clone(),
-            seed: plan.seed,
-            runs,
-            campaign,
-            policies: vec![policy],
+            metrics: metrics.collect::<Result<_, _>>()?,
         })
-    }
-
-    /// One report of several policies, each simulated as [`Game::report`] does
-    /// with `plan`, whose own policy is not used. The observer's progress adds
-    /// up over all of them.
-    pub fn report_policies(
-        &self,
-        plan: &Plan,
-        policies: &[Option<PolicyId>],
-        observer: impl Observer,
-    ) -> Result<Report, Box<PolicyError>> {
-        let failed = |policy: Option<PolicyId>, error| {
-            Box::new(PolicyError {
-                policy,
-                name: policy.map(|id| self.policy_name(id).to_string()),
-                error,
-            })
-        };
-        let runs = plan.runs();
-        let mut all = Report {
-            project: self.name.clone(),
-            seed: plan.seed,
-            runs: runs.ok_or_else(|| failed(None, ReportError::TooManyRuns))?,
-            campaign: plan.campaign.get(),
-            policies: Vec::with_capacity(policies.len()),
-        };
-        for &policy in policies {
-            let plan = Plan { policy, ..*plan };
-            let report = self.report(&plan, Lent(&observer));
-            let report = report.map_err(|error| failed(policy, error))?;
-            all.policies.extend(report.policies);
-        }
-        Ok(all)
     }
 
     /// The exact chances under one policy, for the first run of a new player;

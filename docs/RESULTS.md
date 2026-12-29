@@ -70,6 +70,22 @@ A boolean metric counts as 1 when true and 0 when false, so its mean is the shar
   different values. Beyond that they are within 0.4% of the true value.
 - With at most 50 different values, the share of each value is given as well.
 
+### Histograms
+
+A metric with more than 50 different values has `bins` in the JSON. The metric as a whole, each
+group and each outcome has its own bins, which are the same for every policy in the report, so
+that policies can be compared. If one policy needs bins, all that recorded anything there get
+them. There are none if the numbers are too large for such edges.
+
+- A bin holds the values from its lower edge up to, but not including, its upper edge.
+- All bins are equally wide: 1, 2 or 5 times a power of ten, and at least 1 if every value is
+  a whole number. Edges are multiples of the width.
+- The width is the smallest at which at most 40 bins hold the middle 99% of the recordings of every
+  policy. If at most 50 bins of that width hold everything, they do. Otherwise the shares outside
+  are given as `below` and `above`.
+- With more than 1,024 different values the shares are approximate: values are known only to
+  within 0.4%, so some near an edge count towards the bin beside theirs.
+
 ## JSON
 
 `run` prints one object. Numbers that do not exist, such as an interval from one player, or
@@ -107,12 +123,13 @@ policies:
           max: 5
           quantiles: { "0.05": 1, "0.25": 2, "0.5": 3, "0.75": 4, "0.95": 5 }
           values: [{ value: 1, share: 0.14 }]   # null if there are more than 50
+          bins: null      # or { edges: [0, 10, 20], shares: [0.6, 0.39], below: 0, above: 0.01 }
         by: []            # like `all`, each with `group`: a number, boolean or text
         outcomes: []      # like `all`, each with `outcome`; empty unless at run_end
 ```
 
-`exact` prints the same shape without `seed`, `runs`, `campaign`, `first`, `low`, `high` and
-`count`. In place of each count of runs is only its `share`, and every group of a metric has
+`exact` prints the same shape without `seed`, `runs`, `campaign`, `first`, `low`, `high`,
+`count` and `bins`. In place of each count of runs is only its `share`, and every group of a metric has
 the `share` of runs that it covers. Each policy also has `states`, the number followed, and
 `unfinished`, the chance of passing the step limit.
 

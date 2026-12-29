@@ -5,7 +5,7 @@ a small graph of events. The tool simulates it many times, then shows the result
 as an explorable probability tree and as aggregate statistics.
 
 Status: **milestone 1 is done (steps 0 to 9). Milestone 2, the aggregate view, is
-in progress: step 10 is done.**
+in progress: steps 10 and 11 are done.**
 
 ## Principles
 
@@ -388,7 +388,7 @@ beyond the two separate effects.
 | Access | Listens on 127.0.0.1 only, and rejects requests from other sites | A web page you visit must not be able to reach it |
 | Long jobs | One at a time, with a progress bar and a cancel button; the page asks for progress | A job already uses every core. The engine needs a way to stop early |
 | Types | TypeScript types generated from the Rust ones with `ts-rs`; CI fails if they are stale | The two sides cannot drift apart |
-| Charts | Mantine Charts | Matches the rest of the interface |
+| Charts | Our own small SVG components, in Mantine's colours | Histograms need bars placed by value, with gaps where there are no values, which chart libraries built around categories do badly. Mantine Charts can still be added for a chart that suits it |
 | Statistics | All in the engine | One implementation, usable from the CLI and checked by tests |
 | Built files | Embedded if `web/dist` exists when Rust is built; otherwise `serve` explains how to build them | Working on the engine never needs Node |
 

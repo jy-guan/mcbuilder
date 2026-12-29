@@ -1,0 +1,258 @@
+import { appendFileSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect, test, type Page } from '@playwright/test';
+import type { Report } from '../src/api/types.ts';
+import * as format from '../src/lib/format.ts';
+import { example, MCB, MCB_BALATRO, printed, serve, type Server } from './server.ts';
+
+let server: Server | null = null;
+
+async function open(page: Page, project: string, program = MCB, at = '') {
+  server = await serve(project, program);
+  await page.goto(`${server.url}/${at}`);
+}
+
+test.afterEach(async () => {
+  await server?.stop();
+  server = null;
+});
+
+async function run(page: Page, settings: { runs: number; campaign?: number; seed?: number }) {
+  await page.getByLabel('Runs', { exact: true }).fill(`${settings.runs}`);
+  await page.getByLabel('Runs per player').fill(`${settings.campaign ?? 1}`);
+  await page.getByLabel('Seed').fill(`${settings.seed ?? 1}`);
+  await page.getByRole('button', { name: 'Run' }).click();
+}
+
+const result = (page: Page) => page.getByText(/^Result: /);
+
+/** Compares every outcome and end node on the page with a report. */
+async function showsOutcomes(page: Page, report: Report) {
+  for (const policy of report.policies) {
+    for (const o of policy.outcomes) {
+      const name = format.outcomeName(o.outcome);
+      const label = `${name}, ${policy.policy}: ${format.share(o.share, o.low, o.high)}`;
+      await expect(page.getByRole('group', { name: label, exact: true })).toBeVisible();
+    }
+    for (const f of policy.first) {
+      const name = format.outcomeName(f.outcome);
+      const label = `Players who saw ${name}, ${policy.policy}: ${format.share(f.reached, f.low, f.high)}`;
+      await expect(page.getByRole('group', { name: label, exact: true })).toBeVisible();
+    }
+  }
+  const rows = page.getByRole('table', { name: 'End nodes' }).locator('tbody tr');
+  await expect(rows).toHaveCount(report.policies[0]!.ends.length);
+  for (const [i, end] of report.policies[0]!.ends.entries()) {
+    await expect(rows.nth(i).locator('th, td')).toHaveText([
+      end.node,
+      format.outcomeName(end.outcome),
+      ...report.policies.map((p) => {
+        const e = p.ends[i]!;
+        return format.share(e.share, e.low, e.high);
+      }),
+    ]);
+  }
+}
+
+/** Compares a metric's table with a report. */
+async function showsMetric(page: Page, report: Report, metric: string) {
+  await page.getByRole('navigation', { name: 'Pages' }).getByText('Metrics').click();
+  await page.getByRole('navigation', { name: 'Metrics' }).getByRole('button', { name: metric }).click();
+  await expect(page.getByRole('heading', { level: 2, name: metric })).toBeVisible();
+  const rows = page.getByRole('table', { name: 'Statistics' }).locator('tbody tr');
+  await expect(rows).toHaveCount(report.policies.length);
+  for (const [p, policy] of report.policies.entries()) {
+    const found = policy.metrics.find((m) => m.metric === metric)!;
+    const s = found.all;
+    const q = s.quantiles;
+    await expect(rows.nth(p).locator('th, td')).toHaveText([
+      policy.policy!,
+      format.count(s.count),
+      format.mean(s.mean, s.low, s.high, found.type === 'boolean'),
+      ...[s.sd, s.min, q['0.05'], q['0.25'], q['0.5'], q['0.75'], q['0.95'], s.max].map(format.number),
+    ]);
+  }
+}
+
+test('shows what mcb run prints for tower', async ({ page }) => {
+  await open(page, example('tower'));
+  await expect(page.getByText('Nothing has been run yet.')).toBeVisible();
+  const settings = { runs: 2000, campaign: 20, seed: 7 };
+  await run(page, settings);
+  await expect(result(page)).toContainText('2,000 runs of each policy, campaigns of 20, seed 7');
+  const report = printed(example('tower'), settings);
+  await showsOutcomes(page, report);
+  await showsMetric(page, report, 'fight_margin');
+  await expect(page.getByRole('region', { name: 'Compared' })).toBeVisible();
+});
+
+test('shows what its own program prints for balatro', async ({ page }) => {
+  await open(page, example('balatro'), MCB_BALATRO);
+  const settings = { runs: 200, campaign: 1, seed: 3 };
+  await run(page, settings);
+  await expect(result(page)).toContainText('seed 3');
+  const report = printed(example('balatro'), settings, MCB_BALATRO);
+  await showsOutcomes(page, report);
+  await showsMetric(page, report, 'hand_score');
+});
+
+test('cancels a run and keeps the result before it', async ({ page }) => {
+  await open(page, example('tower'));
+  await run(page, { runs: 100 });
+  await expect(result(page)).toContainText('100 runs');
+  await run(page, { runs: 1_000_000_000_000 });
+  await expect(page.getByRole('progressbar')).toBeAttached();
+  await expect(page.getByText(/^Previous result, /)).toContainText('100 runs');
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.getByText('The last run was cancelled.')).toBeVisible();
+  await expect(page.getByRole('progressbar')).not.toBeAttached();
+  await expect(result(page)).toContainText('100 runs');
+  await expect(page.getByRole('button', { name: 'Run' })).toBeEnabled();
+});
+
+test('explains settings and shows what the server refuses', async ({ page }) => {
+  await open(page, example('tower'), MCB, '#/overview?policy=nobody');
+  await page.getByLabel('Runs', { exact: true }).fill('0');
+  await expect(page.getByText(/^A whole number from 1 /)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Run' })).toBeDisabled();
+  // A policy that the project does not have.
+  await run(page, { runs: 10 });
+  await expect(page.getByRole('alert')).toContainText('nobody');
+
+  // A job that another page started.
+  await page.goto(`${server!.url}/`);
+  await expect(page.getByRole('button', { name: 'Run' })).toBeEnabled();
+  const started = await page.request.post(`${server!.url}/api/jobs`, {
+    data: { kind: 'run', runs: 1_000_000_000_000 },
+  });
+  expect(started.status()).toBe(201);
+  await page.getByRole('button', { name: 'Run' }).click();
+  await expect(page.getByRole('alert')).toContainText('another job is running');
+  await expect(page.getByRole('progressbar')).toBeAttached();
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.getByRole('button', { name: 'Run' })).toBeEnabled();
+});
+
+test('shows mistakes in the files and that results are out of date', async ({ page }) => {
+  const project = mkdtempSync(join(tmpdir(), 'mcbuilder-e2e-'));
+  try {
+    cpSync(example('tower'), project, { recursive: true });
+    await open(page, project);
+    await run(page, { runs: 100 });
+    await expect(result(page)).toBeVisible();
+    const stale = page.getByText('Out of date: the files have changed.');
+    await expect(stale).toBeHidden();
+
+    const file = join(project, 'game.yaml');
+    const good = readFileSync(file, 'utf8');
+    writeFileSync(file, 'version: [\n');
+    await expect(page.getByText('The project has mistakes')).toBeVisible();
+    await expect(page.getByRole('listitem').filter({ hasText: /^game\.yaml:\d+/ })).not.toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Run' })).toBeHidden();
+    await expect(stale).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Outcomes' })).toBeVisible();
+
+    writeFileSync(file, good);
+    appendFileSync(file, '# changed\n');
+    await expect(page.getByText('The project has mistakes')).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Run' })).toBeEnabled();
+    await expect(stale).toBeVisible();
+    await page.getByRole('button', { name: 'Run' }).click();
+    await expect(stale).toBeHidden();
+  } finally {
+    await server?.stop();
+    rmSync(project, { recursive: true, force: true });
+  }
+});
+
+test('keeps the result and the choices over a reload, and goes back', async ({ page }) => {
+  await open(page, example('tower'));
+  await run(page, { runs: 500, campaign: 5, seed: 9 });
+  await expect(result(page)).toContainText('seed 9');
+  await page.getByRole('navigation', { name: 'Pages' }).getByText('Metrics').click();
+  await page.getByRole('navigation', { name: 'Metrics' }).getByRole('button', { name: 'fight_margin' }).click();
+  await page.getByLabel('Recordings').selectOption({ label: '3' });
+  await page.reload();
+  await expect(result(page)).toContainText('500 runs of each policy, campaigns of 5, seed 9');
+  await expect(page.getByLabel('Runs', { exact: true })).toHaveValue('500');
+  await expect(page.getByLabel('Runs per player')).toHaveValue('5');
+  await expect(page.getByLabel('Seed')).toHaveValue('9');
+  await expect(page.getByRole('heading', { level: 2, name: 'fight_margin' })).toBeVisible();
+  await expect(page.getByLabel('Recordings')).toHaveValue('group:3');
+  await page.goBack();
+  await expect(page.getByLabel('Recordings')).toHaveValue('all');
+});
+
+test('says when the server cannot be reached, and recovers', async ({ page }) => {
+  await open(page, example('tower'));
+  await run(page, { runs: 100 });
+  await expect(result(page)).toBeVisible();
+  const port = Number(new URL(server!.url).port);
+  await server!.stop();
+  await expect(page.getByText('Cannot reach the server.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Run' })).toBeDisabled();
+  await expect(result(page)).toBeVisible();
+  server = await serve(example('tower'), MCB, port);
+  await expect(page.getByText('Cannot reach the server.')).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Run' })).toBeEnabled();
+});
+
+/** What the console and the page's policy complain about. */
+async function complaints(page: Page) {
+  const found: string[] = [];
+  page.on('console', (message) => message.type() === 'error' && found.push(message.text()));
+  page.on('pageerror', (error) => found.push(error.message));
+  await page.exposeFunction('violated', (what: string) => found.push(what));
+  await page.addInitScript(() => {
+    document.addEventListener('securitypolicyviolation', (event) => {
+      const report = window as unknown as { violated: (what: string) => void };
+      report.violated(`${event.violatedDirective} ${event.blockedURI}`);
+    });
+  });
+  return found;
+}
+
+test('draws in light and in dark without complaint', async ({ page }) => {
+  const found = await complaints(page);
+  await open(page, example('tower'));
+  await run(page, { runs: 500 });
+  await expect(result(page)).toBeVisible();
+  const colour = (selector: string, property: 'backgroundColor' | 'fill') =>
+    page
+      .locator(selector)
+      .first()
+      .evaluate((element, p) => getComputedStyle(element)[p], property);
+  const seen: string[] = [];
+  for (const scheme of ['Light', 'Dark']) {
+    await page.getByRole('navigation', { name: 'Pages' }).getByText('Overview').click();
+    await page.getByRole('radiogroup').getByText(scheme).click();
+    const background = await colour('body', 'backgroundColor');
+    const bar = await colour('.share-bar', 'backgroundColor');
+    expect(bar).not.toBe(background);
+    await page.getByRole('navigation', { name: 'Pages' }).getByText('Metrics').click();
+    const mark = await colour('path.data', 'fill');
+    expect(mark).toBe(bar);
+    seen.push(`${background} ${bar}`);
+  }
+  expect(seen[0]).not.toBe(seen[1]);
+  expect(found).toEqual([]);
+});
+
+test('does not scroll sideways on a narrow screen', async ({ page }) => {
+  await page.setViewportSize({ width: 380, height: 800 });
+  await open(page, example('balatro'), MCB_BALATRO);
+  await run(page, { runs: 100, campaign: 4 });
+  await expect(result(page)).toBeVisible();
+  const overflow = () =>
+    page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(await overflow()).toBe(0);
+  await page.getByRole('navigation', { name: 'Pages' }).getByText('Metrics').click();
+  for (const metric of ['hand_score', 'saw_rare', 'gold_before']) {
+    await page.getByLabel('Metric', { exact: true }).selectOption(metric);
+    await expect(page.getByRole('heading', { level: 2, name: metric })).toBeVisible();
+    const table = page.getByRole('button', { name: 'Show table' });
+    if (await table.isVisible()) await table.click();
+    expect(await overflow()).toBe(0);
+  }
+});

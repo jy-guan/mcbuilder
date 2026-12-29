@@ -1,0 +1,494 @@
+:root,
+:root[data-mantine-color-scheme='light'] {
+  --data: #257de0;
+  --quiet: #666666;
+  --grid: #e7e7e7;
+  --axis: #c2c2c2;
+}
+
+:root[data-mantine-color-scheme='dark'] {
+  --data: #338ced;
+  --quiet: #9c9c9c;
+  --grid: #303030;
+  --axis: #474747;
+}
+
+body {
+  font-family: system-ui, sans-serif;
+}
+
+.app {
+  max-width: 90rem;
+  margin: 0 auto;
+  padding: 0 1rem 3rem;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+h1 {
+  font-size: 1.25rem;
+  margin: 0;
+}
+
+h2 {
+  font-size: 1.15rem;
+  margin: 2rem 0 0.5rem;
+}
+
+h3 {
+  font-size: 1rem;
+  margin: 1.25rem 0 0.4rem;
+}
+
+h4 {
+  font-size: 0.9rem;
+  margin: 1rem 0 0.25rem;
+}
+
+p {
+  margin: 0.5rem 0;
+}
+
+header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1.5rem;
+  padding: 0.75rem 0;
+  border-bottom: 1px solid var(--grid);
+}
+
+header h1 {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+header nav {
+  display: flex;
+  gap: 1rem;
+  flex: 1;
+}
+
+header a {
+  color: var(--mantine-color-text);
+  text-decoration: none;
+  padding: 0.25rem 0;
+  border-bottom: 2px solid transparent;
+}
+
+header a[aria-current] {
+  border-bottom-color: currentColor;
+  font-weight: 600;
+}
+
+main > * {
+  margin-top: 0.75rem;
+}
+
+.quiet,
+.note {
+  color: var(--quiet);
+  font-size: 0.875rem;
+}
+
+.settings,
+.running {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0.75rem;
+}
+
+.setting {
+  width: 9rem;
+}
+
+.setting.policies {
+  width: auto;
+  min-width: 12rem;
+  flex: 1;
+  max-width: 36rem;
+}
+
+/* Level with the inputs, below their labels. */
+.run {
+  margin-top: 1.55rem;
+}
+
+.running {
+  align-items: center;
+}
+
+/* A line of its own, below the settings. */
+.running {
+  flex-basis: 100%;
+}
+
+.running > :first-child {
+  flex: 1;
+  min-width: 10rem;
+}
+
+.mistakes {
+  margin: 0;
+  padding-left: 1rem;
+  overflow-wrap: anywhere;
+}
+
+.numbers,
+.share-text,
+.tip {
+  font-variant-numeric: tabular-nums;
+}
+
+table.numbers td,
+table.numbers th {
+  white-space: nowrap;
+}
+
+tr.never {
+  color: var(--quiet);
+}
+
+.rows,
+.legend,
+.metric-list ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+button.share-row,
+button.range-row,
+.metric-list button {
+  border: 0;
+  background: none;
+  color: inherit;
+  font-family: inherit;
+  font-weight: inherit;
+  text-align: left;
+  cursor: pointer;
+  width: 100%;
+}
+
+.share-row,
+.range-row {
+  display: grid;
+  grid-template-columns: minmax(0, 12rem) minmax(0, 1fr) 15rem;
+  align-items: center;
+  gap: 0 0.75rem;
+  padding: 0.25rem 0.25rem;
+  border-radius: 4px;
+  font-size: 0.875rem;
+  line-height: 1.55;
+}
+
+.share-row.unnamed {
+  grid-template-columns: minmax(0, 1fr) 15rem;
+}
+
+.range-row {
+  grid-template-columns: minmax(0, 8rem) minmax(0, 1fr);
+}
+
+.share-row:hover,
+.range-row:hover,
+.share-row:focus-visible,
+.range-row:focus-visible,
+button[aria-pressed='true'],
+.metric-list button:hover,
+.metric-list button[aria-current] {
+  background: var(--mantine-color-default-hover);
+}
+
+.share-label,
+.range-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.share-track {
+  position: relative;
+  height: 12px;
+  border-left: 1px solid var(--axis);
+  background-image: linear-gradient(to right, var(--grid) 1px, transparent 1px);
+  background-size: 25% 100%;
+  border-right: 1px solid var(--grid);
+}
+
+.share-bar {
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+  left: 0;
+  background: var(--data);
+  border-radius: 0 4px 4px 0;
+}
+
+/* The interval, with a mark at each end. */
+.share-interval {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  min-width: 1px;
+  border-left: 1px solid var(--mantine-color-text);
+  border-right: 1px solid var(--mantine-color-text);
+  background: linear-gradient(var(--mantine-color-text), var(--mantine-color-text)) center / 100% 1px
+    no-repeat;
+}
+
+.note {
+  padding: 0 0.25rem 0.35rem;
+}
+
+figure {
+  margin: 0.75rem 0 0;
+}
+
+figcaption {
+  font-size: 0.875rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.histogram {
+  min-height: 170px;
+}
+
+.histogram svg {
+  display: block;
+  overflow: visible;
+}
+
+svg text {
+  font-size: 0.72rem;
+  fill: var(--quiet);
+  font-variant-numeric: tabular-nums;
+}
+
+svg .outside,
+svg .marker-label {
+  fill: var(--mantine-color-text);
+  paint-order: stroke;
+  stroke: var(--mantine-color-body);
+  stroke-width: 3px;
+}
+
+line.marker {
+  stroke: var(--mantine-color-text);
+  stroke-width: 1px;
+  stroke-dasharray: 3 3;
+  opacity: 0.55;
+}
+
+.grid {
+  stroke: var(--grid);
+}
+
+.axis {
+  stroke: var(--axis);
+}
+
+path.data {
+  fill: var(--data);
+}
+
+.hit {
+  fill: transparent;
+  outline: none;
+}
+
+.hit:hover,
+.hit:focus-visible {
+  fill: var(--mantine-color-text);
+  fill-opacity: 0.08;
+}
+
+.hit:focus-visible {
+  stroke: var(--mantine-color-text);
+}
+
+.range {
+  display: block;
+}
+
+.range .thin,
+.range .thick {
+  stroke: var(--data);
+  stroke-linecap: round;
+}
+
+.range .thin {
+  stroke-width: 2px;
+}
+
+.range .thick {
+  stroke-width: 7px;
+}
+
+.range .median {
+  stroke: var(--mantine-color-text);
+  stroke-width: 2px;
+}
+
+.range .mean {
+  fill: var(--data);
+  stroke: var(--mantine-color-text);
+  stroke-width: 1.5px;
+}
+
+.range-axis {
+  display: grid;
+  grid-template-columns: minmax(0, 8rem) minmax(0, 1fr);
+  gap: 0 0.75rem;
+  padding: 0 0.25rem;
+}
+
+.range-ticks {
+  position: relative;
+  height: 1.25rem;
+  border-top: 1px solid var(--axis);
+  font-size: 0.72rem;
+  color: var(--quiet);
+  font-variant-numeric: tabular-nums;
+}
+
+.range-ticks span {
+  position: absolute;
+  white-space: nowrap;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  font-size: 0.8rem;
+}
+
+.key {
+  display: inline-block;
+  width: 1.25rem;
+  vertical-align: middle;
+}
+
+.key.thin {
+  height: 2px;
+  background: var(--data);
+}
+
+.key.thick {
+  height: 7px;
+  border-radius: 4px;
+  background: var(--data);
+}
+
+.key.tick-mark {
+  width: 2px;
+  height: 14px;
+  background: var(--mantine-color-text);
+}
+
+.key.dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--data);
+  border: 1.5px solid var(--mantine-color-text);
+}
+
+.actions {
+  display: flex;
+  gap: 0.5rem;
+  margin: 0.75rem 0;
+}
+
+.metrics {
+  display: grid;
+  grid-template-columns: 15rem minmax(0, 1fr);
+  gap: 0 1.5rem;
+  align-items: start;
+}
+
+.metric-list {
+  padding-top: 1rem;
+}
+
+.metric-list button {
+  display: flex;
+  flex-direction: column;
+  padding: 0.35rem 0.5rem;
+  border-radius: 4px;
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.metric-list button[aria-current] {
+  font-weight: 600;
+}
+
+.metric-select {
+  display: none;
+}
+
+.part-select {
+  max-width: 20rem;
+  margin: 0.5rem 0;
+}
+
+.tip {
+  position: fixed;
+  z-index: 1000;
+  max-width: min(22rem, calc(100vw - 8px));
+  padding: 0.35rem 0.6rem;
+  border: 1px solid var(--axis);
+  border-radius: 4px;
+  background: var(--mantine-color-body);
+  color: var(--mantine-color-text);
+  font-size: 0.8rem;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+@media (max-width: 48em) {
+  .metrics {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .metric-list {
+    display: none;
+  }
+
+  .metric-select {
+    display: block;
+    margin-top: 1rem;
+  }
+
+  .share-row,
+  .share-row.unnamed {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .share-track {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .share-row.unnamed .share-text {
+    grid-column: 1 / -1;
+  }
+
+  .range-row,
+  .range-axis {
+    grid-template-columns: minmax(0, 5rem) minmax(0, 1fr);
+  }
+}

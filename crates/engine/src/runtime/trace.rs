@@ -177,6 +177,8 @@ pub struct Odds {
 /// The value of a variable or metric, in its own type.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(rename = "GroupValue"))]
 pub enum Value {
     Number(f64),
     Boolean(bool),

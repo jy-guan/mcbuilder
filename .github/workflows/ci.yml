@@ -36,3 +36,41 @@ jobs:
         run: rustup toolchain install 1.89 --profile minimal
       - name: Check the minimum supported version
         run: cargo +1.89 check --workspace --locked
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - name: Install packages
+        run: npm ci --ignore-scripts
+        working-directory: web
+      - name: Check types
+        run: npm run typecheck
+        working-directory: web
+      - name: Test the app
+        run: npm test
+        working-directory: web
+      - name: Build the app
+        run: npm run build
+        working-directory: web
+      - name: Build the programs with the app in them
+        run: cargo build --locked -p mcbuilder-cli -p mcbuilder-example-balatro
+      - name: Test the server with the app in it
+        run: cargo test --locked -p mcbuilder-server
+      - name: Install a browser
+        run: npx playwright install --with-deps chromium
+        working-directory: web
+      - name: Test in the browser
+        run: npm run e2e
+        working-directory: web

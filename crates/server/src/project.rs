@@ -16,6 +16,8 @@ pub(crate) struct Project {
 }
 
 #[derive(Serialize)]
+#[cfg_attr(any(test, feature = "ts"), derive(ts_rs::TS))]
+#[cfg_attr(any(test, feature = "ts"), ts(rename = "ProjectMetric"))]
 pub(crate) struct Metric {
     pub metric: String,
     pub at: String,

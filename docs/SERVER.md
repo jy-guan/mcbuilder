@@ -23,9 +23,28 @@ cannot use it:
 
 Anything else is refused, with status 403 for the first two and 415 for the last.
 
+## The web app
+
+`GET /` returns the app if it was built before the program was; otherwise a note that says how
+to build it. Its files are part of the program, so nothing is read from disk.
+
+```sh
+cd web && npm ci && npm run build   # writes web/dist
+cargo build --release               # puts web/dist into the program
+```
+
+The app may load only its own files, and no page may show it in a frame.
+
+To work on the app itself, run `mcb serve` on the default port and `npm run dev` in `web`. The
+development server passes `/api` on. It presents its own page's requests as the server's own,
+and leaves a foreign `Origin` as it is, so that it is still refused.
+
+The TypeScript types of everything below, in `web/src/api/types.ts`, are generated from the Rust
+ones. A test fails when they are out of date, and says how to update them.
+
 ## Requests
 
-Everything is JSON. An error has a `message` and, if the project has mistakes, `errors`: a
+Everything under `/api` is JSON, and never cached. An error has a `message` and, if the project has mistakes, `errors`: a
 list of `{ file, path, line, message }`, where `line` can be `null`. A request that cannot be
 read has status 422, an unknown address 404, and one that does not allow the method 405.
 

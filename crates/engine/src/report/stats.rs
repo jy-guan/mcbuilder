@@ -183,18 +183,25 @@ fn flip(bits: i64) -> i64 {
 pub(super) struct Dist {
     weights: BTreeMap<i64, f64>,
     grouped: bool,
+    /// Whether a value that is not whole has been grouped. Until grouping, the
+    /// keys tell.
+    fraction: bool,
 }
 
 impl Dist {
     pub fn add(&mut self, value: f64, weight: f64) {
         let shift = if self.grouped { DROPPED } else { 0 };
         *self.weights.entry(key(value) >> shift).or_insert(0.0) += weight;
+        if self.grouped {
+            self.fraction |= value.fract() != 0.0;
+        }
         if !self.grouped && self.weights.len() > EXACT {
             self.group();
         }
     }
 
     fn group(&mut self) {
+        self.fraction = !self.whole();
         self.grouped = true;
         for (key, weight) in std::mem::take(&mut self.weights) {
             *self.weights.entry(key >> DROPPED).or_insert(0.0) += weight;
@@ -208,6 +215,7 @@ impl Dist {
         if self.grouped && !other.grouped {
             other.group();
         }
+        self.fraction |= other.fraction;
         if self.weights.is_empty() {
             self.weights = other.weights;
         } else {
@@ -218,6 +226,42 @@ impl Dist {
         if !self.grouped && self.weights.len() > EXACT {
             self.group();
         }
+    }
+
+    /// Whether every value is whole.
+    pub fn whole(&self) -> bool {
+        if self.grouped {
+            !self.fraction
+        } else {
+            self.weights.keys().all(|&key| value_of(key).fract() == 0.0)
+        }
+    }
+
+    /// The range that the values of each key are spread over, and their weight;
+    /// a value known exactly is a range of no length. `ends` is the smallest
+    /// and largest value. Whole numbers each cover the 1 that begins at them, so
+    /// that bins of whole width get a share for each number they can hold.
+    pub fn spans(&self, (min, max): (f64, f64)) -> impl Iterator<Item = (f64, f64, f64)> {
+        let whole = self.grouped && self.whole();
+        self.weights.iter().map(move |(&key, &weight)| {
+            let value = self.value(key).clamp(min, max);
+            if !self.grouped || key == 0 || key == -1 {
+                return (value, value, weight);
+            }
+            let first = key << DROPPED;
+            let last = first | ((1 << DROPPED) - 1);
+            let mut low = value_of(first).max(min);
+            let mut high = value_of(last).min(max);
+            if whole {
+                (low, high) = (low.ceil(), high.floor());
+                // Only one number can be in a range narrower than 2.
+                if high <= low {
+                    return (low, low, weight);
+                }
+                high += 1.0;
+            }
+            (low, high.max(low), weight)
+        })
     }
 
     /// The value that stands for a key: itself, or the middle of its range.

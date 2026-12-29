@@ -12,6 +12,15 @@ mcbuilder-engine = { path = "../engine" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["net", "rt", "sync", "time"] }
+ts-rs = { version = "12", optional = true }
+
+[features]
+# TypeScript types of the requests, for the web app.
+ts = ["dep:ts-rs", "mcbuilder-engine/ts"]
+
+[dev-dependencies]
+mcbuilder-engine = { path = "../engine", features = ["ts"] }
+ts-rs = "12"
 
 [lints]
 workspace = true

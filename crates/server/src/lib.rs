@@ -5,8 +5,11 @@
 
 mod access;
 mod api;
+mod app;
 mod jobs;
 mod project;
+#[cfg(test)]
+mod types;
 
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr, TcpListener};

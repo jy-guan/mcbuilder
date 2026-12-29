@@ -6,6 +6,8 @@ use serde::Serialize;
 
 /// One problem in a project file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(rename = "ProjectMistake"))]
 pub struct Error {
     /// Path of the file, relative to the project folder.
     pub file: String,

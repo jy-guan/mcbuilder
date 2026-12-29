@@ -372,6 +372,74 @@ fn a_report_of_several_policies_joins_those_of_each() {
     assert_eq!(done.into_inner(), 200);
 }
 
+/// Each run takes one of two sides, then records 3,000 values: whole numbers on
+/// one side and halves on the other.
+fn spread() -> Game {
+    small(&[
+        (
+            "main.yaml",
+            "  a:
+    type: chance
+    outcomes:
+      whole: { weight: 1, next: b }
+      half: { weight: 1, do: [{ set: x, to: 0.5 }], next: b }
+  b: { type: effect, do: [{ add: x, by: 1 }, { emit: tick }], next: c }
+  c: { type: check, cases: [{ if: \"x < 3000\", next: b }], else: d }
+  d: { type: end }
+",
+        ),
+        (
+            "metrics.yaml",
+            "seen: { value: \"x\", at: tick, by: \"x > 100\" }\n",
+        ),
+    ])
+}
+
+#[test]
+fn bins_are_the_same_on_any_threads() {
+    let game = spread();
+    let one = report(&game, &plan(None, 1, 3000, 1));
+    let metric = &one.policies[0].metrics[0];
+    let bins = metric.all.bins.as_ref().unwrap();
+    assert_eq!(bins.edges[1] - bins.edges[0], 100.0);
+    let sum: f64 = bins.shares.iter().sum::<f64>() + bins.below + bins.above;
+    close(sum, 1.0);
+    // Only one of the two groups has more than 50 values.
+    assert!(metric.by.iter().all(|by| by.summary.bins.is_some()));
+    assert_eq!(report(&game, &plan(None, 1, 3000, 8)), one);
+    let json = serde_json::to_value(&one).unwrap();
+    let json = &json["policies"][0]["metrics"][0]["all"]["bins"];
+    assert_eq!(
+        json["edges"].as_array().unwrap().len(),
+        bins.shares.len() + 1
+    );
+    assert_eq!(json["below"], 0.0);
+    assert_eq!(json["above"], 0.0);
+}
+
+#[test]
+fn policies_of_one_report_share_their_bins() {
+    let tower = Tower::new().append(
+        "metrics.yaml",
+        "wide: { value: \"gold * 100 + score * 7 + floor\", at: run_end }\n",
+    );
+    let game = build(&tower.load().into_project().unwrap());
+    let policies: Vec<_> = game.policies().map(|name| game.policy(name)).collect();
+    let plan = plan(None, 1, 2000, 4);
+    let all = game.report_policies(&plan, &policies, |_| {}).unwrap();
+    let mut binned = 0;
+    for index in 0..all.policies[0].metrics.len() {
+        let edges: Vec<_> = all
+            .policies
+            .iter()
+            .map(|p| p.metrics[index].all.bins.as_ref().map(|b| &b.edges))
+            .collect();
+        assert!(edges.windows(2).all(|pair| pair[0] == pair[1]), "{edges:?}");
+        binned += u32::from(edges[0].is_some());
+    }
+    assert!(binned > 0);
+}
+
 #[test]
 fn too_many_runs_to_number_are_refused() {
     let game = build(&coinflip());
@@ -747,17 +815,17 @@ fn reports_have_the_documented_shape() {
         (&metric["at"], &metric["type"]),
         (&"fight_end".into(), &"number".into())
     );
-    let summary = "count high low max mean min quantiles sd values";
+    let summary = "bins count high low max mean min quantiles sd values";
     assert_eq!(keys(&metric["all"]), summary);
     let by = &metric["by"][0];
     assert_eq!(
         keys(by),
-        "count group high low max mean min quantiles sd values"
+        "bins count group high low max mean min quantiles sd values"
     );
     assert_eq!(by["group"], 1.0);
     assert_eq!(
         keys(&policy["metrics"][0]["outcomes"][0]),
-        "count high low max mean min outcome quantiles sd values"
+        "bins count high low max mean min outcome quantiles sd values"
     );
 
     let shop = shop();

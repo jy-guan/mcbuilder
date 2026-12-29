@@ -19,12 +19,16 @@ const KEPT: usize = 20;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[cfg_attr(any(test, feature = "ts"), derive(ts_rs::TS))]
+#[cfg_attr(any(test, feature = "ts"), ts(rename = "JobKind"))]
 pub(crate) enum Kind {
     Run,
 }
 
 /// What a job was asked to do, with everything filled in.
 #[derive(Debug, Serialize)]
+#[cfg_attr(any(test, feature = "ts"), derive(ts_rs::TS))]
+#[cfg_attr(any(test, feature = "ts"), ts(rename = "JobSettings"))]
 pub(crate) struct Settings {
     pub kind: Kind,
     pub policies: Vec<String>,
@@ -141,10 +145,16 @@ impl Observer for &Job {
 
 /// A job as it is sent.
 #[derive(Serialize)]
-struct View<'a> {
+#[cfg_attr(any(test, feature = "ts"), derive(ts_rs::TS))]
+#[cfg_attr(any(test, feature = "ts"), ts(rename = "Job"))]
+pub(crate) struct View<'a> {
     id: u64,
     fingerprint: &'a str,
     request: &'a Settings,
+    #[cfg_attr(
+        any(test, feature = "ts"),
+        ts(type = "\"running\" | \"done\" | \"failed\" | \"cancelled\"")
+    )]
     state: &'static str,
     done: u64,
     total: u64,
@@ -152,6 +162,7 @@ struct View<'a> {
     message: Option<&'a str>,
     /// Left out of lists.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(any(test, feature = "ts"), ts(optional))]
     report: Option<Option<&'a Report>>,
 }
 

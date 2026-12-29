@@ -499,9 +499,54 @@ fn every_error_has_the_same_shape() {
     // One byte too many, all of which is read, so the connection is not reset.
     refused(&server.post(&" ".repeat((2 << 20) + 1)), 413);
     assert_eq!(server.get("/api/jobs").json(), json!([]));
+}
 
-    let note = server.get("/");
-    assert_eq!(note.status, 200);
-    assert!(note.headers.contains("content-type: text/plain"));
-    assert!(note.body.contains("not built yet"));
+#[test]
+fn serves_the_app_or_says_how_to_build_it() {
+    let server = start();
+    let page = server.get("/");
+    assert_eq!(page.status, 200);
+    let has = |answer: &Answer, header: &str| answer.headers.contains(header);
+    assert!(has(&page, "x-content-type-options: nosniff"));
+    // Hidden files are not part of the app.
+    refused(&server.get("/.gitkeep"), 404);
+    refused(&server.get("/assets/nothing.js"), 404);
+    refused(&server.get("/../Cargo.toml"), 404);
+
+    if !cfg!(web_app) {
+        assert!(has(&page, "content-type: text/plain"));
+        assert!(has(&page, "cache-control: no-store"));
+        assert!(page.body.contains("not built yet"));
+        refused(&server.get("/index.html"), 404);
+        return;
+    }
+    for page in [page, server.get("/index.html")] {
+        assert!(has(&page, "content-type: text/html; charset=utf-8"));
+        assert!(has(&page, "cache-control: no-cache"), "{}", page.headers);
+        assert!(has(&page, "content-security-policy: default-src 'self';"));
+        assert!(has(&page, "frame-ancestors 'none'"));
+        assert!(!page.body.contains("http://") && !page.body.contains("https://"));
+        // Every file that the page names is there, and may be kept.
+        let assets: Vec<&str> = page
+            .body
+            .split('"')
+            .filter(|part| part.starts_with("/assets/"))
+            .collect();
+        assert!(!assets.is_empty(), "{}", page.body);
+        for asset in assets {
+            let host = server.host();
+            let answer = server.send("HEAD", asset, &[("Host", &host)], "");
+            assert_eq!(answer.status, 200, "{asset}");
+            assert!(has(
+                &answer,
+                "cache-control: public, max-age=31536000, immutable"
+            ));
+            assert!(has(&answer, "x-content-type-options: nosniff"));
+            refused(&server.send("POST", asset, &[("Host", &host)], ""), 405);
+            refused(
+                &server.send("GET", asset, &[("Host", "example.com")], ""),
+                403,
+            );
+        }
+    }
 }
