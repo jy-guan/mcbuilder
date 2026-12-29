@@ -3,7 +3,7 @@
 use mcbuilder_engine::report::{
     ExactReport, ExactSummary, MetricReport, Quantiles, Report, Summary, ValueShare,
 };
-use mcbuilder_engine::runtime::{Odds, Trace, Value, What};
+use mcbuilder_engine::runtime::{Counters, Odds, Trace, Value, What};
 
 /// The most values of a metric whose shares are shown.
 const VALUES: usize = 12;
@@ -418,6 +418,25 @@ fn list(names: &[String]) -> String {
     format!("[{}]", names.join(", "))
 }
 
+/// The items of a collection, each with its counters.
+fn held(names: &[String], counters: &[Counters]) -> String {
+    let shown: Vec<String> = names
+        .iter()
+        .enumerate()
+        .map(|(index, name)| match counters.get(index) {
+            Some(Counters(counters)) if !counters.is_empty() => {
+                let counters: Vec<String> = counters
+                    .iter()
+                    .map(|(counter, value)| format!("{counter} {}", number(*value)))
+                    .collect();
+                format!("{name} ({})", counters.join(", "))
+            }
+            _ => name.clone(),
+        })
+        .collect();
+    list(&shown)
+}
+
 fn decision(kind: &str, options: &[Odds], picked: &str) -> String {
     let options: Vec<String> = options.iter().map(odds).collect();
     format!("{kind}: {} -> {picked}", options.join(", "))
@@ -432,11 +451,12 @@ fn entry(what: &What) -> String {
             into,
             kept,
             items,
+            counters,
         } => {
             let from = from.as_ref().map(|from| format!(" from {from}"));
             let from = from.unwrap_or_default();
             let how = if *kept == 0 { " into" } else { ", adding to" };
-            format!("draw{from}{how} {into}: {}", list(items))
+            format!("draw{from}{how} {into}: {}", held(items, counters))
         }
         What::Event { event } => format!("event {event}"),
         What::Item { item } => format!("item {item}"),
@@ -449,7 +469,24 @@ fn entry(what: &What) -> String {
             collection,
             from,
             to,
-        } => format!("{collection}: {} -> {}", list(from), list(to)),
+            from_counters,
+            to_counters,
+        } => {
+            let from = held(from, from_counters);
+            format!("{collection}: {from} -> {}", held(to, to_counters))
+        }
+        What::Counter {
+            collection,
+            index,
+            item,
+            counter,
+            from,
+            to,
+        } => {
+            let place = index + 1;
+            let (from, to) = (number(*from), number(*to));
+            format!("{item} (number {place} in {collection}): {counter} {from} -> {to}")
+        }
         What::Gained { status, left } => format!("gained {status}, {left} to go"),
         What::Counted { status, from, to } => format!("{status} stack: {from} -> {to} to go"),
         What::Ended { status } => format!("{status} stack ended"),
@@ -474,7 +511,9 @@ pub(crate) fn trace(trace: &Trace) -> String {
     if !trace.start.is_empty() {
         out.push_str("\nAt the start:\n");
         for (collection, items) in &trace.start {
-            out.push_str(&format!("   {collection}: {}\n", list(items)));
+            let counters = trace.start_counters.get(collection);
+            let counters = counters.map_or(&[][..], Vec::as_slice);
+            out.push_str(&format!("   {collection}: {}\n", held(items, counters)));
         }
     }
     for (number, step) in trace.steps.iter().enumerate() {

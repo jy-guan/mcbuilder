@@ -5,6 +5,7 @@ use std::collections::{HashSet, VecDeque};
 use indexmap::{IndexMap, IndexSet};
 
 use crate::error::{Error, suggestion};
+use crate::formula::{ItemId, Scope};
 use crate::load::{Broken, Kind};
 use crate::model::{
     CallNext, Effect, Graph, Modifier, Node, NodeKind, Origin, Policy, Project, Ref, Scalar,
@@ -70,6 +71,41 @@ pub(crate) fn misplaced(place: Place, effects: &[Effect]) -> Vec<(&Ref, &'static
     problems
 }
 
+/// What stops `item.name` being changed where `item` means `scope`. `items`
+/// says whether every item file was read.
+pub(crate) fn counter_problem(
+    project: &Project,
+    name: &str,
+    scope: Scope,
+    items: bool,
+) -> Option<String> {
+    let owner = match scope {
+        Scope::NoItem => {
+            return Some(format!(
+                "there is no item here, so 'item.{name}' cannot be changed"
+            ));
+        }
+        Scope::AnyItem => None,
+        Scope::Owner(item) => project.items.get_index(item.0),
+    };
+    let all = project.items.values();
+    if all.clone().any(|item| item.attrs.contains_key(name)) {
+        return Some(format!(
+            "'{name}' is an attribute, which cannot change: only counters can"
+        ));
+    }
+    let known: IndexSet<&str> = all
+        .flat_map(|item| item.counters.keys().map(String::as_str))
+        .collect();
+    if !known.contains(name) {
+        let hint = suggestion(name, known.iter().copied());
+        return items.then(|| format!("no item has a counter '{name}'{hint}"));
+    }
+    let (owner, item) = owner?;
+    let has = item.counters.contains_key(name);
+    (!has).then(|| format!("'{owner}' has no counter '{name}'"))
+}
+
 struct Check<'a> {
     errors: &'a mut Vec<Error>,
     project: &'a Project,
@@ -133,16 +169,17 @@ impl Check<'_> {
         if let Some(start) = &project.start {
             self.graph_name(start);
         }
-        for item in project.items.values() {
-            self.modifiers(&item.modifiers);
+        for (index, item) in project.items.values().enumerate() {
+            let scope = Scope::Owner(ItemId(index));
+            self.modifiers(&item.modifiers, scope);
             for ability in item.abilities.values() {
-                self.effects(&ability.effects, Place::Ability);
+                self.effects(&ability.effects, Place::Ability, scope);
             }
         }
         self.starting_items();
         self.attribute_types();
         for status in project.statuses.values() {
-            self.modifiers(&status.modifiers);
+            self.modifiers(&status.modifiers, Scope::NoItem);
             if let Some(expires) = &status.expires {
                 self.event(&expires.event);
             }
@@ -166,12 +203,12 @@ impl Check<'_> {
         }
     }
 
-    fn modifiers(&mut self, modifiers: &[Modifier]) {
+    fn modifiers(&mut self, modifiers: &[Modifier], scope: Scope) {
         for modifier in modifiers {
             if let Some(event) = &modifier.event {
                 self.event(event);
             }
-            self.effects(&modifier.effects, Place::Modifier);
+            self.effects(&modifier.effects, Place::Modifier, scope);
         }
     }
 
@@ -206,7 +243,7 @@ impl Check<'_> {
         }
     }
 
-    fn effects(&mut self, effects: &[Effect], place: Place) {
+    fn effects(&mut self, effects: &[Effect], place: Place, scope: Scope) {
         for (at, message) in misplaced(place, effects) {
             self.error(&at.origin, message);
         }
@@ -216,12 +253,12 @@ impl Check<'_> {
                     variable,
                     to,
                     to_origin,
-                } => self.assign(variable, to, to_origin, false),
+                } => self.assign(variable, to, to_origin, false, scope),
                 Effect::Add {
                     variable,
                     by,
                     by_origin,
-                } => self.assign(variable, by, by_origin, true),
+                } => self.assign(variable, by, by_origin, true, scope),
                 Effect::Emit(event) => self.event(event),
                 // Checked with the formulas, which have the registry.
                 Effect::Module(_) => {}
@@ -242,7 +279,18 @@ impl Check<'_> {
     }
 
     /// Checks the target of `set` or `add`, and any plain value given to it.
-    fn assign(&mut self, variable: &Ref, value: &Value, origin: &Origin, add: bool) {
+    fn assign(&mut self, variable: &Ref, value: &Value, origin: &Origin, add: bool, scope: Scope) {
+        if let Some(counter) = variable.name.strip_prefix("item.") {
+            let project = self.project;
+            let items = self.known(Kind::Items);
+            if let Some(message) = counter_problem(project, counter, scope, items) {
+                self.error(&variable.origin, message);
+            } else if !matches!(value, Value::Formula(_) | Value::Number(_)) {
+                let name = &variable.name;
+                self.error(origin, format!("'{name}' needs a number or a formula"));
+            }
+            return;
+        }
         if !self.known(Kind::State) {
             return;
         }
@@ -270,6 +318,19 @@ impl Check<'_> {
 
     fn attribute_types(&mut self) {
         let project = self.project;
+        for item in project.items.values() {
+            for (name, (_, origin)) in &item.counters {
+                if project
+                    .items
+                    .values()
+                    .any(|other| other.attrs.contains_key(name))
+                {
+                    let message =
+                        format!("'{name}' is an attribute too: a counter needs a name of its own");
+                    self.error(origin, message);
+                }
+            }
+        }
         let mut seen: IndexMap<&str, (&'static str, &str)> = IndexMap::new();
         for (item_name, item) in &project.items {
             for (attr, (value, origin)) in &item.attrs {
@@ -320,16 +381,16 @@ impl Check<'_> {
     fn node(&mut self, node: &Node) {
         match &node.kind {
             NodeKind::Effect { effects, .. } | NodeKind::End { effects, .. } => {
-                self.effects(effects, Place::Node);
+                self.effects(effects, Place::Node, Scope::NoItem);
             }
             NodeKind::Chance { outcomes, .. } => {
                 for outcome in outcomes.values() {
-                    self.effects(&outcome.effects, Place::Node);
+                    self.effects(&outcome.effects, Place::Node, Scope::NoItem);
                 }
             }
             NodeKind::Choice { options, .. } => {
                 for option in options.values() {
-                    self.effects(&option.effects, Place::Node);
+                    self.effects(&option.effects, Place::Node, Scope::NoItem);
                 }
             }
             NodeKind::Draw {
@@ -356,7 +417,7 @@ impl Check<'_> {
                 if let Some(from) = from {
                     self.collection(from);
                 }
-                self.effects(effects, Place::Pick);
+                self.effects(effects, Place::Pick, Scope::AnyItem);
             }
             NodeKind::Call { graph, next } => {
                 if let Some(graph) = graph {

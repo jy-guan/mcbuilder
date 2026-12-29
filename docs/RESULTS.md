@@ -121,3 +121,8 @@ the `share` of runs that it covers. Each policy also has `states`, the number fo
 collections hold items as the run begins, `start` lists them. An item's ability that is used
 is an event of type `ability`, and a draw from a collection names it in `from`, followed by
 the change to it.
+
+Where items have counters, `start_counters`, `from_counters`, `to_counters` and a draw's
+`counters` give those of each item in the list beside them. A change to a counter is an event
+of type `counter`, which names the `collection`, the copy's `index` in it, counted from 0, the
+`item`, the `counter` and its value `from` and `to`.

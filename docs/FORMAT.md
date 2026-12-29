@@ -46,18 +46,40 @@ Text inside a formula takes single quotes: `"tagged(item, 'crit')"`.
   an item into a full collection is an error, so guard it with an `if`.
   - `start` gives the items it holds at first, as a map from item to number, such as
     `{ jab: 4, block: 4 }`, up to 10,000 in all. If it lasts a `campaign`, only a new player gets them.
-  - A collection can hold several copies of an item. Copies are interchangeable, so taking
-    one takes the first.
+  - A collection can hold several copies of an item. Copies with the same counters are
+    interchangeable, so taking one takes the first.
 - `tables`: named lookups from a number or text key to a number, read as
   `floor_target[floor]`. A missing key is an error.
 
 ## Items file
 
 Each item has optional `tags` (list), `attrs` (number, boolean or text values),
-`modifiers` and `abilities`. An attribute must have the same type on every item that has it.
+`counters`, `modifiers` and `abilities`. An attribute must have the same type on every item that has it.
 
 A modifier has an `event`, an optional `if`, and a `do` list of effects. Inside it,
 `item` is the item that owns the modifier.
+
+Counters are numbers that belong to one copy of an item, each given with its starting
+value. Formulas read them as `item.hits`, and `set` and `add` change them. This charm deals 10
+extra damage on every third attack:
+
+```yaml
+drum:
+  counters: { hits: 0 }
+  modifiers:
+    - event: attack
+      do: [{ add: item.hits, by: 1 }]
+    - event: attack
+      if: "item.hits == 3"
+      do: [{ set: item.hits, to: 0 }, { add: foe, by: -10 }]
+```
+
+- Two copies count separately, and a copy keeps its counters when it moves. One drawn from
+  `items` is new, so its counters are at their starting values.
+- Counters can be changed wherever `item` is available in a `do` list: in the item's own
+  modifiers and abilities, and for the picked item at a `pick` node.
+- An item cannot have a counter and an attribute of the same name. `sum(charms, 'hits')` adds
+  up a counter as it does an attribute.
 
 An ability is what an item does when the player uses it, as when playing a card. Each is
 named, and has an optional `if` and a `do` list, where `item` is the item itself:
@@ -112,6 +134,7 @@ focused:
 |---|---|
 | `{ set: mult, to: "mult * 2" }` | Replace a variable |
 | `{ add: gold, by: 2 }` | Add to a number variable |
+| `{ add: item.hits, by: 1 }`, `{ set: item.hits, to: 0 }` | Change a [counter](#items-file) of the item |
 | `{ emit: strike }` | Raise an event |
 | `{ gain: focused }` | Add one stack of a status |
 | `{ use: play }` | Run the picked item's ability of that name. Only allowed in a `pick` node's `do`, and only once |

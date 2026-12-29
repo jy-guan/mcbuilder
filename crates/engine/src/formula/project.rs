@@ -131,6 +131,9 @@ impl Walk<'_, '_> {
     }
 
     fn stored_in(&self, variable: &Ref) -> Expected {
+        if variable.name.starts_with("item.") {
+            return Expected::Number;
+        }
         self.project
             .variables
             .get(&variable.name)

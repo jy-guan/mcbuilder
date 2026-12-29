@@ -452,6 +452,7 @@ fn a_registered_function_is_known_at_load() {
     let env = Env {
         state: &state,
         item: None,
+        counters: &[],
     };
     assert_eq!(compiled.eval(&env), Ok(7.0));
 }
@@ -637,6 +638,7 @@ fn every_tower_formula_has_its_value() {
                 Scope::AnyItem => Some(offered),
                 Scope::Owner(owner) => Some(*owner),
             },
+            counters: &[],
         };
         let result = compiled.eval(&env).expect(place);
         assert_eq!(compiled.scalar(result), *expected, "{place}");

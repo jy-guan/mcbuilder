@@ -75,12 +75,13 @@ to_the_moon:
 rocket:
   tags: [joker, money]
   attrs: { kind: joker, cost: 6, rarity: uncommon }
+  counters: { pay: 1 }
   modifiers:
     - event: cash_out
       if: "blind == 'boss'"
-      do: [{ add: rocket_pay, by: 2 }]
+      do: [{ add: item.pay, by: 2 }]
     - event: cash_out
-      do: [{ add: payout, by: "rocket_pay" }]
+      do: [{ add: payout, by: "item.pay" }]
 
 bull:
   tags: [joker]
@@ -92,12 +93,13 @@ bull:
 constellation:
   tags: [joker]
   attrs: { kind: joker, cost: 6, rarity: uncommon }
+  counters: { x_mult: 1 }
   modifiers:
     - event: bought
       if: "bought == 'planet'"
-      do: [{ add: constellation_mult, by: 0.1 }]
+      do: [{ add: item.x_mult, by: 0.1 }]
     - event: jokers_scored
-      do: [{ set: mult, to: "mult * constellation_mult" }]
+      do: [{ set: mult, to: "mult * item.x_mult" }]
 
 the_duo:
   tags: [joker, pair, duo]

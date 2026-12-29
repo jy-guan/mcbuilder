@@ -5,9 +5,10 @@ mod common;
 use std::collections::BTreeMap;
 use std::num::{NonZeroU64, NonZeroUsize};
 
+use mcbuilder_engine::formula::State;
 use mcbuilder_engine::model::Scalar;
 use mcbuilder_engine::report::{ExactError, Report, ReportError};
-use mcbuilder_engine::runtime::{Game, Plan, Trace, Unsolved, Value, What};
+use mcbuilder_engine::runtime::{Counters, Game, Plan, Trace, Unsolved, Value, What};
 use mcbuilder_engine::{Registry, load};
 
 use crate::common::{Tower, build, close, coinflip, example, near, plan};
@@ -715,14 +716,29 @@ fn the_solver_reports_how_far_it_got() {
     assert_eq!(calls, [solution.states]);
 }
 
+/// What each collection holds: each copy's item and counters.
+type Held = BTreeMap<String, Vec<(String, Counters)>>;
+
+/// The copies of a list in a trace, whose counters are left out if none has any.
+fn copies(items: &[String], counters: &[Counters]) -> Vec<(String, Counters)> {
+    assert!(counters.is_empty() || counters.len() == items.len());
+    let counters = counters.iter().cloned();
+    let counters = counters.chain(std::iter::repeat_with(Counters::default));
+    items.iter().cloned().zip(counters).collect()
+}
+
 /// The values of the variables and collections after the changes of a trace,
 /// from those a run starts with.
-fn replayed(trace: &Trace) -> (BTreeMap<String, Value>, BTreeMap<String, Vec<String>>) {
+fn replayed(trace: &Trace) -> (BTreeMap<String, Value>, Held) {
     let mut variables = BTreeMap::new();
-    let mut collections: BTreeMap<String, Vec<String>> = trace
+    let mut collections: Held = trace
         .start
         .iter()
-        .map(|(name, items)| (name.clone(), items.clone()))
+        .map(|(name, items)| {
+            let counters = trace.start_counters.get(name);
+            let counters = counters.map_or(&[][..], Vec::as_slice);
+            (name.clone(), copies(items, counters))
+        })
         .collect();
     for entry in trace.steps.iter().flat_map(|step| &step.events) {
         match &entry.what {
@@ -734,21 +750,59 @@ fn replayed(trace: &Trace) -> (BTreeMap<String, Value>, BTreeMap<String, Vec<Str
                 collection,
                 from,
                 to,
+                from_counters,
+                to_counters,
             } => {
-                let held = collections.insert(collection.clone(), to.clone());
-                assert!(held.is_none_or(|held| held == *from), "{collection}");
+                let held = collections.insert(collection.clone(), copies(to, to_counters));
+                let from = copies(from, from_counters);
+                assert!(held.is_none_or(|held| held == from), "{collection}");
+            }
+            What::Counter {
+                collection,
+                index,
+                item,
+                counter,
+                from,
+                to,
+            } => {
+                let (name, counters) = &mut collections.get_mut(collection).unwrap()[*index];
+                assert_eq!(name, item);
+                let mut counters = counters.0.iter_mut();
+                let (_, value) = counters.find(|(name, _)| name == counter).unwrap();
+                assert_eq!(value, from);
+                *value = *to;
             }
             What::Draw {
-                into, kept, items, ..
+                into,
+                kept,
+                items,
+                counters,
+                ..
             } => {
                 let held = collections.entry(into.clone()).or_default();
                 held.truncate(*kept);
-                held.extend_from_slice(items);
+                held.extend(copies(items, counters));
             }
             _ => {}
         }
     }
     (variables, collections)
+}
+
+/// Asserts that following a trace gave what a collection holds.
+#[track_caller]
+fn followed(game: &Game, state: &State, collection: &str, held: &[(String, Counters)]) {
+    let names = game.items(state, collection).unwrap();
+    let counters = game.counters(state, collection).unwrap();
+    let found: Vec<(String, Counters)> = names
+        .zip(counters)
+        .map(|(name, counters)| {
+            let counters = counters.into_iter();
+            let counters = counters.map(|(name, value)| (name.to_string(), value));
+            (name.to_string(), Counters(counters.collect()))
+        })
+        .collect();
+    assert_eq!(found, held, "{collection}");
 }
 
 #[test]
@@ -795,8 +849,7 @@ fn a_trace_is_the_run_that_is_simulated() {
                 assert_eq!(found, value, "run {number}: {variable}");
             }
             for (collection, items) in collections {
-                let found: Vec<&str> = game.items(snapshot.state(), &collection).unwrap().collect();
-                assert_eq!(found, items, "run {number}: {collection}");
+                followed(&game, snapshot.state(), &collection, &items);
             }
         }
     }
@@ -819,10 +872,61 @@ fn a_trace_of_the_deck_can_be_followed() {
             let state = run.snapshot().state();
             let (_, held) = replayed(&trace);
             for name in collections {
-                let found: Vec<&str> = game.items(state, name).unwrap().collect();
-                let followed = held.get(name).cloned().unwrap_or_default();
-                assert_eq!(found, followed, "run {number}: {name}");
+                followed(
+                    &game,
+                    state,
+                    name,
+                    held.get(name).map_or(&[], Vec::as_slice),
+                );
             }
+        }
+    }
+}
+
+/// Copies with counters, changed in place, moved and drawn.
+#[test]
+fn a_trace_follows_each_copy() {
+    let game = small(&[
+        (
+            "state.yaml",
+            "variables:
+  x: { type: number, start: 0 }
+collections:
+  deck: { start: { c: 3 } }
+  hand: {}
+  out: { active: true }
+",
+        ),
+        (
+            "items.yaml",
+            "c:
+  counters: { n: 0 }
+  modifiers: [{ event: tick, if: \"item.n < 9\", do: [{ add: item.n, by: 1 }] }]
+  abilities:
+    play: { do: [{ add: item.n, by: 3 }, { move: item, to: out }, { emit: tick }] }
+",
+        ),
+        ("policies.yaml", "r: { type: random }\n"),
+        (
+            "main.yaml",
+            "  a: { type: chance, draw: { from: deck, into: hand, count: 2, keep: true }, next: b }
+  b: { type: choice, pick: { from: hand }, do: [{ use: play }], next: c, pass: c }
+  c: { type: effect, do: [{ add: x, by: 1 }, { move: all, from: out, to: deck }], next: d }
+  d: { type: check, cases: [{ if: \"x < 6\", next: a }], else: e }
+  e: { type: end }
+",
+        ),
+    ]);
+    let policy = game.policy("r");
+    for number in 0..100 {
+        let trace = game.trace(policy, 4, number, NonZeroU64::MIN);
+        assert_eq!(trace.error, None);
+        let mut run = game.start(policy, 4, number);
+        run.finish().unwrap();
+        let (_, held) = replayed(&trace);
+        for name in ["deck", "hand", "out"] {
+            let held = held.get(name).map_or(&[][..], Vec::as_slice);
+            followed(&game, run.snapshot().state(), name, held);
         }
     }
 }

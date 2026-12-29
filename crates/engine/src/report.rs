@@ -744,7 +744,7 @@ impl Game {
             }
             for (index, recorded) in &mut metrics {
                 let metric = &self.metrics[*index];
-                let env = env(&end.state, None);
+                let env = env(&end.state);
                 let value = |formula: &crate::runtime::Formula| {
                     let value = formula.code.eval(&env);
                     let value = value.map_err(|fault| fault.at(&formula.origin));

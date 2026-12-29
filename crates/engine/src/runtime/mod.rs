@@ -22,6 +22,7 @@ mod solve;
 mod trace;
 
 use std::fmt;
+use std::sync::Arc;
 
 use indexmap::{IndexMap, IndexSet};
 
@@ -30,7 +31,7 @@ pub use self::run::{Record, Run, Snapshot};
 pub(crate) use self::run::{env, problem};
 pub use self::simulate::{Failure, Plan};
 pub use self::solve::{End, Solution, Unsolved};
-pub use self::trace::{Entry, Odds, Step, Trace, Value, What};
+pub use self::trace::{Counters, Entry, Odds, Step, Trace, Value, What};
 use crate::formula::{Compiled, CompiledCall, ItemId, State};
 use crate::model::{Origin, Scalar};
 
@@ -63,6 +64,10 @@ pub struct Game {
     event_depth: u32,
     /// Every item, in the order of [`ItemId`].
     items: Vec<Item>,
+    /// The counters of a new copy of each item, as in [`State::counters`].
+    new_counters: Vec<Vec<f64>>,
+    /// The names of each item's counters, in order.
+    counter_names: Vec<Vec<String>>,
     /// Each ability name, with what each item does under it.
     abilities: IndexMap<String, Vec<Option<Ability>>>,
     /// Each collection's name, in the order of [`State::collections`].
@@ -235,6 +240,8 @@ pub(crate) struct Formula {
 
 enum Effect {
     Change(Change),
+    /// `set` or `add` on a counter of the item.
+    Count(Box<Count>),
     Emit {
         event: usize,
         origin: Origin,
@@ -260,6 +267,29 @@ enum Effect {
     Use {
         ability: usize,
     },
+}
+
+/// `set` or `add` on a counter.
+struct Count {
+    name: String,
+    /// Where each item keeps the counter, if it has it.
+    slots: Arc<[Option<usize>]>,
+    add: bool,
+    value: Formula,
+    origin: Origin,
+}
+
+/// Which copy `item` means while running, which is where its counters are. It
+/// is kept beside the run, so that projects without counters pay little for
+/// it.
+#[derive(Clone, Copy)]
+enum Spot {
+    /// In none of the collections: a copy not yet drawn.
+    New,
+    /// At this place in this collection.
+    At(usize, usize),
+    /// Wherever the picked copy has got to.
+    Picked,
 }
 
 /// `set` or `add`.
@@ -398,6 +428,22 @@ impl Game {
         let held = state.stacks.iter();
         let held = held.filter(move |stack| stack.status == status && !stack.ended);
         Some(held.map(|stack| stack.left))
+    }
+
+    /// The counters of each copy in a collection, in order, each as its names
+    /// and values, or `None` if there is no such collection.
+    pub fn counters<'a>(
+        &'a self,
+        state: &'a State,
+        collection: &str,
+    ) -> Option<impl Iterator<Item = Vec<(&'a str, f64)>> + use<'a>> {
+        let index = self.collections.get_index_of(collection)?;
+        let held = state.collections[index].iter().enumerate();
+        Some(held.map(move |(place, item)| {
+            let names = self.counter_names[item.0].iter().map(String::as_str);
+            let values = state.counters_at(index, place).iter().copied();
+            names.zip(values).collect()
+        }))
     }
 
     /// The policy called `name`, if there is one.

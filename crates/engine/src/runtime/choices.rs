@@ -4,8 +4,8 @@
 //! A random policy leaves the choice open, to be rolled or followed like a
 //! chance. A weighted one takes it here, rolling nothing.
 
-use super::run::{Open, Run, problem};
-use super::{Formula, Game, NodeId, Outcome, Pick, Policy, Scores};
+use super::run::{Open, Place, Run, problem};
+use super::{Formula, Game, NodeId, Outcome, Pick, Policy, Scores, Spot};
 use crate::error::Error;
 use crate::formula::ItemId;
 use crate::model::Origin;
@@ -73,6 +73,7 @@ impl<'g> Run<'g> {
         let mut total = 1.0;
         for index in 0..held {
             let item = self.snapshot.state.collections[choice.from][index];
+            self.spot = Spot::At(choice.from, index);
             let mut available = match &choice.condition {
                 Some(condition) => self.value(condition, Some(item))? != 0.0,
                 None => true,
@@ -98,6 +99,7 @@ impl<'g> Run<'g> {
                 continue;
             }
             let item = self.snapshot.state.collections[choice.from][index];
+            self.spot = Spot::At(choice.from, index);
             let score = self.value(pick, Some(item))?;
             if best.is_none_or(|(_, highest)| score > highest) {
                 best = Some((index, score));
@@ -135,7 +137,11 @@ impl<'g> Run<'g> {
             self.snapshot.node = choice.pass;
             return Ok(());
         };
-        self.place = choice.from;
+        self.place = Place {
+            at: (choice.from, index),
+            home: choice.from,
+        };
+        self.spot = Spot::Picked;
         self.apply(&choice.effects, Some(item), 0)?;
         self.snapshot.node = choice.next;
         Ok(())
@@ -176,17 +182,19 @@ impl<'g> Run<'g> {
         Ok(())
     }
 
-    /// Moves the picked item to the end of a collection. Copies are alike, so
-    /// the first one is taken, and equal states stay equal.
+    /// Moves the picked copy to the end of a collection. Copies with the same
+    /// counters are alike, so the first of them is taken, and equal states stay
+    /// equal.
     pub(super) fn move_picked(
         &mut self,
         item: ItemId,
         to: usize,
         origin: &Origin,
     ) -> Result<(), Error> {
-        let from = self.place;
-        let held = &self.snapshot.state.collections[from];
-        let Some(index) = held.iter().position(|&other| other == item) else {
+        let Place { at, home: from } = self.place;
+        let state = &self.snapshot.state;
+        let counters = state.counters_at(at.0, at.1);
+        let Some(index) = state.first_like(from, item, counters) else {
             let message = format!(
                 "'{}' is no longer in '{}', where it was last put (a 'move: all' took it), \
                  so it cannot be moved",
@@ -198,10 +206,13 @@ impl<'g> Run<'g> {
         if from != to {
             self.fits(to, 1, "guard this with an 'if' on the pick", origin)?;
         }
-        let collections = &mut self.snapshot.state.collections;
-        collections[from].remove(index);
-        collections[to].push(item);
-        self.place = to;
+        let state = &mut self.snapshot.state;
+        state.duplicate(from, index, to);
+        state.remove(from, index);
+        self.place = Place {
+            at: (to, state.collections[to].len() - 1),
+            home: to,
+        };
         Ok(())
     }
 
@@ -218,11 +229,12 @@ impl<'g> Run<'g> {
         if self.log.is_some() {
             self.log_changes();
         }
-        let collections = &mut self.snapshot.state.collections;
-        let mut moved = std::mem::take(&mut collections[from]);
-        collections[to].append(&mut moved);
-        // Put back for the memory it has set aside.
-        collections[from] = moved;
+        // The picked copy is still followed if it is among them.
+        if self.place.at.0 == from {
+            let before = self.snapshot.state.collections[to].len();
+            self.place.at = (to, before + self.place.at.1);
+        }
+        self.snapshot.state.move_all(from, to);
         if self.log.is_some() {
             self.log_changes();
         }

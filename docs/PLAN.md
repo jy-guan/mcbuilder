@@ -4,7 +4,7 @@ mcbuilder is a general tool for modelling games of chance and choice. You author
 a small graph of events. The tool simulates it many times, then shows the results
 as an explorable probability tree and as aggregate statistics.
 
-Status: **milestone 1 in progress. Steps 0 to 8a are done; step 8b is next.**
+Status: **milestone 1 in progress. Steps 0 to 8 are done, with 8a and 8b; step 9 is next.**
 
 ## Principles
 
@@ -148,6 +148,8 @@ To revisit:
   1.7 GB of memory. The default of 5 million states is enough for the other two.
 - Milestone 4: a module cannot check its own fixed numbers when a project is loaded, so
   `radius: -1` or a polygon with two corners is an error only when the node runs.
+- Counters made games that use none of them 2 to 4% slower (up to 7% for the large random
+  game on one thread), more than intended. No single cause was found.
 - A formula cannot ask for one particular item, so each combo needs a tag. This needs a
   second, unrelated example before the format changes.
 

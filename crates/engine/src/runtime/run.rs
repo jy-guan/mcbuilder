@@ -4,7 +4,7 @@ use std::mem::size_of;
 
 use super::random::{Dice, Stream};
 use super::trace::Log;
-use super::{Action, Draw, Effect, Formula, Game, NodeId, Outcome, Pick, PolicyId, Return};
+use super::{Action, Draw, Effect, Formula, Game, NodeId, Outcome, Pick, PolicyId, Return, Spot};
 use crate::error::Error;
 use crate::formula::{Env, ItemId, State};
 use crate::model::Origin;
@@ -96,6 +96,16 @@ pub struct Record {
 /// At least the size of a cache line, in bytes.
 const LINE: usize = 128;
 
+/// Where the picked copy is, followed as it moves.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Place {
+    /// The collection it is in, and its position there.
+    pub at: (usize, usize),
+    /// The collection it was last put in by name, which is where `move: item`
+    /// looks for it.
+    pub home: usize,
+}
+
 /// A run in progress.
 pub struct Run<'g> {
     pub(super) game: &'g Game,
@@ -108,8 +118,10 @@ pub struct Run<'g> {
     pub(super) counted: Vec<usize>,
     /// Room for the stacks shown to a stacking module.
     pub(super) views: Vec<StackView>,
-    /// The collection that the picked item was last put in.
-    pub(super) place: usize,
+    /// Where the picked copy is.
+    pub(super) place: Place,
+    /// The copy that `item` means, set wherever it is given a meaning.
+    pub(super) spot: Spot,
     /// Room for the entries of a chance module.
     pub(super) values: Vec<f64>,
     /// What the metrics have recorded in this run.
@@ -160,7 +172,8 @@ impl Game {
             dice: Dice::Unused,
             counted: Vec::new(),
             views: Vec::new(),
-            place: 0,
+            place: Place::default(),
+            spot: Spot::New,
             values: Vec::new(),
             records: Vec::new(),
             recording: true,
@@ -197,6 +210,7 @@ impl<'g> Run<'g> {
         spare(&mut snapshot.state.variables);
         spare(&mut snapshot.state.collections);
         snapshot.state.collections.iter_mut().for_each(spare);
+        snapshot.state.counters.iter_mut().for_each(spare);
         spare(&mut snapshot.state.stacks);
         spare(&mut snapshot.calls);
         spare(&mut snapshot.visits);
@@ -218,6 +232,9 @@ impl<'g> Run<'g> {
             .state
             .collections
             .clone_from(&game.start.collections);
+        if game.start.stride > 0 {
+            snapshot.state.counters.clone_from(&game.start.counters);
+        }
         snapshot.state.stacks.clone_from(&game.start.stacks);
         self.rewind();
     }
@@ -238,6 +255,12 @@ impl<'g> Run<'g> {
         }
         let collections = state.collections.iter_mut().zip(&game.start.collections);
         for ((held, start), &lasting) in collections.zip(&game.lasting_collections) {
+            if !lasting {
+                held.clone_from(start);
+            }
+        }
+        let counters = state.counters.iter_mut().zip(&game.start.counters);
+        for ((held, start), &lasting) in counters.zip(&game.lasting_collections) {
             if !lasting {
                 held.clone_from(start);
             }
@@ -336,7 +359,10 @@ impl<'g> Run<'g> {
             }
             let picked = pick(&self.weights, total, stream.next_f64());
             self.weights[picked] = 0.0;
-            self.snapshot.state.collections[draw.into].push(ItemId(picked));
+            let counters = &self.game.new_counters[picked];
+            self.snapshot
+                .state
+                .push(draw.into, ItemId(picked), counters);
         }
         self.snapshot.node = draw.next;
     }
@@ -352,14 +378,14 @@ impl<'g> Run<'g> {
             }
             let picked = pick(&self.weights, total, stream.next_f64());
             self.weights[picked] = 0.0;
-            let item = self.snapshot.state.collections[from][picked];
-            self.snapshot.state.collections[draw.into].push(item);
+            self.snapshot.state.duplicate(from, picked, draw.into);
         }
         // Taken out afterwards, so that `weights` keeps matching the places.
-        let collections = &mut self.snapshot.state.collections;
-        for index in kept..collections[draw.into].len() {
-            let item = collections[draw.into][index];
-            take_first(&mut collections[from], item);
+        let state = &mut self.snapshot.state;
+        for index in kept..state.collections[draw.into].len() {
+            let item = state.collections[draw.into][index];
+            let found = state.first_like(from, item, state.counters_at(draw.into, index));
+            state.remove(from, found.expect("a copy of the item"));
         }
         self.snapshot.node = draw.next;
     }
@@ -474,10 +500,36 @@ impl<'g> Run<'g> {
         Ok(self.snapshot.node)
     }
 
+    /// What a formula reads now, where `item` means `item`.
+    #[inline(always)]
+    pub(super) fn env(&self, item: Option<ItemId>) -> Env<'_> {
+        let state = &self.snapshot.state;
+        let counters = match item {
+            Some(item) if state.stride > 0 => self.counters_of(item),
+            _ => &[],
+        };
+        Env {
+            state,
+            item,
+            counters,
+        }
+    }
+
+    /// The counters of the copy of `item` that is meant.
+    #[inline(never)]
+    fn counters_of(&self, item: ItemId) -> &[f64] {
+        let (collection, index) = match self.spot {
+            Spot::New => return &self.game.new_counters[item.0],
+            Spot::At(collection, index) => (collection, index),
+            Spot::Picked => self.place.at,
+        };
+        self.snapshot.state.counters_at(collection, index)
+    }
+
     /// The value of a formula now, where `item` means `item`.
     #[inline(always)]
     pub(super) fn value(&self, formula: &Formula, item: Option<ItemId>) -> Result<f64, Error> {
-        let value = formula.code.eval(&env(&self.snapshot.state, item));
+        let value = formula.code.eval(&self.env(item));
         value.map_err(|fault| fault.at(&formula.origin))
     }
 
@@ -556,7 +608,7 @@ impl<'g> Run<'g> {
             None => false,
         };
         if !keep {
-            self.snapshot.state.collections[draw.into].clear();
+            self.snapshot.state.clear(draw.into);
         }
         self.weights.clear();
         let mut total = 0.0;
@@ -574,6 +626,10 @@ impl<'g> Run<'g> {
             let weight = match &draw.weight {
                 _ if excluded => 0.0,
                 Some(formula) => {
+                    self.spot = match draw.from {
+                        Some(from) => Spot::At(from, candidate),
+                        None => Spot::New,
+                    };
                     let weight = self.value(formula, Some(item))?;
                     if weight < 0.0 {
                         let name = &self.game.items[item.0].name;
@@ -603,16 +659,13 @@ impl<'g> Run<'g> {
     }
 }
 
-/// Removes the first copy of an item, which must be there.
-pub(super) fn take_first(held: &mut Vec<ItemId>, item: ItemId) -> usize {
-    let index = held.iter().position(|&other| other == item);
-    let index = index.expect("a copy of the item");
-    held.remove(index);
-    index
-}
-
-pub(crate) fn env(state: &State, item: Option<ItemId>) -> Env<'_> {
-    Env { state, item }
+/// What a formula with no `item` reads.
+pub(crate) fn env(state: &State) -> Env<'_> {
+    Env {
+        state,
+        item: None,
+        counters: &[],
+    }
 }
 
 /// A problem found while running.

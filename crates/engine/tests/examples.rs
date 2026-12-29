@@ -138,6 +138,11 @@ fn schemas_offer_the_names_of_items_and_abilities() {
         assert!(!passes(&loaded, file, &text), "{to:?} passed");
     };
     fails("state.yaml", "jab: 4", "jap: 4");
+    fails("items.yaml", "add: item.hits", "add: item.hit");
+    fails("items.yaml", "set: item.hits", "set: item.cost");
+    fails("items.yaml", "hits: 0 }", "hits: none }");
+    fails("items.yaml", "add: block, by: 5", "add: item.block, by: 5");
+    fails("graphs/fight.yaml", "add: turn", "add: item.hits");
     fails("state.yaml", "jab: 4", "jab: 0");
     fails("state.yaml", "  spent:", "  items:");
     let fight = "graphs/fight.yaml";

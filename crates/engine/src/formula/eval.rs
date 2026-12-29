@@ -24,6 +24,118 @@ pub struct State {
     pub collections: Vec<Vec<ItemId>>,
     /// The stacks of every status, in the order they were gained.
     pub stacks: Vec<Stack>,
+    /// The counters of every copy: for each collection, [`State::stride`]
+    /// numbers for each item in it, in the order of its counters and padded
+    /// with zeros. Empty if no item has counters.
+    pub counters: Vec<Vec<f64>>,
+    /// The most counters that an item has.
+    pub stride: usize,
+}
+
+/// Changes to collections, which keep each copy's counters beside it.
+impl State {
+    /// The counters of the copy at `index` of a collection, or none if no item
+    /// has counters.
+    #[inline(always)]
+    pub(crate) fn counters_at(&self, collection: usize, index: usize) -> &[f64] {
+        let stride = self.stride;
+        let held = self.counters.get(collection);
+        let found = held.and_then(|held| held.get(index * stride..(index + 1) * stride));
+        found.unwrap_or_default()
+    }
+
+    /// Adds a copy with these counters to the end of a collection.
+    #[inline(always)]
+    pub(crate) fn push(&mut self, collection: usize, item: ItemId, counters: &[f64]) {
+        self.collections[collection].push(item);
+        if self.stride > 0 {
+            self.counters[collection].extend_from_slice(counters);
+        }
+    }
+
+    /// Puts a copy, with its counters, at `index` of a collection.
+    pub(crate) fn insert(
+        &mut self,
+        collection: usize,
+        index: usize,
+        item: ItemId,
+        counters: &[f64],
+    ) {
+        self.collections[collection].insert(index, item);
+        if self.stride > 0 {
+            let at = index * self.stride;
+            self.counters[collection].splice(at..at, counters.iter().copied());
+        }
+    }
+
+    /// Takes the copy at `index` out of a collection.
+    #[inline(always)]
+    pub(crate) fn remove(&mut self, collection: usize, index: usize) {
+        self.collections[collection].remove(index);
+        if self.stride > 0 {
+            let at = index * self.stride;
+            self.counters[collection].drain(at..at + self.stride);
+        }
+    }
+
+    /// Adds a copy of the one at `index` of `from` to the end of `to`.
+    #[inline(always)]
+    pub(crate) fn duplicate(&mut self, from: usize, index: usize, to: usize) {
+        let item = self.collections[from][index];
+        self.collections[to].push(item);
+        if self.stride > 0 {
+            for slot in index * self.stride..(index + 1) * self.stride {
+                let value = self.counters[from][slot];
+                self.counters[to].push(value);
+            }
+        }
+    }
+
+    /// The first copy of an item with these counters. Such copies are alike, so
+    /// taking the first of them keeps equal states equal.
+    #[inline(always)]
+    pub(crate) fn first_like(
+        &self,
+        collection: usize,
+        item: ItemId,
+        counters: &[f64],
+    ) -> Option<usize> {
+        // Without counters every copy of an item is alike.
+        if self.stride == 0 {
+            let mut held = self.collections[collection].iter();
+            return held.position(|&other| other == item);
+        }
+        self.first_counted(collection, item, counters)
+    }
+
+    #[inline(never)]
+    fn first_counted(&self, collection: usize, item: ItemId, counters: &[f64]) -> Option<usize> {
+        let held = self.collections[collection].iter().enumerate();
+        held.filter(|&(_, &other)| other == item)
+            .map(|(index, _)| index)
+            .find(|&index| self.counters_at(collection, index) == counters)
+    }
+
+    pub(crate) fn clear(&mut self, collection: usize) {
+        self.collections[collection].clear();
+        if self.stride > 0 {
+            self.counters[collection].clear();
+        }
+    }
+
+    /// Moves everything in `from` to the end of `to`.
+    pub(crate) fn move_all(&mut self, from: usize, to: usize) {
+        fn append<T>(all: &mut [Vec<T>], from: usize, to: usize) {
+            let mut moved = std::mem::take(&mut all[from]);
+            all[to].append(&mut moved);
+            // Put back for the memory it has set aside.
+            all[from] = moved;
+        }
+        append(&mut self.collections, from, to);
+        if self.stride > 0 {
+            append(&mut self.counters, from, to);
+        }
+    }
 }
 
 /// One stack of a status.
@@ -45,6 +157,8 @@ pub struct Env<'a> {
     pub state: &'a State,
     /// The item that `item` means, where there is one.
     pub item: Option<ItemId>,
+    /// The counters of that copy of it, in the order of its counters.
+    pub counters: &'a [f64],
 }
 
 /// Why a formula has no value, such as a division by zero.

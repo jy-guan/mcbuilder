@@ -122,6 +122,25 @@ impl fmt::Debug for Compiled {
     }
 }
 
+/// Where each item keeps the counter called `name` among its counters.
+pub(crate) fn counter_slots(project: &Project, name: &str) -> Arc<[Option<usize>]> {
+    let items = project.items.values();
+    items.map(|item| item.counters.get_index_of(name)).collect()
+}
+
+/// The counters of a new copy of each item, all padded to the same length.
+pub(crate) fn new_counters(project: &Project) -> Vec<Vec<f64>> {
+    let items = project.items.values();
+    let stride = items.clone().map(|item| item.counters.len()).max();
+    items
+        .map(|item| {
+            let mut counters: Vec<f64> = item.counters.values().map(|&(start, _)| start).collect();
+            counters.resize(stride.unwrap_or(0), 0.0);
+            counters
+        })
+        .collect()
+}
+
 /// Compiles the formulas of one project.
 pub struct Compiler<'a> {
     project: &'a Project,
@@ -134,6 +153,8 @@ pub struct Compiler<'a> {
     /// Which items have each tag.
     tags: IndexMap<&'a str, Arc<[bool]>>,
     attributes: IndexMap<&'a str, Attribute>,
+    /// For each counter name, where each item keeps it among its counters.
+    counters: IndexMap<&'a str, Arc<[Option<usize>]>>,
     item_names: Arc<[String]>,
     tables: HashMap<&'a str, Arc<Lookup>>,
 }
@@ -152,6 +173,12 @@ impl<'a> Compiler<'a> {
             texts: IndexSet::new(),
             tags: IndexMap::new(),
             attributes: IndexMap::new(),
+            counters: project
+                .items
+                .values()
+                .flat_map(|item| item.counters.keys())
+                .map(|name| (name.as_str(), counter_slots(project, name)))
+                .collect(),
             item_names: project.items.keys().cloned().collect(),
             tables: HashMap::new(),
         };
@@ -249,7 +276,8 @@ impl<'a> Compiler<'a> {
         self.texts.iter().map(|text| &**text)
     }
 
-    /// The state a run starts in: the `start` of each variable and collection.
+    /// The state a run starts in: the `start` of each variable and collection,
+    /// with each copy's counters at their starting values.
     pub fn start_state(&mut self) -> State {
         let project = self.project;
         let variables = project
@@ -262,21 +290,35 @@ impl<'a> Compiler<'a> {
                 None => 0.0,
             })
             .collect();
+        // Unknown names are reported when the project is loaded.
+        let collections: Vec<Vec<ItemId>> = project
+            .collections
+            .values()
+            .map(|collection| {
+                let held = collection.start.iter().filter_map(|(item, number)| {
+                    let id = ItemId(project.items.get_index_of(&item.name)?);
+                    Some(std::iter::repeat_n(id, *number as usize))
+                });
+                held.flatten().collect()
+            })
+            .collect();
+        let new = new_counters(project);
+        let stride = new.first().map_or(0, Vec::len);
+        let counters = if stride == 0 {
+            Vec::new()
+        } else {
+            let of = |held: &Vec<ItemId>| {
+                let counters = held.iter().flat_map(|item| &new[item.0]);
+                counters.copied().collect()
+            };
+            collections.iter().map(of).collect()
+        };
         State {
             variables,
-            // Unknown names are reported when the project is loaded.
-            collections: project
-                .collections
-                .values()
-                .map(|collection| {
-                    let held = collection.start.iter().filter_map(|(item, number)| {
-                        let id = ItemId(project.items.get_index_of(&item.name)?);
-                        Some(std::iter::repeat_n(id, *number as usize))
-                    });
-                    held.flatten().collect()
-                })
-                .collect(),
+            collections,
             stacks: Vec::new(),
+            counters,
+            stride,
         }
     }
 

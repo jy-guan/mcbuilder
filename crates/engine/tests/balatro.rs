@@ -292,7 +292,8 @@ fn each_joker_changes_the_score_of_a_fitting_hand_only() {
         (
             "constellation",
             "pair",
-            "{ set: constellation_mult, to: 1.2 }",
+            // Two planets bought after it.
+            "{ set: bought, to: \"'planet'\" }, { emit: bought }, { emit: bought }",
             76.0,
         ),
         ("the_duo", "pair", "", 128.0), // 32 x 4
@@ -356,7 +357,11 @@ fn constellation_grows_with_each_planet_bought_after_it() {
         BUYER,
     );
     let end = end(&game, game.policy("tester"), 1, 0);
-    let mult = number(&game, end.state(), "constellation_mult");
+    let owned = game.counters(end.state(), "owned").unwrap();
+    let owned: Vec<Vec<(&str, f64)>> = owned.collect();
+    let [("x_mult", mult)] = owned[1][..] else {
+        panic!("{owned:?}");
+    };
     assert!((mult - 1.2).abs() < 1e-12, "{mult}");
     assert_eq!(
         held(&game, end.state(), "owned"),

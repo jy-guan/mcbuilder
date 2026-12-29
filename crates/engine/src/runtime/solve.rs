@@ -12,7 +12,7 @@ use std::mem;
 use indexmap::IndexMap;
 
 use super::random::Dice;
-use super::run::{Open, Run, Snapshot, take_first};
+use super::run::{Open, Run, Snapshot};
 use super::{Draw, Game, NodeId};
 use crate::error::Error;
 use crate::formula::{ItemId, State};
@@ -108,6 +108,7 @@ impl PartialEq for Position {
             && self.bits().eq(other.bits())
             && self.0.state.collections == other.0.state.collections
             && self.0.state.stacks == other.0.state.stacks
+            && self.0.state.counters == other.0.state.counters
     }
 }
 
@@ -120,6 +121,9 @@ impl Hash for Position {
         self.bits().for_each(|bits| bits.hash(hasher));
         self.0.state.collections.hash(hasher);
         self.0.state.stacks.hash(hasher);
+        // How many there are follows from the collections.
+        let counters = self.0.state.counters.iter().flatten();
+        counters.for_each(|value| value.to_bits().hash(hasher));
     }
 }
 
@@ -206,7 +210,7 @@ impl Search<'_> {
                 }
                 match draw.from {
                     Some(from) => {
-                        let mut pile = alike(&snapshot.state.collections[from], &weights);
+                        let mut pile = alike(&snapshot.state, from, &weights);
                         self.draws_from(draw, from, &mut snapshot, &mut pile, room, chance)
                     }
                     None => self.draws(draw, &mut snapshot, &mut weights, room, chance),
@@ -236,9 +240,11 @@ impl Search<'_> {
                 continue;
             }
             weights[item] = 0.0;
-            snapshot.state.collections[draw.into].push(ItemId(item));
+            let counters = &self.game.new_counters[item];
+            let place = snapshot.state.collections[draw.into].len();
+            snapshot.state.push(draw.into, ItemId(item), counters);
             self.draws(draw, snapshot, weights, left - 1, share)?;
-            snapshot.state.collections[draw.into].pop();
+            snapshot.state.remove(draw.into, place);
             weights[item] = weight;
         }
         Ok(())
@@ -266,34 +272,45 @@ impl Search<'_> {
                 continue;
             }
             let item = pile[index].item;
+            let counters = pile[index].counters.clone();
             pile[index].left -= 1;
-            let place = take_first(&mut snapshot.state.collections[from], item);
-            snapshot.state.collections[draw.into].push(item);
+            let found = snapshot.state.first_like(from, item, &counters);
+            let place = found.expect("a copy of the item");
+            snapshot.state.remove(from, place);
+            let drawn = snapshot.state.collections[draw.into].len();
+            snapshot.state.push(draw.into, item, &counters);
             self.draws_from(draw, from, snapshot, pile, left - 1, share)?;
-            snapshot.state.collections[draw.into].pop();
-            snapshot.state.collections[from].insert(place, item);
+            snapshot.state.remove(draw.into, drawn);
+            snapshot.state.insert(from, place, item, &counters);
             pile[index].left += 1;
         }
         Ok(())
     }
 }
 
-/// The copies of one item in a collection being drawn from.
+/// The copies of one item, with the same counters, in a collection being drawn
+/// from.
 struct Copies {
     item: ItemId,
+    counters: Vec<f64>,
     /// The weight of each.
     weight: f64,
     left: u32,
 }
 
-/// Groups what a collection holds by item, in order of first appearance.
-fn alike(held: &[ItemId], weights: &[f64]) -> Vec<Copies> {
+/// Groups what a collection holds into alike copies, in order of first
+/// appearance.
+fn alike(state: &State, from: usize, weights: &[f64]) -> Vec<Copies> {
     let mut pile: Vec<Copies> = Vec::new();
-    for (&item, &weight) in held.iter().zip(weights) {
-        match pile.iter_mut().find(|copies| copies.item == item) {
+    let held = state.collections[from].iter().enumerate();
+    for ((index, &item), &weight) in held.zip(weights) {
+        let counters = state.counters_at(from, index);
+        let same = |copies: &&mut Copies| copies.item == item && copies.counters == counters;
+        match pile.iter_mut().find(same) {
             Some(copies) => copies.left += 1,
             None => pile.push(Copies {
                 item,
+                counters: counters.to_vec(),
                 weight,
                 left: 1,
             }),

@@ -11,7 +11,7 @@ use indexmap::IndexMap;
 use serde::{Serialize, Serializer};
 
 use super::run::{Record, Run};
-use super::{Action, Draw, Formula, Game, Kind, NodeId, Pick, PolicyId};
+use super::{Action, Draw, Formula, Game, Kind, NodeId, Pick, PolicyId, Spot};
 use crate::error::Error;
 use crate::formula::{ItemId, State, Type};
 
@@ -30,6 +30,9 @@ pub struct Trace {
     /// changes to them cannot be followed.
     #[serde(skip_serializing_if = "IndexMap::is_empty", serialize_with = "by_name")]
     pub start: IndexMap<String, Vec<String>>,
+    /// The counters of those items, for the collections where some have any.
+    #[serde(skip_serializing_if = "IndexMap::is_empty", serialize_with = "by_name")]
+    pub start_counters: IndexMap<String, Vec<Counters>>,
     pub steps: Vec<Step>,
     /// The `end` node reached, unless the run failed.
     pub end: Option<String>,
@@ -47,11 +50,21 @@ fn message<S: Serializer>(error: &Option<Error>, serializer: S) -> Result<S::Ok,
 }
 
 // `indexmap` is built without its own serde support.
-fn by_name<S: Serializer>(
-    map: &IndexMap<String, Vec<String>>,
+fn by_name<T: Serialize, S: Serializer>(
+    map: &IndexMap<String, T>,
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
     serializer.collect_map(map)
+}
+
+/// The counters of one copy of an item: each name and value, in order.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Counters(pub Vec<(String, f64)>);
+
+impl Serialize for Counters {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_map(self.0.iter().map(|(name, value)| (name, value)))
+    }
 }
 
 /// One node run.
@@ -90,6 +103,9 @@ pub enum What {
         into: String,
         kept: usize,
         items: Vec<String>,
+        /// The counters of each of `items`; left out if none has any.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        counters: Vec<Counters>,
     },
     /// An event was raised. What follows at a greater depth happens in it.
     Event { event: String },
@@ -111,6 +127,22 @@ pub enum What {
         collection: String,
         from: Vec<String>,
         to: Vec<String>,
+        /// The counters of each of `from`; left out if none has any.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        from_counters: Vec<Counters>,
+        /// The same for `to`.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        to_counters: Vec<Counters>,
+    },
+    /// A counter of the copy at `index` of a collection, counted from 0,
+    /// changed.
+    Counter {
+        collection: String,
+        index: usize,
+        item: String,
+        counter: String,
+        from: f64,
+        to: f64,
     },
     /// A stack was gained, lasting this many events.
     Gained { status: String, left: u32 },
@@ -204,11 +236,13 @@ impl Run<'_> {
         }
         for (index, name) in game.collections.iter().enumerate() {
             let (from, to) = (&log.last.collections[index], &state.collections[index]);
-            if from != to {
+            if from != to || log.last.counters.get(index) != state.counters.get(index) {
                 let what = What::Collection {
                     collection: name.clone(),
                     from: names(game, from),
                     to: names(game, to),
+                    from_counters: counters(game, &log.last, index, 0),
+                    to_counters: counters(game, state, index, 0),
                 };
                 log.push(what);
             }
@@ -303,6 +337,31 @@ impl Run<'_> {
         self.log_enter(what);
     }
 
+    /// A counter at `slot` of those of a collection has changed, and all
+    /// before it has been logged.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn log_counter(
+        &mut self,
+        (collection, index): (usize, usize),
+        item: ItemId,
+        counter: &str,
+        slot: usize,
+    ) {
+        let game = self.game;
+        let after = self.snapshot.state.counters[collection][slot];
+        let Some(log) = &mut self.log else { return };
+        let before = std::mem::replace(&mut log.last.counters[collection][slot], after);
+        log.push(What::Counter {
+            collection: game.collections[collection].clone(),
+            index,
+            item: game.item(item).name().to_string(),
+            counter: counter.to_string(),
+            from: before,
+            to: after,
+        });
+    }
+
     /// Before ended stacks are removed.
     #[cold]
     #[inline(never)]
@@ -331,15 +390,20 @@ impl Run<'_> {
     #[inline(never)]
     pub(super) fn log_draw(&mut self, draw: &Draw, kept: usize) {
         let (game, into) = (self.game, draw.into);
-        let held = &self.snapshot.state.collections[into];
+        let state = &self.snapshot.state;
+        let held = &state.collections[into];
         let Some(log) = &mut self.log else { return };
         log.push(What::Draw {
             from: draw.from.map(|from| game.collections[from].clone()),
             into: game.collections[into].clone(),
             kept,
             items: names(game, &held[kept..]),
+            counters: counters(game, state, into, kept),
         });
         log.last.collections[into].clone_from(held);
+        if state.stride > 0 {
+            log.last.counters[into].clone_from(&state.counters[into]);
+        }
         // What was taken out of the collection drawn from.
         self.log_changes();
     }
@@ -435,7 +499,10 @@ impl Run<'_> {
         for (index, name) in offered.into_iter().enumerate() {
             let available = self.weights[index] > 0.0;
             let score = match held.get(index) {
-                Some(&item) if available => Some(self.value(pick, Some(item))?),
+                Some(&item) if available => {
+                    self.spot = Spot::At(choice.from, index);
+                    Some(self.value(pick, Some(item))?)
+                }
                 Some(_) => None,
                 None => Some(self.value(pass, None)?),
             };
@@ -454,6 +521,25 @@ impl Run<'_> {
 fn names(game: &Game, items: &[ItemId]) -> Vec<String> {
     let names = items.iter().map(|&item| game.item(item).name().to_string());
     names.collect()
+}
+
+/// The counters of the copies in a collection from place `first` on; none if
+/// none of them has any.
+fn counters(game: &Game, state: &State, collection: usize, first: usize) -> Vec<Counters> {
+    let held = &state.collections[collection];
+    let counted = |item: &ItemId| !game.counter_names[item.0].is_empty();
+    if !held[first..].iter().any(counted) {
+        return Vec::new();
+    }
+    held.iter()
+        .enumerate()
+        .skip(first)
+        .map(|(place, item)| {
+            let names = game.counter_names[item.0].iter().cloned();
+            let values = state.counters_at(collection, place).iter().copied();
+            Counters(names.zip(values).collect())
+        })
+        .collect()
 }
 
 fn status_name(game: &Game, status: usize) -> String {
@@ -485,7 +571,15 @@ impl Game {
             depth: 0,
             last: traced.snapshot.state.clone(),
         }));
-        let held = traced.snapshot.state.collections.iter();
+        let state = &traced.snapshot.state;
+        let start_counters = self
+            .collections
+            .iter()
+            .enumerate()
+            .map(|(index, name)| (name.clone(), counters(self, state, index, 0)))
+            .filter(|(_, counters)| !counters.is_empty())
+            .collect();
+        let held = state.collections.iter();
         let start = self
             .collections
             .iter()
@@ -519,6 +613,7 @@ impl Game {
             run,
             campaign: campaign.get(),
             start,
+            start_counters,
             steps,
             end: end.map(|end| self.name(end).1.to_string()),
             outcome: end.and_then(|end| self.outcome(end)).map(str::to_string),

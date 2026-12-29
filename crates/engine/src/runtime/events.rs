@@ -1,8 +1,8 @@
 //! Events, the stacks of statuses, and calls of modules.
 
 use super::random::Dice;
-use super::run::{Run, Snapshot, env, problem};
-use super::{Effect, Game, Kind, ModuleChance, Reaction};
+use super::run::{Run, Snapshot, problem};
+use super::{Count, Effect, Game, Kind, ModuleChance, Reaction, Spot};
 use crate::error::Error;
 use crate::formula::{CompiledCall, ItemId, Stack};
 use crate::model::{Origin, Scalar};
@@ -32,6 +32,7 @@ impl<'g> Run<'g> {
                 let item = item.expect("only a picked item is used");
                 self.use_ability(*ability, item, depth)
             }
+            Effect::Count(count) => self.count(count, item.expect("a counter has an item")),
         }
     }
 
@@ -54,15 +55,20 @@ impl<'g> Run<'g> {
         }
 
         if !reactions.items.is_empty() {
+            // What `item` meant to whatever raised the event.
+            let outer = self.spot;
             for &collection in &game.active {
                 // No effect of a reaction moves items.
                 for index in 0..self.snapshot.state.collections[collection].len() {
                     let item = self.snapshot.state.collections[collection][index];
                     for reaction in &reactions.items[item.0] {
+                        // Set each time, as a reaction may raise events too.
+                        self.spot = Spot::At(collection, index);
                         self.react(reaction, Some(item), None, depth)?;
                     }
                 }
             }
+            self.spot = outer;
         }
         if !reactions.statuses.is_empty() {
             for index in 0..held {
@@ -119,6 +125,40 @@ impl<'g> Run<'g> {
         self.apply(&reaction.effects, item, depth)?;
         if self.log.is_some() {
             self.log_leave();
+        }
+        Ok(())
+    }
+
+    /// Changes a counter of the copy that `item` means.
+    fn count(&mut self, count: &Count, item: ItemId) -> Result<(), Error> {
+        let Some(slot) = count.slots[item.0] else {
+            let item = self.game.item(item).name();
+            let message = format!("item '{item}' has no counter '{}'", count.name);
+            return Err(problem(&count.origin, message));
+        };
+        let value = self.value(&count.value, Some(item))?;
+        let (collection, index) = match self.spot {
+            Spot::At(collection, index) => (collection, index),
+            Spot::Picked => self.place.at,
+            Spot::New => unreachable!("a copy not yet drawn has no effects"),
+        };
+        // The changes before this one, so that they are logged first.
+        if self.log.is_some() {
+            self.log_changes();
+        }
+        let state = &mut self.snapshot.state;
+        let at = index * state.stride + slot;
+        let stored = &mut state.counters[collection][at];
+        let before = *stored;
+        let after = if count.add { before + value } else { value };
+        if !after.is_finite() {
+            let origin = &count.value.origin;
+            return Err(problem(origin, "the result is too large to represent"));
+        }
+        // Never -0, as for variables.
+        *stored = after + 0.0;
+        if self.log.is_some() {
+            self.log_counter((collection, index), item, &count.name, at);
         }
         Ok(())
     }
@@ -205,7 +245,7 @@ impl<'g> Run<'g> {
         item: Option<ItemId>,
         values: &mut Vec<f64>,
     ) -> Result<(), Error> {
-        let env = env(&self.snapshot.state, item);
+        let env = self.env(item);
         values.clear();
         for leaf in &call.leaves {
             let value = leaf.value.eval(&env);

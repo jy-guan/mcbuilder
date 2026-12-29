@@ -284,4 +284,8 @@ fn a_trace_shows_starting_items_abilities_and_piles() {
     let of = |kind: &str| events.iter().find(|event| event["type"] == kind).unwrap();
     assert_eq!(of("draw")["from"], "deck");
     assert_eq!(of("ability")["ability"], "play");
+    assert_eq!(of("counter")["counter"], "hits");
+    assert_eq!(trace["start_counters"]["charms"][1]["hits"], 0.0);
+    assert!(shown.contains("charms: [ring, drum (hits 0)]"), "{shown}");
+    assert!(shown.contains("drum (number 2 in charms): hits 0 -> 1"));
 }

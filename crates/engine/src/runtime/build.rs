@@ -3,12 +3,15 @@
 use indexmap::{IndexMap, IndexSet};
 
 use super::{
-    Ability, Action, Change, Draw, Effect, EndOutcome, Event, Formula, Game, Item, Kind, Metric,
-    ModuleChance, Node, NodeId, Outcome, Pick, Policy, Reaction, Return, Scores, Status, random,
+    Ability, Action, Change, Count, Draw, Effect, EndOutcome, Event, Formula, Game, Item, Kind,
+    Metric, ModuleChance, Node, NodeId, Outcome, Pick, Policy, Reaction, Return, Scores, Status,
+    random,
 };
-use crate::check::{Place, misplaced, outcomes};
+use crate::check::{Place, counter_problem, misplaced, outcomes};
 use crate::error::Error;
-use crate::formula::{CompiledCall, Compiler, Expected, ItemId, Registry, Scope};
+use crate::formula::{
+    CompiledCall, Compiler, Expected, ItemId, Registry, Scope, counter_slots, new_counters,
+};
 use crate::model::{self, CallNext, Lasts, NodeKind, Origin, Project, Ref, Value, VarType};
 use crate::module::Use;
 
@@ -152,6 +155,12 @@ impl<'a> Builder<'a> {
                 limit: project.limits.steps,
                 event_depth: project.limits.event_depth,
                 items,
+                new_counters: new_counters(project),
+                counter_names: project
+                    .items
+                    .values()
+                    .map(|item| item.counters.keys().cloned().collect())
+                    .collect(),
                 abilities: self.abilities,
                 collections: project.collections.keys().cloned().collect(),
                 capacities: project.collections.values().map(|c| c.capacity).collect(),
@@ -930,6 +939,20 @@ impl<'a> Builder<'a> {
                 return Some(Effect::Use { ability: found? });
             }
         };
+        if let Some(name) = variable.name.strip_prefix("item.") {
+            if let Some(message) = counter_problem(self.project, name, scope, true) {
+                self.report(&variable.origin, message);
+                return None;
+            }
+            let value = self.scoped(value, scope, &Expected::Number, origin)?;
+            return Some(Effect::Count(Box::new(Count {
+                name: name.to_string(),
+                slots: counter_slots(self.project, name),
+                add,
+                value,
+                origin: variable.origin.clone(),
+            })));
+        }
         let Some((index, _, target)) = self.project.variables.get_full(&variable.name) else {
             let message = format!("no variable called '{}'", variable.name);
             self.report(&variable.origin, message);

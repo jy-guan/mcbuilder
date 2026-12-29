@@ -407,12 +407,26 @@ impl Check<'_, '_> {
             Scope::Owner(item) => Some(item),
         };
         let project = self.compiler.project;
+        let counter = self.compiler.counters.get(name).cloned();
         if let Some(owner) = owner
             && let Some((owner_name, item)) = project.items.get_index(owner.0)
             && !item.attrs.contains_key(name)
+            && !item.counters.contains_key(name)
         {
-            let hint = suggestion(name, item.attrs.keys().map(String::as_str));
-            return self.fail(format!("'{owner_name}' has no attribute '{name}'{hint}"));
+            let what = if counter.is_some() {
+                "counter"
+            } else {
+                "attribute"
+            };
+            let known = item.attrs.keys().chain(item.counters.keys());
+            let hint = suggestion(name, known.map(String::as_str));
+            return self.fail(format!("'{owner_name}' has no {what} '{name}'{hint}"));
+        }
+        // A name that is both is reported when the project is checked.
+        if let Some(slots) = counter
+            && !self.compiler.attributes.contains_key(name)
+        {
+            return self.counter(name, slots);
         }
         let Some(attribute) = self.compiler.attributes.get(name) else {
             if self.complete(FileKind::Items) {
@@ -444,6 +458,20 @@ impl Check<'_, '_> {
             column.get(index).copied().flatten().ok_or_else(|| {
                 let item = items.get(index).map_or("?", String::as_str);
                 Fault::new(format!("item '{item}' has no attribute '{name}'"))
+            })
+        })
+    }
+
+    fn counter(&mut self, name: &str, slots: Arc<[Option<usize>]>) -> Term {
+        let name = name.to_string();
+        let items = self.compiler.item_names.clone();
+        Term::new(Ty::Number, move |env| {
+            let index = item(env)?;
+            let slot = slots.get(index).copied().flatten();
+            let value = slot.and_then(|slot| env.counters.get(slot));
+            value.copied().ok_or_else(|| {
+                let item = items.get(index).map_or("?", String::as_str);
+                Fault::new(format!("item '{item}' has no counter '{name}'"))
             })
         })
     }
@@ -643,6 +671,23 @@ impl Check<'_, '_> {
             return Term::unknown();
         }
         let collection = self.collection("sum", &arguments[0]);
+        if let Expr::Text(name) = &arguments[1]
+            && !self.compiler.attributes.contains_key(name.as_str())
+            && let Some(slots) = self.compiler.counters.get(name.as_str()).cloned()
+        {
+            return match collection {
+                Some(index) => Term::new(Ty::Number, move |env| {
+                    let items = env.state.collections[index].iter().enumerate();
+                    // Items without the counter count as 0.
+                    let values = items.filter_map(|(place, item)| {
+                        let slot = slots.get(item.0).copied().flatten()?;
+                        env.state.counters_at(index, place).get(slot)
+                    });
+                    finite(values.fold(0.0, |total, value| total + value))
+                }),
+                None => Term::unusable(Ty::Number),
+            };
+        }
         let column = self.summed(&arguments[1]);
         match (collection, column) {
             (Some(index), Some(column)) => Term::new(Ty::Number, move |env| {

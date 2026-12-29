@@ -8,7 +8,8 @@ use crate::yaml::Yaml;
 
 pub(super) fn item(reader: &mut Reader, at: &At) -> Item {
     let mut item = Item::default();
-    let Some(fields) = reader.fields(at, &["tags", "attrs", "modifiers", "abilities"]) else {
+    let Some(fields) = reader.fields(at, &["tags", "attrs", "counters", "modifiers", "abilities"])
+    else {
         return item;
     };
     if let Some(at) = fields.get("tags") {
@@ -30,6 +31,17 @@ pub(super) fn item(reader: &mut Reader, at: &At) -> Item {
             }
         }
         item.attrs = attrs;
+    }
+    if let Some(at) = fields.get("counters") {
+        for (name, at) in reader.names(&at) {
+            match at.node.value {
+                // Adding 0 turns -0 into 0, as for every stored number.
+                Yaml::Number(n) if n.is_finite() => {
+                    item.counters.insert(name, (n + 0.0, at.origin()));
+                }
+                _ => reader.expected(&at, "a number"),
+            }
+        }
     }
     if let Some(at) = fields.get("modifiers") {
         item.modifiers = modifiers(reader, &at);

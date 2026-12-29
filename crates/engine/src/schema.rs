@@ -96,6 +96,8 @@ struct Names<'a> {
     collections: Vec<&'a str>,
     variables: Vec<&'a str>,
     numbers: Vec<&'a str>,
+    /// The counters of all items, as effects name them.
+    counters: Vec<String>,
     graphs: Vec<&'a str>,
     items: Vec<&'a str>,
     /// The ability names of all items.
@@ -116,6 +118,12 @@ impl<'a> Names<'a> {
             collections: usable(project.collections.keys()),
             variables: usable(project.variables.keys()),
             numbers: usable(numbers),
+            counters: {
+                let items = project.items.values();
+                let counters = items.flat_map(|item| item.counters.keys());
+                let counters = usable(counters.collect::<IndexSet<_>>().into_iter());
+                counters.iter().map(|name| format!("item.{name}")).collect()
+            },
             graphs: usable(project.graphs.keys()),
             items: usable(project.items.keys()),
             abilities: {
@@ -459,7 +467,12 @@ fn shape_schema(shape: &Shape) -> Json {
 }
 
 /// The effects allowed in a `do` list.
-fn effects(names: &Names, place: Place) -> Json {
+fn effects(names: &Names, place: Place, has_item: bool) -> Json {
+    // Where there is an item, its counters can be changed too.
+    let counters = names.counters.iter().map(String::as_str);
+    let counters: Vec<&str> = counters.filter(|_| has_item).collect();
+    let variables = [&names.variables[..], &counters].concat();
+    let numbers = [&names.numbers[..], &counters].concat();
     let effect = |key: &str, subject: Json, other: Option<(&str, Json)>, description: &str| {
         let mut properties = Map::new();
         properties.insert(key.into(), subject);
@@ -473,13 +486,13 @@ fn effects(names: &Names, place: Place) -> Json {
     let mut kinds = vec![
         effect(
             "set",
-            one_of(&names.variables, "The variable to replace."),
+            one_of(&variables, "The variable or counter to replace."),
             Some(("to", value("The new value, or a formula."))),
             "Replace a variable.",
         ),
         effect(
             "add",
-            one_of(&names.numbers, "The number variable to add to."),
+            one_of(&numbers, "The number variable or counter to add to."),
             Some(("by", number("The amount, or a formula."))),
             "Add to a number variable.",
         ),
@@ -537,13 +550,13 @@ fn effects(names: &Names, place: Place) -> Json {
     list(effect, "Effects, run in order.")
 }
 
-fn modifiers(names: &Names) -> Json {
+fn modifiers(names: &Names, has_item: bool) -> Json {
     list(
         object(
             json!({
                 "event": one_of(&names.events, "The event reacted to."),
                 "if": condition("React only when true."),
-                "do": effects(names, Place::Modifier),
+                "do": effects(names, Place::Modifier, has_item),
             }),
             &["event", "do"],
             "A reaction to an event.",
@@ -560,12 +573,16 @@ fn items(names: &Names) -> Json {
                 json!({ "type": ["number", "boolean", "string"] }),
                 "Fixed values, read as item.name. A name has one type across items.",
             ),
-            "modifiers": modifiers(names),
+            "counters": named(
+                json!({ "type": "number" }),
+                "Numbers that each copy has, with their starting values.",
+            ),
+            "modifiers": modifiers(names, true),
             "abilities": named(
                 object(
                     json!({
                         "if": condition("Whether it can be used."),
-                        "do": effects(names, Place::Ability),
+                        "do": effects(names, Place::Ability, true),
                     }),
                     &["do"],
                     "What the item does when used.",
@@ -609,7 +626,7 @@ fn statuses(names: &Names) -> Json {
         "anyOf": uses,
     });
     let status = object(
-        json!({ "modifiers": modifiers(names), "expires": expires, "stacking": stacking }),
+        json!({ "modifiers": modifiers(names, false), "expires": expires, "stacking": stacking }),
         &["modifiers", "expires"],
         "A status. Each gain adds a stack with its own countdown.",
     );
@@ -693,12 +710,12 @@ fn graph_schema(project: &Project, names: &Names, id: &str, graph: &Graph) -> Js
         "A case; the first match wins.",
     );
     let outcome = object(
-        json!({ "weight": weight(), "do": effects(names, Place::Node), "next": next() }),
+        json!({ "weight": weight(), "do": effects(names, Place::Node, false), "next": next() }),
         &["weight"],
         "A random outcome.",
     );
     let chosen = or_empty(object(
-        json!({ "do": effects(names, Place::Node), "next": next() }),
+        json!({ "do": effects(names, Place::Node, false), "next": next() }),
         &[],
         "An outcome the module may pick.",
     ));
@@ -724,7 +741,7 @@ fn graph_schema(project: &Project, names: &Names, id: &str, graph: &Graph) -> Js
     let option = or_empty(object(
         json!({
             "if": condition("Whether the option is available."),
-            "do": effects(names, Place::Node),
+            "do": effects(names, Place::Node, false),
             "next": next(),
         }),
         &[],
@@ -748,7 +765,7 @@ fn graph_schema(project: &Project, names: &Names, id: &str, graph: &Graph) -> Js
     let mut kinds = vec![
         kind(
             "effect",
-            json!({ "do": effects(names, Place::Node), "next": next() }),
+            json!({ "do": effects(names, Place::Node, false), "next": next() }),
             &["do", "next"],
             "Runs effects.",
         ),
@@ -789,7 +806,7 @@ fn graph_schema(project: &Project, names: &Names, id: &str, graph: &Graph) -> Js
             "choice",
             json!({
                 "pick": pick,
-                "do": effects(names, Place::Pick),
+                "do": effects(names, Place::Pick, true),
                 "next": node("The node after picking."),
                 "pass": node("The node when nothing is picked."),
             }),
@@ -800,7 +817,7 @@ fn graph_schema(project: &Project, names: &Names, id: &str, graph: &Graph) -> Js
             "end",
             json!({
                 "outcome": name("The outcome reported to the caller."),
-                "do": effects(names, Place::Node),
+                "do": effects(names, Place::Node, false),
             }),
             &[],
             "Ends the graph.",

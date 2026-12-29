@@ -69,6 +69,7 @@ fn run(
     let env = Env {
         state: &state,
         item,
+        counters: &[],
     };
     match compiled.eval(&env) {
         Ok(value) => Ok(compiled.scalar(value)),
@@ -221,6 +222,7 @@ fn faults() {
     let env = Env {
         state: &state,
         item: None,
+        counters: &[],
     };
     let error = compiled.eval(&env).unwrap_err().at(&origin);
     assert_eq!(
@@ -442,6 +444,7 @@ fn expected_types() {
     let env = Env {
         state: &state,
         item: None,
+        counters: &[],
     };
     let mut plain =
         |value: Value, expected| compiler.compile_value(&value, Scope::NoItem, &expected);
@@ -604,6 +607,7 @@ fn the_deepest_formulas_fit_in_a_small_stack() {
         let env = Env {
             state: &state,
             item: None,
+            counters: &[],
         };
         for source in deepest() {
             if let Ok(compiled) = compiler.compile(&source, Scope::NoItem, &Expected::Any) {
@@ -649,6 +653,7 @@ fn mangled_formulas_do_not_panic() {
     let env = Env {
         state: &state,
         item: Some(C),
+        counters: &[],
     };
     let mut attempt = |source: &str| {
         if let Ok(compiled) = compiler.compile(source, Scope::AnyItem, &Expected::Any) {

@@ -200,6 +200,9 @@ pub struct Item {
     pub tags: Vec<String>,
     /// Attributes, with where each was written.
     pub attrs: IndexMap<String, (Scalar, Origin)>,
+    /// Numbers that each copy of it has, with their starting values and where
+    /// each was written.
+    pub counters: IndexMap<String, (f64, Origin)>,
     /// Reactions to events.
     pub modifiers: Vec<Modifier>,
     /// What it does when used, by name.

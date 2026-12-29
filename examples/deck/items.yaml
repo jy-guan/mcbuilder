@@ -73,3 +73,14 @@ ring:
     - event: turn_start
       if: "turn == 1"
       do: [{ add: to_draw, by: 1 }]
+
+drum:
+  note: Ten more damage on every third jab.
+  tags: [charm]
+  counters: { hits: 0 }
+  modifiers:
+    - event: jab_played
+      do: [{ add: item.hits, by: 1 }]
+    - event: jab_played
+      if: "item.hits == 3"
+      do: [{ set: item.hits, to: 0 }, { add: foe, by: -10 }]

@@ -21,9 +21,6 @@ variables:
   rare_seen: { type: boolean, start: false }
   bought: { type: text, values: [joker, planet], start: joker, note: "The kind last bought." }
 
-  rocket_pay: { type: number, start: 1 }
-  constellation_mult: { type: number, start: 1 }
-
   hand:
     type: text
     values: [high_card, pair, two_pair, three, straight, flush, full_house, four, straight_flush]

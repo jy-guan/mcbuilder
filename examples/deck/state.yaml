@@ -1,6 +1,6 @@
 variables:
   fight: { type: number, start: 1 }
-  hp: { type: number, start: 60 }
+  hp: { type: number, start: 40 }
   foe: { type: number, start: 0, note: "The foe's health." }
   turn: { type: number, start: 0 }
   energy: { type: number, start: 0 }
@@ -13,7 +13,7 @@ collections:
   spent: { note: Cards used up until the fight is over. }
   rewards: {}
   powers: { active: true, note: Cards that stay in play for the fight. }
-  charms: { active: true, start: { ring: 1 } }
+  charms: { active: true, start: { ring: 1, drum: 1 } }
 tables:
   foe_hp: { 1: 30, 2: 45, 3: 70 }
   foe_attack: { 1: 6, 2: 9, 3: 12 }
