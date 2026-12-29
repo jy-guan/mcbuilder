@@ -490,7 +490,7 @@ most runs to reach ante 7 or 8. Even the best five jokers held from the first bl
 grows only about 3 times from ante 1 to ante 8, from about 9,000 to 27,000, while the blinds grow 167 times. In
 this model little grows during a run but planets, and the shop is their only source. That is consistent with the
 parts left out: packs, tarots, vouchers, and the many jokers of the real game that grow. Which of those to add is
-the designer's choice.
+the designer's choice. It waits until the tools are finished: the milestones below come first.
 
 **What was awkward to use:**
 
