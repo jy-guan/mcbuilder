@@ -5,6 +5,7 @@
 | `mcb run <project>` | Simulate many runs and report the statistics |
 | `mcb exact <project>` | Work out the exact chances, if the project is small enough |
 | `mcb trace <project>` | Explain a single run, step by step |
+| `mcb options <project>` | Try every option at the choices of many runs, to see what each is worth |
 
 A project with its own Rust modules is run with its own program instead of `mcb`.
 
@@ -12,12 +13,12 @@ A project with its own Rust modules is run with its own program instead of `mcb`
 
 | Option | Commands | Meaning |
 |---|---|---|
-| `--policy NAME` | all | Which player to follow. `run` and `exact` accept it several times, and use every policy if it is left out. `trace` needs it if there are several |
+| `--policy NAME` | all | Which player to follow. `run`, `options` and `exact` accept it several times, and use every policy if it is left out. `trace` needs it if there are several |
 | `--json` | all | Print JSON instead of text |
-| `--seed N` | `run`, `trace` | Default 1. The same seed gives the same results, on any number of threads |
-| `--campaign N` | `run`, `trace` | Runs per player, default 1. See [campaigns](#campaigns) |
-| `--runs N` | `run` | Runs per policy, default 100000. Rounded up to whole campaigns |
-| `--threads N` | `run` | Default: one for each processor |
+| `--seed N` | `run`, `options`, `trace` | Default 1. The same seed gives the same results, on any number of threads |
+| `--campaign N` | `run`, `options`, `trace` | Runs per player, default 1. See [campaigns](#campaigns) |
+| `--runs N` | `run`, `options` | Runs per policy, default 100000, or 10000 for `options`, which plays many more to try the options. Rounded up to whole campaigns |
+| `--threads N` | `run`, `options` | Default: one for each processor |
 | `--most N` | `exact` | The most states to follow, default 5000000. More need more time and memory |
 | `--run N` | `trace` | Which run to explain, counting from 0. Default 0 |
 
@@ -58,6 +59,15 @@ A boolean metric counts as 1 when true and 0 when false, so its mean is the shar
 
 `exact` reports only metrics recorded at `run_end`.
 
+**Choices.** For each `choice` node: how many runs reached it, how often it was visited, and how
+many of those visits were *open*, with at least two different options to choose from. For each option:
+at how many visits it was available, and at how many it was taken. At a `pick` node the options are
+the items, whatever the number of copies, and passing. Items that were never available are left out.
+These numbers describe how the policy plays, so they have no interval. `exact` does not report them.
+
+That an option is often taken, or that runs which took it did well, does not show that it is good:
+strong runs may simply take it more. That is what `mcb options` is for.
+
 ### Signals
 
 These are reported if `game.yaml` has [`signals`](FORMAT.md#signals). They describe; they do not
@@ -91,6 +101,55 @@ runs won, and in the mean of `progress`: the first policy less the second.
 
 `exact` does not report signals. Losses and the wall can be worked out from its metrics.
 
+### What each option is worth
+
+`mcb options` plays runs as `mcb run` does. From each run it picks one open visit to each choice node
+at random, if there was one, and tests it: from that same moment it tries every available option, and
+lets the policy finish the run each time. It measures how the run ends:
+
+- whether it was won, if `game.yaml` has `signals` with `win`;
+- the value of every metric recorded at `run_end`. A boolean one counts as 1 or 0, as in `mcb run`.
+
+With neither there is nothing to measure, which is an error. The text shows `win` and the `progress`
+of the signals, or everything if neither is given; the JSON and the web app have them all.
+
+For each option and measure, over the tests in which the option was available:
+
+- **Mean**, or for `win` the share won, when the option is taken. That of a boolean metric is a share too.
+- **Difference** from the policy's own choice at the same moments. It is what the policy would gain by
+  always taking this option at one such moment, whenever it can. Where the policy would have taken it
+  anyway the difference is 0, and `own` is the share of the tests in which that was so. An option that is
+  always the policy's own has a difference of exactly 0.
+- **Highest**: the share of the tests in which this option alone gave the highest value. A single
+  continuation is mostly luck, so use the means to judge an option. Whether high is good depends on
+  the metric.
+
+How to read it:
+
+- Differences near 0 for every option mean that the choice matters little on average, for this policy.
+  It can still matter at particular moments.
+- If every option is worse than the policy's own choice, no fixed rule beats it: what is right depends
+  on the situation, and the policy uses that.
+- An option that beats the policy's own choice is a mistake of the policy. For `random`, whose own choice
+  is any available option, it is one that is better than the average of the others.
+- The results depend on how well the policy plays afterwards. An item that needs a plan is worth little
+  to a policy without one.
+
+Some details:
+
+- Every option of a test continues with the same random numbers, so that they differ less by luck. They
+  are not those of the run that the moment came from.
+- Each run counts once for a node, however often it went there.
+- An item that several copies offer is tried once, with the copy that the policy would take: the one it
+  scores highest, or for `random` any of them.
+- With campaigns, a moment can come from any of a player's runs, but only the rest of that run is played.
+  What an option does for later runs is not measured.
+- If a run fails after an option was tried, there is no report. The error names the policy, the run,
+  the node, the visit and the option. Such a failure need not show up in `mcb run`, as the policy might
+  never take that option there.
+- Each interval is right 95% of the time by itself, so among 40 options that do nothing, about two will
+  seem to do something.
+
 ### How accurate it is
 
 - **Intervals** are 95% confidence intervals. They cover sampling error only, not whether
@@ -101,6 +160,8 @@ runs won, and in the mean of `progress`: the first policy less the second.
 - In a gap, both policies play with the same random numbers, player by player, and the interval
   allows for how alike that makes them. For wins it is Newcombe's interval for paired shares, made from
   those of the two policies, so it is not empty when neither won a run.
+- In a test of options, the same holds for an option and the policy's own choice, which share their
+  moments and random numbers. For `win` it is Newcombe's interval again.
 - **Quantiles:** the quantile for 0.05 is the smallest value that at least 5% of the
   recordings do not exceed. They are exact while a metric, or group, has at most 1,024
   different values. Beyond that they are within 0.4% of the true value.
@@ -169,6 +230,13 @@ policies:
           bins: null      # or { edges: [0, 10, 20], shares: [0.6, 0.39], below: 0, above: 0.01 }
         by: []            # like `all`, each with `group`: a number, boolean or text
         outcomes: []      # like `all`, each with `outcome`; empty unless at run_end
+    choices:              # each choice node, in the order of the files
+      - node: climb.between
+        runs: 62000       # that reached it
+        visits: 118000
+        open: 118000      # visits with at least two different options
+        options:          # in file order; items in the order of the items file, then passing
+          - { option: shop, available: 118000, taken: 59000 }   # option is null for passing
     signals:              # null if the project has none
       losses:             # null without `win` and `margin`
         margin: {}        # like `all` above, bins included
@@ -188,8 +256,41 @@ policies:
         quantiles: { "0.05": 1, "0.25": 3, "0.5": 6, "0.75": 12, "0.95": null }
 ```
 
-`exact` prints the same shape without `seed`, `runs`, `campaign`, `signals`, `gaps`, `first`, `low`,
-`high`, `count` and `bins`. In place of each count of runs is only its `share`, and every group of a metric has
+`options` prints one object too:
+
+```yaml
+project: Tower
+seed: 1
+runs: 10000
+campaign: 1
+progress: floor_reached   # the metric that signals call `progress`, or null
+measures:                 # the order of every `results` and `own` below
+  - { measure: win, of: outcome, type: boolean }   # always `win`, whatever the outcome is called
+  - { measure: floor_reached, of: metric, type: number }
+policies:
+  - policy: big_spender
+    choices:              # as for `run`, and also:
+      - node: climb.between
+        runs: 6200
+        visits: 11800
+        open: 11800
+        tests: 6200       # runs with an open visit, each of which was tested once
+        own:              # what the policy's own choice gives, over all tests
+          - { mean: 0.21, low: 0.2, high: 0.22 }
+          - { mean: 3.4, low: 3.38, high: 3.42 }
+        options:
+          - option: shop
+            available: 11800
+            taken: 5900
+            tests: 6200   # in which it was available
+            own: 0.5      # share of these in which it was the policy's own choice
+            results:      # empty if it was never tested, as is `own` above
+              - { mean: 0.23, low: 0.22, high: 0.24, difference: { difference: 0.02, low: 0.01, high: 0.03 }, highest: 0.08 }
+              - { mean: 3.5, low: 3.48, high: 3.52, difference: { difference: 0.1, low: 0.08, high: 0.12 }, highest: 0.31 }
+```
+
+`exact` prints the same shape as `run` without `seed`, `runs`, `campaign`, `signals`, `gaps`, `first`,
+`choices`, `low`, `high`, `count` and `bins`. In place of each count of runs is only its `share`, and every group of a metric has
 the `share` of runs that it covers. Each policy also has `states`, the number followed, and
 `unfinished`, the chance of passing the step limit.
 

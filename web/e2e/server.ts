@@ -2,7 +2,7 @@ import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import type { Report } from '../src/api/types.ts';
+import type { OptionsReport, Report } from '../src/api/types.ts';
 
 const path = (relative: string) => fileURLToPath(new URL(relative, import.meta.url));
 
@@ -53,17 +53,28 @@ export async function serve(project: string, program = MCB, port = 0): Promise<S
   return { url, stop: () => stop(child) };
 }
 
-/** What `mcb run --json` prints. */
-export function printed(
-  project: string,
-  settings: { seed: number; campaign: number; runs: number },
-  program = MCB,
-): Report {
+interface Settings {
+  seed: number;
+  campaign: number;
+  runs: number;
+}
+
+function json(command: string, project: string, settings: Settings, program: string): unknown {
   const { seed, campaign, runs } = settings;
   const output = execFileSync(
     program,
-    ['run', '--json', '--seed', `${seed}`, '--campaign', `${campaign}`, '--runs', `${runs}`, project],
+    [command, '--json', '--seed', `${seed}`, '--campaign', `${campaign}`, '--runs', `${runs}`, project],
     { maxBuffer: 1 << 28, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] },
   );
-  return JSON.parse(output) as Report;
+  return JSON.parse(output);
+}
+
+/** What `mcb run --json` prints. */
+export function printed(project: string, settings: Settings, program = MCB): Report {
+  return json('run', project, settings, program) as Report;
+}
+
+/** What `mcb options --json` prints. */
+export function printedOptions(project: string, settings: Settings, program = MCB): OptionsReport {
+  return json('options', project, settings, program) as OptionsReport;
 }

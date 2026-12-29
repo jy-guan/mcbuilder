@@ -1,11 +1,13 @@
 import { Button, MultiSelect, Progress, TextInput } from '@mantine/core';
 import type { ReactNode } from 'react';
-import type { Job } from '../api/types.ts';
+import type { Job, JobKind } from '../api/types.ts';
 import * as format from '../lib/format.ts';
-import type { Checked, Form } from '../lib/settings.ts';
+import { runsField, type Checked, type Form } from '../lib/settings.ts';
 
 interface Props {
   form: Form;
+  /** What the button starts. */
+  kind: JobKind;
   errors: Checked['errors'];
   onChange: (form: Form) => void;
   /** Those of the project; empty if it has none. */
@@ -19,7 +21,7 @@ interface Props {
 }
 
 export function SettingsRow(props: Props) {
-  const { form, errors, onChange, policies, chosen } = props;
+  const { form, kind, errors, onChange, policies, chosen } = props;
   const field = (name: keyof Form, label: string) => (
     <TextInput
       className="setting"
@@ -38,7 +40,7 @@ export function SettingsRow(props: Props) {
         if (props.canRun) props.onRun();
       }}
     >
-      {field('runs', 'Runs')}
+      {field(runsField(kind), 'Runs')}
       {field('campaign', 'Runs per player')}
       {field('seed', 'Seed')}
       {(policies.length > 0 || chosen.length > 0) && (
@@ -54,7 +56,7 @@ export function SettingsRow(props: Props) {
       )}
       {props.running ?? (
         <Button type="submit" className="run" disabled={!props.canRun}>
-          Run
+          {kind === 'options' ? 'Test the options' : 'Run'}
         </Button>
       )}
     </form>

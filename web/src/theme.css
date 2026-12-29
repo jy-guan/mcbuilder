@@ -507,3 +507,192 @@ path.data {
     grid-template-columns: minmax(0, 5rem) minmax(0, 1fr);
   }
 }
+
+.choice-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75rem;
+  margin: 0.5rem 0;
+}
+
+table.counts {
+  max-width: 30rem;
+}
+
+/* The options of one policy: a table where there is room, and else a card for
+   each option. */
+.options {
+  container-type: inline-size;
+}
+
+.options table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+
+.options th,
+.options td {
+  padding: 0.3rem 0.4rem;
+  border-bottom: 1px solid var(--grid);
+  text-align: left;
+  font-weight: normal;
+}
+
+.options thead th {
+  font-weight: 600;
+  vertical-align: bottom;
+}
+
+.options tbody th {
+  overflow-wrap: anywhere;
+}
+
+/* The bounds of an interval are on a line below the number. */
+.options .bounds {
+  display: block;
+  color: var(--quiet);
+  white-space: nowrap;
+}
+
+table.counts tbody th {
+  font-weight: normal;
+}
+
+.options thead th:has(.range-ticks) {
+  padding-bottom: 0;
+}
+
+.options thead .range-ticks {
+  display: block;
+  border-top: 0;
+}
+
+.options thead .range-ticks span {
+  transform: translateX(-50%);
+  font-weight: normal;
+}
+
+.plot svg {
+  display: block;
+  overflow: visible;
+}
+
+.plot .zero {
+  stroke: var(--axis);
+}
+
+.plot .interval {
+  stroke: var(--data);
+  stroke-width: 2px;
+}
+
+.plot .point {
+  fill: var(--data);
+}
+
+/* The same widths in every table, so that the zero lines of the policies line
+   up. */
+@container (min-width: 56.01rem) {
+  .options table {
+    table-layout: fixed;
+  }
+
+  /* A long interval takes a second line rather than the next column. */
+  .options .bounds {
+    white-space: normal;
+  }
+
+  .options thead th:nth-child(1) {
+    width: 12.5%;
+  }
+
+  .options thead th:nth-child(2) {
+    width: 8.5%;
+  }
+
+  .options thead th:nth-child(3),
+  .options thead th:nth-child(5),
+  .options thead th:nth-child(9) {
+    width: 8%;
+  }
+
+  .options thead th:nth-child(4) {
+    width: 7%;
+  }
+
+  .options thead th:nth-child(6) {
+    width: 15%;
+  }
+
+  .options thead th:nth-child(7) {
+    width: 19%;
+  }
+
+  .options thead th:nth-child(8) {
+    width: 14%;
+  }
+}
+
+@container (max-width: 56rem) {
+  .options table,
+  .options tbody,
+  .options thead {
+    display: block;
+  }
+
+  /* Only the scale of the dots stays of the head, above the right half, where
+     each card has its dot beside the option's name. */
+  .options thead tr,
+  .options tbody tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 0.75rem;
+  }
+
+  .options thead th {
+    display: none;
+  }
+
+  .options thead th:has(.range-ticks) {
+    display: block;
+    grid-column: 2;
+    border: 0;
+    padding: 0;
+  }
+
+  .options tbody tr {
+    align-items: start;
+    padding: 0.5rem 0;
+    border-bottom: 1px solid var(--grid);
+  }
+
+  .options tbody th,
+  .options tbody td {
+    border: 0;
+    padding: 0.1rem 0;
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .options tbody th {
+    order: -2;
+    font-weight: 600;
+  }
+
+  .options td.plot {
+    order: -1;
+  }
+
+  .options td[data-label]::before {
+    content: attr(data-label) ' ';
+    color: var(--quiet);
+  }
+
+  .options .bounds {
+    display: inline;
+    white-space: normal;
+  }
+}

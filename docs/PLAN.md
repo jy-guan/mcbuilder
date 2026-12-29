@@ -5,7 +5,7 @@ a small graph of events. The tool simulates it many times, then shows the result
 as an explorable probability tree and as aggregate statistics.
 
 Status: **milestone 1 is done (steps 0 to 9). Milestone 2, the aggregate view, is
-in progress: steps 10 to 12 are done.**
+in progress: steps 10 to 13 are done.**
 
 ## Principles
 
@@ -351,15 +351,23 @@ How often an option is taken, and how runs that took it did, does not show that 
 good: strong runs may simply take it more. So `mcb options` tests it directly:
 
 1. Play normal runs, and pick one visit to each choice node at random from each run that
-   reaches it.
+   had something to choose there: at least two different options.
 2. From that moment, try every available option, then let the policy finish the run.
 3. Report what each option gives on average, compared with what the policy would have chosen,
    and how often each option came out best.
 
 Every option continues with the same random numbers, which makes the differences less noisy.
+They are not those of the run that the moment came from. A run that goes well has more visits
+to pick from, so which visit is picked says something about how that run went on, and its own
+numbers would make every average wrong. Fresh ones know nothing of it.
 "Best" in a single continuation is partly luck, so the averages are the main result. At a
 `pick` node the options are the items and passing. Results depend on how well the policy plays
 afterwards, so they are always shown per policy.
+
+On `tower` the results agree with a separate Python model, which works out what each option is
+worth at a moment exactly. On `balatro` it already points at step 15: by `blinds_beaten`,
+`saver` would gain about 2.3 blinds from always buying `abstract_joker` when it could, which it
+does about a third of the time.
 
 ### Combos
 

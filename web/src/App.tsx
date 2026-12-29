@@ -2,14 +2,16 @@ import { Alert } from '@mantine/core';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { ApiError, getProject } from './api/client.ts';
-import type { Job, ProjectMistake } from './api/types.ts';
+import type { Job, JobKind, ProjectMistake } from './api/types.ts';
 import { Header } from './components/Header.tsx';
 import { Running, SettingsRow } from './components/SettingsRow.tsx';
 import { TipProvider } from './components/Tip.tsx';
 import * as format from './lib/format.ts';
+import { optionsReport, runReport } from './lib/model.ts';
 import { check, chosenOf, DEFAULTS, formOf, type Form } from './lib/settings.ts';
 import { useJobs, type Trouble } from './lib/useJobs.ts';
 import { useView } from './lib/useView.ts';
+import { Choices } from './pages/Choices.tsx';
 import { Metrics } from './pages/Metrics.tsx';
 import { Overview } from './pages/Overview.tsx';
 
@@ -24,10 +26,12 @@ export function App() {
   const jobs = useJobs();
   const [typed, setTyped] = useState<Form | null>(null);
 
+  const choices = view.page === 'choices';
+  const kind: JobKind = choices ? 'options' : 'run';
   const form = typed ?? (jobs.found ? formOf(jobs.found) : DEFAULTS);
   const names = project.data?.policies ?? [];
-  const chosen = view.policies ?? (jobs.found ? chosenOf(jobs.found.policies, names) : []);
-  const checked = check(form, chosen);
+  const chosen = view.policies ?? (jobs.found ? chosenOf(jobs.found.last.policies, names) : []);
+  const checked = check(form, chosen, kind);
   const mistakes = project.data?.errors ?? [];
   const unreachable = project.error instanceof ApiError && project.error.status === 0;
   const name = project.data?.name ?? 'mcbuilder';
@@ -36,15 +40,63 @@ export function App() {
     document.title = name === 'mcbuilder' ? name : `${name} · mcbuilder`;
   }, [name]);
 
-  const report = jobs.shown?.report;
+  const report = runReport(jobs.shown.run);
+  const tested = optionsReport(jobs.shown.options);
+  // Before any test, the Choices page shows the counts of a run.
+  const used = choices ? (jobs.shown.options ?? jobs.shown.run) : jobs.shown.run;
   const stale =
-    jobs.shown !== null &&
+    used !== undefined &&
     project.data !== undefined &&
-    jobs.shown.fingerprint !== project.data.fingerprint;
-  const running = jobs.running !== null;
+    used.fingerprint !== project.data.fingerprint;
+  // Whether a result from before stays on the page under a note of trouble.
+  const kept =
+    jobs.trouble?.kind === 'refused'
+      ? used !== undefined
+      : jobs.trouble?.job === kind && jobs.shown[kind] !== undefined;
+  const running = jobs.runningKind !== null;
   const progress = running ? (
     <Running job={jobs.running ?? undefined} onCancel={jobs.cancel} />
   ) : null;
+
+  const page = () => {
+    if (choices) {
+      return (
+        <>
+          {jobs.found !== undefined && !report && !tested && !running && (
+            <p>
+              Nothing has been tested yet. Choose the settings and press Test the options: every
+              option is tried at moments of many runs, to see what each is worth.
+            </p>
+          )}
+          {(report || tested) && (
+            <Choices
+              options={tested}
+              run={report}
+              node={view.node}
+              measure={view.measure}
+              onShow={(change) => show(change)}
+            />
+          )}
+        </>
+      );
+    }
+    if (!report) {
+      return (
+        jobs.found !== undefined &&
+        !running && <p>Nothing has been run yet. Choose the settings and press Run.</p>
+      );
+    }
+    return view.page === 'metrics' ? (
+      <Metrics
+        report={report}
+        metric={view.metric}
+        part={view.part}
+        onShow={(metric, part) => show({ metric, part })}
+      />
+    ) : (
+      <Overview report={report} />
+    );
+  };
 
   return (
     <TipProvider>
@@ -64,6 +116,7 @@ export function App() {
           ) : (
             <SettingsRow
               form={form}
+              kind={kind}
               errors={checked.errors}
               onChange={setTyped}
               policies={names}
@@ -81,23 +134,11 @@ export function App() {
               running={progress}
             />
           )}
-          {jobs.trouble && <TroubleNote trouble={jobs.trouble} kept={jobs.shown !== null} />}
-          {jobs.shown && <Used job={jobs.shown} stale={stale} previous={running} />}
-          {report ? (
-            view.page === 'metrics' ? (
-              <Metrics
-                report={report}
-                metric={view.metric}
-                part={view.part}
-                onShow={(metric, part) => show({ metric, part })}
-              />
-            ) : (
-              <Overview report={report} />
-            )
-          ) : (
-            jobs.found !== undefined &&
-            !running && <p>Nothing has been run yet. Choose the settings and press Run.</p>
+          {jobs.trouble && <TroubleNote trouble={jobs.trouble} kept={kept} />}
+          {used && (
+            <Used job={used} stale={stale} previous={jobs.runningKind === used.request.kind} />
           )}
+          {page()}
         </main>
       </div>
     </TipProvider>
@@ -124,13 +165,18 @@ function Mistakes({ errors }: { errors: ProjectMistake[] }) {
 
 function TroubleNote({ trouble, kept }: { trouble: Trouble; kept: boolean }) {
   const before = kept ? ' The result below is from before.' : '';
+  const last = (job: JobKind) => (job === 'options' ? 'test of the options' : 'run');
   if (trouble.kind === 'cancelled') {
-    return <Alert role="status">The last run was cancelled.{before}</Alert>;
+    return (
+      <Alert role="status">
+        The last {last(trouble.job)} was cancelled.{before}
+      </Alert>
+    );
   }
   if (trouble.kind === 'failed') {
     return (
       <Alert color="red" role="alert">
-        The last run failed: {trouble.message}.{before}
+        The last {last(trouble.job)} failed: {trouble.message}.{before}
       </Alert>
     );
   }

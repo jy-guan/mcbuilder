@@ -1,27 +1,34 @@
 import { useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, cancelJob, getJob, getJobs, startJob } from '../api/client.ts';
-import type { Job, JobRequest, JobSettings } from '../api/types.ts';
+import type { Job, JobKind, JobRequest } from '../api/types.ts';
+import type { Found } from './settings.ts';
 
 /** How often a running job is asked after, in milliseconds. */
 const POLL = 250;
 
 /** What happened to the last job or request, if not a result. */
 export type Trouble =
-  | { kind: 'failed'; message: string }
-  | { kind: 'cancelled' }
+  | { kind: 'failed'; job: JobKind; message: string }
+  | { kind: 'cancelled'; job: JobKind }
   | { kind: 'refused'; error: ApiError };
 
-/** The result shown, the job that is running, and starting and stopping one. */
+/** The result of each kind shown, the job that is running, and starting and
+ * stopping one. Only one job runs at a time. */
 export function useJobs() {
-  /** The newest job that is done, with its report. */
-  const [shown, setShown] = useState<Job | null>(null);
-  const [activeId, setActiveId] = useState<number | null>(null);
+  /** The newest job of each kind that is done, with its report. */
+  const [shown, setShown] = useState<Partial<Record<JobKind, Job>>>({});
+  const [running, setRunning] = useState<{ id: number; kind: JobKind } | null>(null);
+  const activeId = running?.id ?? null;
   const [trouble, setTrouble] = useState<Trouble | null>(null);
   /** The settings of what was found on loading; `undefined` until then. */
-  const [found, setFound] = useState<JobSettings | null | undefined>(undefined);
+  const [found, setFound] = useState<Found | null | undefined>(undefined);
   const [starting, setStarting] = useState(false);
   const loading = useRef(false);
+
+  const keep = useCallback((job: Job) => {
+    setShown((before) => ({ ...before, [job.request.kind]: job }));
+  }, []);
 
   const refused = useCallback((error: unknown) => {
     const known = error instanceof ApiError ? error : new ApiError(0, String(error));
@@ -29,21 +36,25 @@ export function useJobs() {
   }, []);
 
   /** Takes in what a job has come to. */
-  const take = useCallback((job: Job) => {
-    if (job.state === 'running') {
-      setActiveId(job.id);
-      return;
-    }
-    setActiveId((id) => (id === job.id ? null : id));
-    if (job.state === 'done') {
-      setShown(job);
-      setTrouble(null);
-    } else if (job.state === 'failed') {
-      setTrouble({ kind: 'failed', message: job.message ?? 'for an unknown reason' });
-    } else {
-      setTrouble({ kind: 'cancelled' });
-    }
-  }, []);
+  const take = useCallback(
+    (job: Job) => {
+      const kind = job.request.kind;
+      if (job.state === 'running') {
+        setRunning({ id: job.id, kind });
+        return;
+      }
+      setRunning((before) => (before?.id === job.id ? null : before));
+      if (job.state === 'done') {
+        keep(job);
+        setTrouble(null);
+      } else if (job.state === 'failed') {
+        setTrouble({ kind: 'failed', job: kind, message: job.message ?? 'for an unknown reason' });
+      } else {
+        setTrouble({ kind: 'cancelled', job: kind });
+      }
+    },
+    [keep],
+  );
 
   const jobs = useQuery({
     queryKey: ['jobs'],
@@ -56,21 +67,32 @@ export function useJobs() {
   useEffect(() => {
     if (jobs.data === undefined || loading.current) return;
     loading.current = true;
-    const newest = jobs.data[0];
-    const done = jobs.data.find((job) => job.state === 'done');
+    const list = jobs.data;
+    const newest = list[0];
     const running = newest?.state === 'running' ? newest : undefined;
+    const done = (kind?: JobKind) =>
+      list.find((job) => job.state === 'done' && (kind === undefined || job.request.kind === kind));
+    /** The settings that stand for a kind, or for any. */
+    const settings = (kind?: JobKind) => {
+      const of = list.find((job) => kind === undefined || job.request.kind === kind);
+      return (done(kind) ?? of)?.request;
+    };
     void (async () => {
-      try {
-        if (done) setShown(await getJob(done.id));
-      } catch (error) {
-        refused(error);
+      for (const job of [done('run'), done('options')]) {
+        if (job === undefined) continue;
+        try {
+          keep(await getJob(job.id));
+        } catch (error) {
+          refused(error);
+        }
       }
-      if (running) setActiveId(running.id);
+      if (running) setRunning({ id: running.id, kind: running.request.kind });
       // Say that the last one gave no result.
       else if (newest && newest.state !== 'done') take(newest);
-      setFound((done ?? running ?? newest)?.request ?? null);
+      const last = (done() ?? running ?? newest)?.request;
+      setFound(last ? { last, run: settings('run'), options: settings('options') } : null);
     })();
-  }, [jobs.data, refused, take]);
+  }, [jobs.data, refused, take, keep]);
 
   const active = useQuery({
     queryKey: ['job', activeId],
@@ -85,7 +107,7 @@ export function useJobs() {
     if (active.data?.id === activeId && active.data.state !== 'running') take(active.data);
     // The server was restarted.
     if (active.error instanceof ApiError && active.error.status === 404) {
-      setActiveId(null);
+      setRunning(null);
       refused(active.error);
     }
   }, [activeId, active.data, active.error, take, refused]);
@@ -101,7 +123,7 @@ export function useJobs() {
         // Another page may have started the job that is running.
         if (error instanceof ApiError && error.status === 409) {
           const [newest] = await getJobs().catch(() => []);
-          if (newest?.state === 'running') setActiveId(newest.id);
+          if (newest?.state === 'running') take(newest);
         }
       } finally {
         setStarting(false);
@@ -121,7 +143,9 @@ export function useJobs() {
 
   return {
     shown,
-    /** `null` if none is running. */
+    /** The kind of the job that is running, or `null` if none is. */
+    runningKind: running?.kind ?? null,
+    /** `null` if none is running, and `undefined` until it has been asked after. */
     running: activeId === null ? null : active.data?.id === activeId ? active.data : undefined,
     trouble,
     found,

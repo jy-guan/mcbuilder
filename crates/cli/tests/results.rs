@@ -1,4 +1,4 @@
-//! The `run`, `exact` and `trace` commands.
+//! The `run`, `options`, `exact` and `trace` commands.
 
 use std::fs;
 use std::io::Read;
@@ -382,4 +382,198 @@ fn run_says_when_there_are_too_many_values_for_a_wall() {
                 use a coarser metric, such as \"floor(floor_reached / 100)\".";
     assert!(found.contains(line), "{found}");
     assert!(!found.contains("Lost at each"));
+}
+
+#[test]
+fn options_tries_every_option_and_counts_as_run_does() {
+    let arguments = ["options", "--runs", "90", "--campaign", "4", "--json"];
+    let found = json(&arguments, "tower");
+    assert_eq!((&found["runs"], &found["seed"]), (&92.into(), &1.into()));
+    assert_eq!(found["progress"], "floor_reached");
+    assert_eq!(found["measures"][0]["measure"], "win");
+    assert_eq!(found["measures"][0]["of"], "outcome");
+    assert_eq!(found["measures"][0]["type"], "boolean");
+    assert_eq!(found["measures"][1]["type"], "number");
+    let run = json(
+        &["run", "--runs", "90", "--campaign", "4", "--json"],
+        "tower",
+    );
+    for policy in 0..3 {
+        let [tested, run] = [&found, &run].map(|r| &r["policies"][policy]["choices"]);
+        for node in 0..2 {
+            for key in ["node", "runs", "visits", "open"] {
+                assert_eq!(tested[node][key], run[node][key], "{key}");
+            }
+        }
+    }
+    // The default number of runs.
+    let found = json(&["options", "--json", "--policy", "random"], "tower");
+    assert_eq!(found["runs"], 10_000);
+}
+
+#[test]
+fn options_writes_a_table_for_each_node_and_measure() {
+    let output = mcb(&["options", "--runs", "500"], "tower");
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    let found = text(&output.stdout);
+    for part in [
+        "Tower: every option tried, 500 runs of each policy, seed 1",
+        "=== combo_seeker ===",
+        "climb.between: ",
+        "shop.buy: ",
+        "The policy's own choice: win ",
+        "difference, points",
+        "floor_reached  tests",
+        "(pass)",
+    ] {
+        assert!(found.contains(part), "no {part:?} in:\n{found}");
+    }
+    // Only `win` and `progress` of the signals are shown.
+    assert!(!found.contains("gold_left"), "{found}");
+    let widest = found.lines().map(|line| line.chars().count()).max();
+    assert!(widest.unwrap() <= 100, "{found}");
+
+    // Coin flip records nothing at the end and has no signals.
+    let output = mcb(&["options", "--runs", "10"], "coinflip");
+    assert_eq!(output.status.code(), Some(1));
+    let found = text(&output.stderr);
+    assert!(found.contains("there is nothing to measure"), "{found}");
+
+    let output = mcb(&["run", "--runs", "500"], "tower");
+    let found = text(&output.stdout);
+    for part in [
+        "Choices: available as a share of visits",
+        "shop.buy: reached by ",
+        "(pass)",
+    ] {
+        assert!(found.contains(part), "no {part:?} in:\n{found}");
+    }
+    let output = mcb(&["run", "--runs", "10"], "coinflip");
+    assert!(!text(&output.stdout).contains("Choices"));
+}
+
+#[test]
+fn options_shows_a_boolean_metric_as_a_share_and_its_difference_in_points() {
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("a boolean measure");
+    fs::create_dir_all(&root).unwrap();
+    let files = [
+        (
+            "game.yaml",
+            "version: 1
+start: main
+include: { state: state.yaml, graphs: main.yaml, policies: policies.yaml, metrics: metrics.yaml }
+",
+        ),
+        (
+            "state.yaml",
+            "variables:\n  x: { type: number, start: 0 }\n",
+        ),
+        (
+            "main.yaml",
+            "id: main
+entry: a
+nodes:
+  a:
+    type: choice
+    options:
+      low: { next: b }
+      high: { do: [{ set: x, to: 1 }], next: b }
+  b: { type: end }
+",
+        ),
+        (
+            "policies.yaml",
+            "w: { type: weighted, scores: { main.a: { low: \"1\", high: \"0\" } } }\n",
+        ),
+        ("metrics.yaml", "up: { value: \"x > 0\", at: run_end }\n"),
+    ];
+    for (name, content) in files {
+        fs::write(root.join(name), content).unwrap();
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_mcb"))
+        .args(["options", "--runs", "10"])
+        .arg(&root)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    let found = text(&output.stdout);
+    for part in [
+        "The policy's own choice: up 0%",
+        "share",
+        "difference, points",
+        "100%",
+        "+100 [",
+    ] {
+        assert!(found.contains(part), "no {part:?} in:\n{found}");
+    }
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_failed_trial_gives_the_command_that_leads_up_to_it() {
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("a failing option");
+    fs::create_dir_all(&root).unwrap();
+    let game = "version: 1
+start: main
+include: { state: state.yaml, graphs: main.yaml, policies: policies.yaml, metrics: metrics.yaml }
+";
+    let graph = "id: main
+entry: a
+nodes:
+  a:
+    type: choice
+    options:
+      keep: { next: b }
+      bad: { do: [{ set: x, to: \"1 / x\" }], next: b }
+  b: { type: end }
+";
+    let files = [
+        ("game.yaml", game),
+        (
+            "state.yaml",
+            "variables:\n  x: { type: number, start: 0 }\n",
+        ),
+        ("main.yaml", graph),
+        (
+            "policies.yaml",
+            "w: { type: weighted, scores: { main.a: { keep: \"1\", bad: \"0\" } } }\n",
+        ),
+        ("metrics.yaml", "x: { value: \"x\", at: run_end }\n"),
+    ];
+    for (name, content) in files {
+        fs::write(root.join(name), content).unwrap();
+    }
+    let mcb = env!("CARGO_BIN_EXE_mcb");
+    let output = Command::new(mcb)
+        .arg("options")
+        .arg(&root)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let found = text(&output.stderr);
+    let message = "run 0 under policy 'w' failed after trying 'bad' at visit 1 of main.a: ";
+    assert!(found.contains(message), "{found}");
+    assert!(found.contains("what comes later there differs"), "{found}");
+    let command = found.lines().last().unwrap().trim();
+    assert!(
+        command.ends_with(" --policy w --seed 1 --run 0 --campaign 1"),
+        "{found}"
+    );
+
+    // The same project without the choice has nothing to try.
+    fs::write(
+        root.join("main.yaml"),
+        "id: main\nentry: a\nnodes:\n  a: { type: end }\n",
+    )
+    .unwrap();
+    fs::write(root.join("policies.yaml"), "w: { type: random }\n").unwrap();
+    let output = Command::new(mcb)
+        .arg("options")
+        .arg(&root)
+        .output()
+        .unwrap();
+    let found = text(&output.stdout);
+    assert!(found.contains("no choice nodes"), "{found}");
+    fs::remove_dir_all(&root).unwrap();
 }

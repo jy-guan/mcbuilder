@@ -31,6 +31,24 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    /// Becomes a copy of `other`, keeping the memory already set aside.
+    pub(super) fn copy_from(&mut self, other: &Snapshot) {
+        self.policy = other.policy;
+        self.seed = other.seed;
+        self.run = other.run;
+        let (state, from) = (&mut self.state, &other.state);
+        state.variables.clone_from(&from.variables);
+        state.collections.clone_from(&from.collections);
+        state.stacks.clone_from(&from.stacks);
+        state.counters.clone_from(&from.counters);
+        state.stride = from.stride;
+        self.node = other.node;
+        self.finished = other.finished;
+        self.calls.clone_from(&other.calls);
+        self.visits.clone_from(&other.visits);
+        self.steps = other.steps;
+    }
+
     /// The policy that makes the run's choices.
     pub fn policy(&self) -> Option<PolicyId> {
         self.policy
@@ -126,7 +144,9 @@ pub struct Run<'g> {
     pub(super) values: Vec<f64>,
     /// What the metrics have recorded in this run.
     pub(super) records: Vec<Record>,
-    /// Whether to record; the exact solver does not.
+    /// What happened at the choice nodes; see [`ChoiceNode`](super::ChoiceNode).
+    pub(super) notes: Vec<usize>,
+    /// Whether to record and to note; the exact solver does neither.
     pub(super) recording: bool,
     /// What happens, if the run is being traced.
     pub(super) log: Option<Box<Log>>,
@@ -138,6 +158,8 @@ pub(super) enum Open<'g> {
     /// Outcomes or options whose weights are in `weights`, and their total.
     /// One is to be passed to [`Run::take`].
     Outcomes(&'g [Outcome], f64),
+    /// The same for the options of a `choice` node, under a random policy.
+    Choice(&'g [Outcome], f64),
     /// A draw whose item weights are in `weights`.
     Draw(&'g Draw),
     /// A pick whose weights are in `weights`, one for each place in its
@@ -176,6 +198,7 @@ impl Game {
             spot: Spot::New,
             values: Vec::new(),
             records: Vec::new(),
+            notes: Vec::new(),
             recording: true,
             log: None,
         }
@@ -192,6 +215,11 @@ impl<'g> Run<'g> {
     /// order. A [`Snapshot`] does not keep them.
     pub fn records(&self) -> &[Record] {
         &self.records
+    }
+
+    /// What happened at the choice nodes since this `Run` started on the run.
+    pub(crate) fn notes(&self) -> &[usize] {
+        &self.notes
     }
 
     /// Gives up the run, keeping where it got to.
@@ -219,6 +247,7 @@ impl<'g> Run<'g> {
         spare(&mut self.views);
         spare(&mut self.values);
         spare(&mut self.records);
+        spare(&mut self.notes);
     }
 
     /// Starts again as another run, keeping the memory already set aside.
@@ -278,6 +307,7 @@ impl<'g> Run<'g> {
         snapshot.visits.fill(0);
         snapshot.steps = 0;
         self.records.clear();
+        self.notes.clear();
     }
 
     /// Runs one node, including `call` and `end` nodes. Returns `false`, having
@@ -291,14 +321,7 @@ impl<'g> Run<'g> {
         let game = self.game;
         let id = self.snapshot.node;
         let node = &game.nodes[id.0];
-        if self.snapshot.steps >= game.limit {
-            let message = format!("the run passed the limit of {} steps", game.limit);
-            return Err(problem(&node.origin, message));
-        }
-        self.snapshot.steps += 1;
-        let visit = self.snapshot.visits[id.0];
-        self.snapshot.visits[id.0] += 1;
-        self.dice = Dice::Unused;
+        let visit = self.enter(id)?;
 
         let open = self.act(id)?;
         if matches!(open, Open::Nothing) {
@@ -315,12 +338,16 @@ impl<'g> Run<'g> {
             Dice::Seeded(stream) => stream,
             _ => Stream::new(snapshot.seed, snapshot.run, node.identity, visit),
         };
+        let choice = matches!(open, Open::Choice(..));
         match open {
             Open::Nothing => {}
-            Open::Outcomes(outcomes, total) => {
+            Open::Outcomes(outcomes, total) | Open::Choice(outcomes, total) => {
                 let picked = pick(&self.weights, total, stream.next_f64());
                 if self.log.is_some() {
                     self.log_outcome(id, total, picked);
+                }
+                if choice && self.recording {
+                    self.note_taken(id, picked);
                 }
                 // A module among the outcome's effects carries on from here.
                 self.dice = Dice::Seeded(stream);
@@ -338,11 +365,30 @@ impl<'g> Run<'g> {
                 if self.log.is_some() {
                     self.log_pick(choice, total, picked);
                 }
+                if self.recording {
+                    self.note_picked(id, choice, picked);
+                }
                 self.dice = Dice::Seeded(stream);
                 self.take_pick(choice, picked)?;
             }
         }
         Ok(true)
+    }
+
+    /// Counts the step and the visit to the node the run is at, as long as the
+    /// limit allows one more, and returns how often it had been there.
+    #[inline(always)]
+    pub(super) fn enter(&mut self, id: NodeId) -> Result<u32, Error> {
+        let game = self.game;
+        if self.snapshot.steps >= game.limit {
+            let message = format!("the run passed the limit of {} steps", game.limit);
+            return Err(problem(&game.nodes[id.0].origin, message));
+        }
+        self.snapshot.steps += 1;
+        let visit = self.snapshot.visits[id.0];
+        self.snapshot.visits[id.0] += 1;
+        self.dice = Dice::Unused;
+        Ok(visit)
     }
 
     /// Draws from the items whose weights are in `weights`.

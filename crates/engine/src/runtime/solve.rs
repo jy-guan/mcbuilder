@@ -170,7 +170,7 @@ impl Search<'_> {
         let mut run = exact(game, snapshot);
         match run.act(id).map_err(|error| stopped(&run, error))? {
             Open::Nothing => self.reach(run.snapshot, chance),
-            Open::Outcomes(outcomes, total) => {
+            Open::Outcomes(outcomes, total) | Open::Choice(outcomes, total) => {
                 let (from, weights) = (run.snapshot, run.weights);
                 for (outcome, weight) in outcomes.iter().zip(weights) {
                     let share = chance * (weight / total);

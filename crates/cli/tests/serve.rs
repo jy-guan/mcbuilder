@@ -80,10 +80,12 @@ fn failure(mut command: Command) -> String {
     String::from_utf8_lossy(&stderr).into_owned()
 }
 
-#[test]
-fn gives_the_results_that_run_prints() {
+/// The report of a job with these settings, and what the command named by its
+/// kind prints for them.
+fn served_and_printed(kind: &str, runs: &str) -> (Value, Value) {
     let server = serve(example("tower"));
-    let request = json!({ "kind": "run", "seed": 7, "campaign": 5, "runs": 2999 });
+    let asked: u64 = runs.parse().unwrap();
+    let request = json!({ "kind": kind, "seed": 7, "campaign": 5, "runs": asked });
     let started = server.send("POST", "/api/jobs", &request.to_string());
     let path = format!("/api/jobs/{}", started["id"]);
     let began = Instant::now();
@@ -96,16 +98,29 @@ fn gives_the_results_that_run_prints() {
         thread::sleep(Duration::from_millis(10));
     };
 
-    let mut run = mcb(&["run", "--json", "--seed", "7", "--campaign", "5"]);
-    let output = run
-        .args(["--runs", "2999"])
+    let mut command = mcb(&[kind, "--json", "--seed", "7", "--campaign", "5"]);
+    let output = command
+        .args(["--runs", runs])
         .arg(example("tower"))
         .output()
         .unwrap();
     assert!(output.status.success());
     let printed: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(printed["policies"].as_array().unwrap().len(), 3);
-    assert_eq!(job["report"], printed);
+    (job["report"].clone(), printed)
+}
+
+#[test]
+fn gives_the_results_that_run_prints() {
+    let (served, printed) = served_and_printed("run", "2999");
+    assert_eq!(served, printed);
+}
+
+#[test]
+fn gives_the_results_that_options_prints() {
+    let (served, printed) = served_and_printed("options", "999");
+    assert_eq!(served, printed);
+    assert!(printed["policies"][0]["choices"][0]["tests"].as_u64() > Some(0));
 }
 
 #[test]

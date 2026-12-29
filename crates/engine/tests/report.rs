@@ -810,7 +810,13 @@ fn reports_have_the_documented_shape() {
     );
     assert_eq!(json["runs"], 100);
     let policy = &json["policies"][0];
-    assert_eq!(keys(policy), "ends first metrics outcomes policy signals");
+    assert_eq!(
+        keys(policy),
+        "choices ends first metrics outcomes policy signals"
+    );
+    let choice = &policy["choices"][0];
+    assert_eq!(keys(choice), "node open options runs visits");
+    assert_eq!(keys(&choice["options"][0]), "available option taken");
     let names = "margin near power progress win";
     assert_eq!(keys(&json["signals"]), names);
     let signals = &policy["signals"];

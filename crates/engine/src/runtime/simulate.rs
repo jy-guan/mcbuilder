@@ -98,6 +98,13 @@ impl<F: Fn(u64) + Sync> Observer for F {
     }
 }
 
+/// Why [`Game::simulate_with`] is to give up a run.
+pub(crate) enum Halt<E> {
+    /// The observer asked to stop.
+    Stopped,
+    Failed(E),
+}
+
 /// The results of chunks, merged in pairs as they are finished. The pairs are
 /// those of a binary tree over the chunk numbers, so which results are merged
 /// does not depend on the order in which they arrive.
@@ -169,6 +176,33 @@ impl Game {
         merge: impl Fn(&mut T, T) + Sync,
         observer: impl Observer,
     ) -> Result<T, SimulateError> {
+        let play = |_: &mut (), run: &mut Run, result: &mut T| {
+            run.finish().map_err(Halt::Failed)?;
+            each(result, run);
+            Ok(())
+        };
+        let simulated = self.simulate_with(plan, init, || (), play, merge, observer);
+        simulated.map_err(|failed| match failed {
+            Some((run, error)) => SimulateError::Failed(Failure { run, error }),
+            None => SimulateError::Stopped,
+        })
+    }
+
+    /// [`Game::simulate`], with runs that the caller plays: `play` is given a
+    /// run at its start, to finish and add to the result, along with what
+    /// `worker` made for its thread.
+    ///
+    /// The error is that of the lowest failing run, with its number, or `None`
+    /// if the simulation was stopped.
+    pub(crate) fn simulate_with<'g, T: Send, W, E: Send>(
+        &'g self,
+        plan: &Plan,
+        init: impl Fn() -> T + Sync,
+        worker: impl Fn() -> W + Sync,
+        play: impl Fn(&mut W, &mut Run<'g>, &mut T) -> Result<(), Halt<E>> + Sync,
+        merge: impl Fn(&mut T, T) + Sync,
+        observer: impl Observer,
+    ) -> Result<T, Option<(u64, E)>> {
         let seed = plan.seed;
         let campaign = plan.campaign.get();
         let players = plan.players.min(u64::MAX / campaign);
@@ -186,6 +220,7 @@ impl Game {
             let mut failures = Vec::new();
             let mut run = self.start(plan.policy, seed, 0);
             run.keep_apart();
+            let mut own = worker();
             loop {
                 let chunk = next.fetch_add(1, Ordering::Relaxed);
                 // Chunks are taken in order, so every chunk before this one is
@@ -214,12 +249,18 @@ impl Game {
                         } else {
                             run.carry_on(seed, number);
                         }
-                        if let Err(error) = run.finish() {
-                            lowest.fetch_min(number, Ordering::Relaxed);
-                            failures.push(Failure { run: number, error });
-                            break 'chunk;
+                        match play(&mut own, &mut run, &mut result) {
+                            Ok(()) => {}
+                            Err(Halt::Failed(error)) => {
+                                lowest.fetch_min(number, Ordering::Relaxed);
+                                failures.push((number, error));
+                                break 'chunk;
+                            }
+                            Err(Halt::Stopped) => {
+                                stopped.store(true, Ordering::Relaxed);
+                                return failures;
+                            }
                         }
-                        each(&mut result, &run);
                     }
                 }
                 // After a failure the results are not wanted.
@@ -231,7 +272,7 @@ impl Game {
         };
 
         let threads = chunks.min(plan.threads.get() as u64);
-        let failures: Vec<Failure> = thread::scope(|scope| {
+        let failures: Vec<(u64, E)> = thread::scope(|scope| {
             let handles: Vec<_> = (0..threads).map(|_| scope.spawn(work)).collect();
             handles
                 .into_iter()
@@ -241,10 +282,10 @@ impl Game {
 
         // Once stopped, a lower run may have failed unseen.
         if stopped.into_inner() {
-            return Err(SimulateError::Stopped);
+            return Err(None);
         }
-        if let Some(first) = failures.into_iter().min_by_key(|failure| failure.run) {
-            return Err(SimulateError::Failed(first));
+        if let Some(first) = failures.into_iter().min_by_key(|failure| failure.0) {
+            return Err(Some(first));
         }
         Ok(tree.finish(init(), &merge))
     }

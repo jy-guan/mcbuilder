@@ -1,19 +1,33 @@
-import type { JobRequest, JobSettings } from '../api/types.ts';
+import type { JobKind, JobRequest, JobSettings } from '../api/types.ts';
 
-/** The settings as typed. */
+/** The settings as typed. Each kind of job has its own number of runs. */
 export interface Form {
   runs: string;
+  optionRuns: string;
   campaign: string;
   seed: string;
 }
 
-export const DEFAULTS: Form = { runs: '100000', campaign: '1', seed: '1' };
+export const DEFAULTS: Form = { runs: '100000', optionRuns: '10000', campaign: '1', seed: '1' };
 
-export function formOf(request: JobSettings): Form {
+/** The field that holds the runs of a kind of job. */
+export function runsField(kind: JobKind): 'runs' | 'optionRuns' {
+  return kind === 'options' ? 'optionRuns' : 'runs';
+}
+
+/** What was last asked for: by any job, and by the newest of each kind. */
+export interface Found {
+  last: JobSettings;
+  run?: JobSettings;
+  options?: JobSettings;
+}
+
+export function formOf({ last, run, options }: Found): Form {
   return {
-    runs: String(request.runs),
-    campaign: String(request.campaign),
-    seed: String(request.seed),
+    runs: run ? String(run.runs) : DEFAULTS.runs,
+    optionRuns: options ? String(options.runs) : DEFAULTS.optionRuns,
+    campaign: String(last.campaign),
+    seed: String(last.seed),
   };
 }
 
@@ -31,7 +45,7 @@ export interface Checked {
   request: JobRequest | null;
 }
 
-export function check(form: Form, policies: string[]): Checked {
+export function check(form: Form, policies: string[], kind: JobKind = 'run'): Checked {
   const errors: Checked['errors'] = {};
   const read = (field: keyof Form, least: number) => {
     const value = whole(form[field]);
@@ -41,11 +55,12 @@ export function check(form: Form, policies: string[]): Checked {
     }
     return value;
   };
-  const runs = read('runs', 1);
+  // Only the field that is shown can be wrong.
+  const runs = read(runsField(kind), 1);
   const campaign = read('campaign', 1);
   const seed = read('seed', 0);
   const ok = Object.keys(errors).length === 0;
-  return { errors, request: ok ? { kind: 'run', policies, seed, campaign, runs } : null };
+  return { errors, request: ok ? { kind, policies, seed, campaign, runs } : null };
 }
 
 /** The policies to show as chosen for a job's: none if it had them all. */

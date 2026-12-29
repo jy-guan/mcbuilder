@@ -1,6 +1,6 @@
 import { Button, Table } from '@mantine/core';
 import { useState, type ReactNode } from 'react';
-import type { Difference, PolicyReport, Report, Signals as Names, WallRow } from '../api/types.ts';
+import type { PolicyReport, Report, Signals as Names, WallRow } from '../api/types.ts';
 import * as format from '../lib/format.ts';
 import { formatHash, parseHash } from '../lib/hash.ts';
 import { groupParts, metricsNamed, policyKey, summaries } from '../lib/model.ts';
@@ -232,16 +232,6 @@ function Waits({ report, names }: Props) {
   );
 }
 
-function signed(value: number): string {
-  return `${value > 0 ? '+' : ''}${format.number(value)}`;
-}
-
-function difference({ difference, low, high }: Difference, scale: number): string {
-  const value = signed(difference * scale);
-  if (low === null || high === null) return value;
-  return `${value} (${signed(low * scale)} to ${signed(high * scale)})`;
-}
-
 function Gaps({ report, names }: Props) {
   const lack =
     names.win === null && names.progress === null
@@ -269,8 +259,8 @@ function Gaps({ report, names }: Props) {
           key: `${gap.policy} ${gap.other}`,
           name: `${gap.policy} - ${gap.other}`,
           cells: [
-            ...(gap.win ? [difference(gap.win, 100)] : []),
-            ...(gap.progress ? [difference(gap.progress, 1)] : []),
+            ...(gap.win ? [format.difference(gap.win, 100)] : []),
+            ...(gap.progress ? [format.difference(gap.progress, 1)] : []),
           ],
         }))}
       />

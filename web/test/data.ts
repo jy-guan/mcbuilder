@@ -53,6 +53,7 @@ export function policy(name: string | null, metrics: MetricReport[] = []): Polic
     ],
     first: [],
     metrics,
+    choices: [],
     signals: null,
   };
 }

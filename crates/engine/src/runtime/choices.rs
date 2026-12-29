@@ -20,6 +20,35 @@ impl<'g> Run<'g> {
         options: &'g [Outcome],
     ) -> Result<Open<'g>, Error> {
         let policy = self.policy(node)?;
+        let total = self.offer_options(node, conditions)?;
+        if self.recording {
+            self.note_options(node, total);
+        }
+        let Policy::Weighted(scores) = policy else {
+            return Ok(Open::Choice(options, total));
+        };
+        let Some(Scores::Options(scores)) = &scores[node.0] else {
+            unreachable!("checked when the game was built");
+        };
+        let index = self.best_option(scores)?;
+        if self.recording {
+            self.note_taken(node, index);
+        }
+        if self.log.is_some() {
+            self.log_scored(node, scores, index)?;
+        }
+        self.take(&options[index])?;
+        Ok(Open::Nothing)
+    }
+
+    /// Fills `weights` with 1 for each available option and 0 for the others,
+    /// and returns how many there are. It changes nothing of the run.
+    #[inline(always)]
+    pub(super) fn offer_options(
+        &mut self,
+        node: NodeId,
+        conditions: &[Option<Formula>],
+    ) -> Result<f64, Error> {
         self.weights.clear();
         let mut total = 0.0;
         for condition in conditions {
@@ -35,12 +64,13 @@ impl<'g> Run<'g> {
             let origin = &self.game.nodes[node.0].origin;
             return Err(problem(origin, "no option is available"));
         }
-        let Policy::Weighted(scores) = policy else {
-            return Ok(Open::Outcomes(options, total));
-        };
-        let Some(Scores::Options(scores)) = &scores[node.0] else {
-            unreachable!("checked when the game was built");
-        };
+        Ok(total)
+    }
+
+    /// The available option that scores highest, the first of equals. One must
+    /// be available, as `weights` says.
+    #[inline(always)]
+    pub(super) fn best_option(&self, scores: &[Formula]) -> Result<usize, Error> {
         let mut best: Option<(usize, f64)> = None;
         for (index, formula) in scores.iter().enumerate() {
             if self.weights[index] == 0.0 {
@@ -53,11 +83,7 @@ impl<'g> Run<'g> {
         }
         // Some option is available.
         let (index, _) = best.expect("an option to score");
-        if self.log.is_some() {
-            self.log_scored(node, scores, index)?;
-        }
-        self.take(&options[index])?;
-        Ok(Open::Nothing)
+        Ok(index)
     }
 
     /// A choice of an item, or of passing.
@@ -68,6 +94,32 @@ impl<'g> Run<'g> {
         choice: &'g Pick,
     ) -> Result<Open<'g>, Error> {
         let policy = self.policy(node)?;
+        let total = self.offer_items(choice)?;
+        if self.recording {
+            self.note_items(node, choice, total);
+        }
+        let Policy::Weighted(scores) = policy else {
+            return Ok(Open::Pick(choice, total));
+        };
+        let Some(Scores::Pick { pick, pass }) = &scores[node.0] else {
+            unreachable!("checked when the game was built");
+        };
+        let index = self.best_item(choice, pick, pass)?;
+        if self.recording {
+            self.note_picked(node, choice, index);
+        }
+        if self.log.is_some() {
+            self.log_scored_pick(choice, pick, pass, index)?;
+        }
+        self.take_pick(choice, index)?;
+        Ok(Open::Nothing)
+    }
+
+    /// Fills `weights` with 1 for each place of the collection whose item can
+    /// be picked and 0 for the others, then 1 for passing, and returns their
+    /// total. It changes nothing of the run.
+    #[inline(always)]
+    pub(super) fn offer_items(&mut self, choice: &Pick) -> Result<f64, Error> {
         let held = self.snapshot.state.collections[choice.from].len();
         self.weights.clear();
         let mut total = 1.0;
@@ -87,34 +139,96 @@ impl<'g> Run<'g> {
         }
         // Passing is always possible.
         self.weights.push(1.0);
-        let Policy::Weighted(scores) = policy else {
-            return Ok(Open::Pick(choice, total));
-        };
-        let Some(Scores::Pick { pick, pass }) = &scores[node.0] else {
-            unreachable!("checked when the game was built");
-        };
+        Ok(total)
+    }
+
+    /// The score of the copy at `index` of a pick's collection.
+    #[inline(always)]
+    pub(super) fn score_item(
+        &mut self,
+        choice: &Pick,
+        score: &Formula,
+        index: usize,
+    ) -> Result<f64, Error> {
+        let item = self.snapshot.state.collections[choice.from][index];
+        self.spot = Spot::At(choice.from, index);
+        self.value(score, Some(item))
+    }
+
+    /// The place picked by a weighted policy, which is beyond the collection to
+    /// pass. `weights` says what can be picked.
+    #[inline(always)]
+    pub(super) fn best_item(
+        &mut self,
+        choice: &Pick,
+        pick: &Formula,
+        pass: &Formula,
+    ) -> Result<usize, Error> {
+        let held = self.snapshot.state.collections[choice.from].len();
         let mut best: Option<(usize, f64)> = None;
         for index in 0..held {
             if self.weights[index] == 0.0 {
                 continue;
             }
-            let item = self.snapshot.state.collections[choice.from][index];
-            self.spot = Spot::At(choice.from, index);
-            let score = self.value(pick, Some(item))?;
+            let score = self.score_item(choice, pick, index)?;
             if best.is_none_or(|(_, highest)| score > highest) {
                 best = Some((index, score));
             }
         }
         let passing = self.value(pass, None)?;
-        let index = match best {
+        Ok(match best {
             Some((index, highest)) if highest >= passing => index,
             _ => held,
-        };
-        if self.log.is_some() {
-            self.log_scored_pick(choice, pick, pass, index)?;
+        })
+    }
+
+    /// Notes which options of a `choice` node are available, of which there are
+    /// `total`.
+    #[inline(always)]
+    fn note_options(&mut self, node: NodeId, total: f64) {
+        let base = self.game.nodes[node.0].notes;
+        for (index, &weight) in self.weights.iter().enumerate() {
+            if weight != 0.0 {
+                self.notes.push(base + index);
+            }
         }
-        self.take_pick(choice, index)?;
-        Ok(Open::Nothing)
+        if total > 1.0 {
+            self.notes.push(base + 2 * self.weights.len());
+        }
+    }
+
+    #[inline(always)]
+    pub(super) fn note_taken(&mut self, node: NodeId, index: usize) {
+        let base = self.game.nodes[node.0].notes;
+        self.notes.push(base + self.weights.len() + index);
+    }
+
+    /// Notes which items a `pick` node offers, each once however many copies
+    /// there are. `total` counts the copies and passing.
+    #[inline(always)]
+    fn note_items(&mut self, node: NodeId, choice: &Pick, total: f64) {
+        if total == 1.0 {
+            return;
+        }
+        let base = self.game.nodes[node.0].notes;
+        let held = &self.snapshot.state.collections[choice.from];
+        for (index, &item) in held.iter().enumerate() {
+            let offered = |i: usize| self.weights[i] != 0.0 && held[i] == item;
+            if self.weights[index] != 0.0 && !(0..index).any(offered) {
+                self.notes.push(base + item.0);
+            }
+        }
+        self.notes.push(base + 2 * (self.game.items.len() + 1));
+    }
+
+    /// Notes the item at `index` of the collection as taken, or passing.
+    #[inline(always)]
+    pub(super) fn note_picked(&mut self, node: NodeId, choice: &Pick, index: usize) {
+        let base = self.game.nodes[node.0].notes;
+        let held = &self.snapshot.state.collections[choice.from];
+        let pass = self.game.items.len();
+        let option = held.get(index).map_or(pass, |item| item.0);
+        self.notes.push(base + pass + 1 + option);
     }
 
     fn policy(&self, node: NodeId) -> Result<&'g Policy, Error> {

@@ -6,6 +6,9 @@ described in our own words.
 
 ```sh
 cargo run --release -p mcbuilder-example-balatro -- run examples/balatro
+
+# What each play and each thing in the shop is worth.
+cargo run --release -p mcbuilder-example-balatro -- options examples/balatro
 ```
 
 ## What is modelled

@@ -42,6 +42,9 @@ cargo run --release -p mcbuilder-cli -- run examples/tower
 # 5,000 players who make 20 runs each, under one policy, as JSON.
 cargo run --release -p mcbuilder-cli -- run examples/tower --policy big_spender --campaign 20 --json
 
+# What each option at each choice is worth.
+cargo run --release -p mcbuilder-cli -- options examples/tower
+
 # Exact chances, for a project small enough to follow every outcome.
 cargo run --release -p mcbuilder-cli -- exact examples/shop
 
@@ -60,7 +63,7 @@ cargo run --release -p mcbuilder-cli -- serve examples/tower
 ```
 
 `mcb serve <project>` starts a local server and prints its address. Open it in a browser to
-run the project and see the results, which are those of `mcb run`. The app is part of the
+run the project and see the results, which are those of `mcb run` and `mcb options`. The app is part of the
 program, so build it before the program; without it, the server offers only its requests.
 [The local server](docs/SERVER.md) describes them, and how to work on the app.
 

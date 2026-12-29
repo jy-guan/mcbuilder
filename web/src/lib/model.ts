@@ -3,12 +3,24 @@
 import type {
   ByGroup,
   GroupValue,
+  Job,
   MetricReport,
+  OptionsReport,
   PolicyReport,
   Report,
   Summary,
 } from '../api/types.ts';
 import { number, outcomeName } from './format.ts';
+
+// A job's kind says which report it has.
+
+export function runReport(job: Job | undefined): Report | null {
+  return job?.request.kind === 'run' ? ((job.report ?? null) as Report | null) : null;
+}
+
+export function optionsReport(job: Job | undefined): OptionsReport | null {
+  return job?.request.kind === 'options' ? ((job.report ?? null) as OptionsReport | null) : null;
+}
 
 export type PartKind = 'all' | 'group' | 'outcome';
 

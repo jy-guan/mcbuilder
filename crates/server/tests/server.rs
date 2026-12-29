@@ -305,6 +305,54 @@ fn runs_a_job_and_fills_in_its_request() {
     assert_eq!(rounded["report"]["runs"], 12);
 }
 
+const CHOOSING: &str = "id: main
+entry: a
+nodes:
+  a:
+    type: choice
+    options:
+      heads: { next: won }
+      tails: { next: lost }
+  won: { type: end, outcome: win }
+  lost: { type: end, outcome: loss }
+";
+
+#[test]
+fn a_job_tries_the_options_and_can_be_cancelled() {
+    let server = start();
+    server.set("main.yaml", CHOOSING);
+    let job = server.finished(json!({ "kind": "options", "policies": ["one"] }));
+    assert_eq!(job["state"], "done", "{job}");
+    // Its own default, and the progress is in runs, not in trials.
+    assert_eq!(job["request"]["runs"], 10_000);
+    assert_eq!(
+        (&job["total"], &job["done"]),
+        (&10_000.into(), &10_000.into())
+    );
+    let report = &job["report"];
+    assert_eq!(
+        report["measures"],
+        json!([{ "measure": "left", "of": "metric", "type": "number"}])
+    );
+    let choice = &report["policies"][0]["choices"][0];
+    assert_eq!(
+        (&choice["node"], &choice["tests"]),
+        (&"main.a".into(), &10_000.into())
+    );
+    assert_eq!(choice["options"][1]["option"], "tails");
+
+    let id = server.started(json!({ "kind": "options", "runs": ENDLESS }))["id"].clone();
+    server.wait(&id, |job| job["done"] != 0);
+    let answer = server.delete(&format!("/api/jobs/{id}"));
+    assert_eq!(answer.json()["state"], "cancelled");
+
+    // With nothing to measure it is not started.
+    server.set("metrics.yaml", "{}\n");
+    let error = refused(&server.post(r#"{"kind":"options"}"#), 422);
+    let message = error["message"].as_str().unwrap();
+    assert!(message.contains("nothing to measure"), "{message}");
+}
+
 #[test]
 fn only_one_job_runs_and_it_can_be_cancelled() {
     let server = start();

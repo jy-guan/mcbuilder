@@ -73,6 +73,28 @@ values: Array<ValueShare> | null,
 bins: Bins | null, };
 
 /**
+ * What a policy did at one `choice` node.
+ */
+export type ChoiceReport = { 
+/**
+ * The graph and name of the node.
+ */
+node: string, 
+/**
+ * Runs that reached it.
+ */
+runs: number, visits: number, 
+/**
+ * Visits with at least two different options.
+ */
+open: number, 
+/**
+ * In file order; items in the order of the items file, then passing. Items
+ * that were never available are left out.
+ */
+options: Array<OptionCount>, };
+
+/**
  * A difference with its 95% interval.
  */
 export type Difference = { difference: number, 
@@ -134,14 +156,23 @@ export type Job = { id: number, fingerprint: string, request: JobSettings, state
 /**
  * Left out of lists.
  */
-report?: Report | null, };
+report?: JobReport | null, };
 
-export type JobKind = "run";
+export type JobKind = "run" | "options";
+
+/**
+ * The report of a job, as its kind has it.
+ */
+export type JobReport = Report | OptionsReport;
 
 /**
  * The body of a request to start a job.
  */
-export type JobRequest = { kind: JobKind, policies?: Array<string>, seed?: number, campaign?: number, runs?: number, };
+export type JobRequest = { kind: JobKind, policies?: Array<string>, seed?: number, campaign?: number, 
+/**
+ * The default is that of the command that `kind` names.
+ */
+runs?: number, };
 
 /**
  * What a job was asked to do, with everything filled in.
@@ -164,6 +195,32 @@ margin: Summary,
  * `None` without `near` or a loss.
  */
 near: Near | null, };
+
+/**
+ * A mean, or for `win` a share, with its 95% interval.
+ */
+export type Mean = { mean: number, 
+/**
+ * `None`, as is `high`, for a metric if only one player had a test.
+ */
+low: number | null, high: number | null, };
+
+/**
+ * Something that is measured of how a run ends.
+ */
+export type Measure = { 
+/**
+ * `win`, or the name of a metric.
+ */
+measure: string, 
+/**
+ * `outcome` for `win`, and `metric` for a metric.
+ */
+of: "outcome" | "metric", 
+/**
+ * `number` or `boolean`; `win` is boolean.
+ */
+type: "number" | "boolean", };
 
 /**
  * One metric, summarized as a whole and in parts.
@@ -194,6 +251,58 @@ export type Near = { runs: number,
  * Of the losses.
  */
 share: number, low: number, high: number, };
+
+/**
+ * One option of a `choice` node.
+ */
+export type OptionCount = { 
+/**
+ * Its name, or that of the item; `None` for passing.
+ */
+option: string | null, 
+/**
+ * Visits at which it was available.
+ */
+available: number, taken: number, };
+
+/**
+ * What an option gave of one measure.
+ */
+export type OptionResult = { mean: number, low: number | null, high: number | null, 
+/**
+ * From the policy's own choice at the same moments.
+ */
+difference: Difference, 
+/**
+ * The share of the tests in which this option alone gave the highest.
+ */
+highest: number, };
+
+/**
+ * The choices of one policy.
+ */
+export type OptionsPolicy = { policy: string | null, choices: Array<TestedChoice>, };
+
+/**
+ * What every option of the choices is worth.
+ */
+export type OptionsReport = { 
+/**
+ * The project's name, if it has one.
+ */
+project: string | null, seed: number, 
+/**
+ * Runs of each policy.
+ */
+runs: number, campaign: number, 
+/**
+ * The `progress` of the signals, if given; it is among the measures.
+ */
+progress: string | null, 
+/**
+ * The order of every `results` and `own`.
+ */
+measures: Array<Measure>, policies: Array<OptionsPolicy>, };
 
 /**
  * The runs that ended with an outcome.
@@ -228,6 +337,10 @@ ends: Array<EndShare>,
  * Empty without campaigns.
  */
 first: Array<First>, metrics: Array<MetricReport>, 
+/**
+ * Each `choice` node, in the order of the files.
+ */
+choices: Array<ChoiceReport>, 
 /**
  * `None` if the project has no signals.
  */
@@ -328,6 +441,42 @@ values: Array<ValueShare> | null,
  * recorded nothing, or if the numbers are too extreme for finite edges.
  */
 bins: Bins | null, };
+
+/**
+ * A `choice` node, as in a [`ChoiceReport`](super::ChoiceReport), with its
+ * tests.
+ */
+export type TestedChoice = { node: string, runs: number, visits: number, open: number, 
+/**
+ * Runs with an open visit, each of which was tested once.
+ */
+tests: number, 
+/**
+ * What the policy's own choice gives, over all tests, for each measure;
+ * empty without tests.
+ */
+own: Array<Mean>, options: Array<TestedOption>, };
+
+/**
+ * One option of a `choice` node, and what it gave.
+ */
+export type TestedOption = { 
+/**
+ * `None` for passing.
+ */
+option: string | null, available: number, taken: number, 
+/**
+ * The tests in which it was available.
+ */
+tests: number, 
+/**
+ * The share of these in which it was the policy's own choice.
+ */
+own: number | null, 
+/**
+ * For each measure; empty if it was never tested.
+ */
+results: Array<OptionResult>, };
 
 /**
  * How often a value was recorded.

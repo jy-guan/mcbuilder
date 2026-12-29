@@ -1,3 +1,5 @@
+import type { Difference } from '../api/types.ts';
+
 // The rounding of the text output of `mcb run`; see crates/cli/src/results.rs.
 // Ties go to the even digit there, which `toFixed` alone would not do.
 
@@ -77,6 +79,19 @@ export function mean(
   if (low === null || high === null) return shown;
   const scale = boolean ? 100 : 1;
   return `${shown} (${number(low * scale)} to ${number(high * scale)})`;
+}
+
+/** A number with its sign, unless it is 0. */
+export function signed(value: number): string {
+  return `${value > 0 ? '+' : ''}${number(value)}`;
+}
+
+/** A difference with its interval, if it has one. */
+export function difference(found: Difference, scale: number): string {
+  const { difference, low, high } = found;
+  const value = signed(difference * scale);
+  if (low === null || high === null) return value;
+  return `${value} (${signed(low * scale)} to ${signed(high * scale)})`;
 }
 
 export function outcomeName(outcome: string | null): string {

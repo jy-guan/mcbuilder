@@ -409,7 +409,7 @@ impl Tally {
 /// The interval of a share that is a ratio over players: `y` of `n`, of which
 /// `with` players have some of `n`, out of `players` in all. `variance` is that
 /// of the ratio.
-fn interval(
+pub(super) fn interval(
     (y, n): (u64, u64),
     with: u64,
     players: u64,
@@ -600,6 +600,15 @@ fn win_gap(
     } else {
         0.0
     };
+    newcombe(phi, (p1, l1, u1), (p2, l2, u2))
+}
+
+/// Newcombe's interval for the difference of two shares that are `phi` alike.
+pub(super) fn newcombe(
+    phi: f64,
+    (p1, l1, u1): (f64, f64, f64),
+    (p2, l2, u2): (f64, f64, f64),
+) -> Difference {
     // Not below 0, save by rounding.
     let root = |x: f64, y: f64| (x * x - 2.0 * phi * x * y + y * y).max(0.0).sqrt();
     let difference = p1 - p2;

@@ -3,7 +3,7 @@ import { originFor } from '../proxy.ts';
 import * as format from '../src/lib/format.ts';
 import { formatHash, parseHash, type View } from '../src/lib/hash.ts';
 import { column, domain, histogram, linear, row, ticks } from '../src/lib/scale.ts';
-import { check, chosenOf, DEFAULTS } from '../src/lib/settings.ts';
+import { check, chosenOf, DEFAULTS, formOf } from '../src/lib/settings.ts';
 import { summary } from './data.ts';
 
 describe('numbers, as mcb run writes them', () => {
@@ -42,6 +42,8 @@ describe('the address', () => {
       page: 'metrics',
       metric: 'a & b = c? #d%20+ é',
       part: 'group:"x&y"',
+      node: 'a.b & c',
+      measure: 'win=?',
       policies: ['p q', 'r,s'],
     };
     expect(parseHash(formatHash(view))).toEqual(view);
@@ -50,7 +52,7 @@ describe('the address', () => {
   it('tells all the policies chosen from none said', () => {
     expect(parseHash('').policies).toBeNull();
     expect(parseHash('#/metrics?metric=a').page).toBe('metrics');
-    const all: View = { page: 'overview', metric: null, part: 'all', policies: [] };
+    const all: View = { page: 'overview', metric: null, part: 'all', node: null, measure: null, policies: [] };
     expect(parseHash(formatHash(all))).toEqual(all);
     expect(formatHash({ ...all, policies: null })).toBe('#/overview');
   });
@@ -58,7 +60,7 @@ describe('the address', () => {
 
 describe('the settings', () => {
   it('makes a request from what was typed', () => {
-    const { request } = check({ runs: '1,000', campaign: ' 5 ', seed: '0' }, ['a']);
+    const { request } = check({ ...DEFAULTS, runs: '1,000', campaign: ' 5 ', seed: '0' }, ['a']);
     expect(request).toEqual({ kind: 'run', policies: ['a'], runs: 1000, campaign: 5, seed: 0 });
   });
 
@@ -68,6 +70,23 @@ describe('the settings', () => {
       expect(checked.request).toBeNull();
       expect(Object.keys(checked.errors)).toEqual(['runs']);
     }
+  });
+
+  it('keeps the runs of each kind of job', () => {
+    const form = { ...DEFAULTS, runs: '0', optionRuns: '250' };
+    const { request } = check(form, [], 'options');
+    expect(request).toMatchObject({ kind: 'options', runs: 250 });
+    expect(Object.keys(check(form, [], 'run').errors)).toEqual(['runs']);
+    expect(Object.keys(check({ ...DEFAULTS, optionRuns: 'x' }, [], 'options').errors)).toEqual([
+      'optionRuns',
+    ]);
+    const last = { kind: 'run' as const, policies: [], seed: 3, campaign: 2, runs: 50 };
+    expect(formOf({ last, run: last })).toEqual({
+      runs: '50',
+      optionRuns: '10000',
+      campaign: '2',
+      seed: '3',
+    });
   });
 
   it('shows all the policies as none chosen', () => {

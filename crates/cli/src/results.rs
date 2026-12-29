@@ -1,10 +1,10 @@
-//! The `run`, `exact` and `trace` commands.
+//! The `run`, `options`, `exact` and `trace` commands.
 
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::Path;
 
 use mcbuilder_engine::Registry;
-use mcbuilder_engine::report::{ExactError, PolicyError, ReportError};
+use mcbuilder_engine::report::{ExactError, OptionsError, PolicyError, ReportError};
 use mcbuilder_engine::runtime::{Game, Plan, PolicyId, Unsolved};
 use serde::Serialize;
 
@@ -27,20 +27,7 @@ pub(crate) fn run(registry: &Registry, folder: &Path, options: &RunOptions) -> b
     let Some((game, policies)) = prepare(registry, folder, &options.policies) else {
         return false;
     };
-    let campaign = options.campaign;
-    let threads = threads_or_all(options.threads);
-    let players = options.runs.get().div_ceil(campaign.get());
-    let total = players
-        .saturating_mul(campaign.get())
-        .saturating_mul(policies.len() as u64);
-    let progress = Progress::new("runs", Some(total));
-    let plan = Plan {
-        policy: None,
-        seed: options.seed,
-        players,
-        campaign,
-        threads,
-    };
+    let (plan, progress) = planned(options, policies.len());
     let report = game.report_policies(&plan, &policies, |runs| progress.add(runs));
     progress.finish();
     match report {
@@ -52,22 +39,77 @@ pub(crate) fn run(registry: &Registry, folder: &Path, options: &RunOptions) -> b
     }
 }
 
+pub(crate) fn options(registry: &Registry, folder: &Path, options: &RunOptions) -> bool {
+    let Some((game, policies)) = prepare(registry, folder, &options.policies) else {
+        return false;
+    };
+    let (plan, progress) = planned(options, policies.len());
+    let report = game.options_report(&plan, &policies, |runs| progress.add(runs));
+    progress.finish();
+    match report {
+        Ok(report) => output(options.json, &report, || text::options(&report)),
+        Err(OptionsError::Run(error)) => {
+            failed(folder, &plan, &error);
+            false
+        }
+        Err(OptionsError::Trial(error)) => {
+            complain!("error: {error}");
+            complain!(
+                "To see the run up to that visit (it is the run as the policy plays it, so what \
+                 comes later there differs):"
+            );
+            complain!(
+                "  {}",
+                trace_command(folder, &plan, error.name.as_deref(), error.run)
+            );
+            false
+        }
+        Err(error @ OptionsError::NothingToMeasure) => {
+            complain!("error: {error}");
+            false
+        }
+    }
+}
+
+/// The plan of the runs asked for, and a progress bar for those of all the
+/// policies.
+fn planned(options: &RunOptions, policies: usize) -> (Plan, Progress) {
+    let campaign = options.campaign;
+    let players = options.runs.get().div_ceil(campaign.get());
+    let total = players
+        .saturating_mul(campaign.get())
+        .saturating_mul(policies as u64);
+    let plan = Plan {
+        policy: None,
+        seed: options.seed,
+        players,
+        campaign,
+        threads: threads_or_all(options.threads),
+    };
+    (plan, Progress::new("runs", Some(total)))
+}
+
 fn failed(folder: &Path, plan: &Plan, error: &PolicyError) {
     complain!("error: {error}");
     let ReportError::Failed(failure) = &error.error else {
         return;
     };
+    let command = trace_command(folder, plan, error.name.as_deref(), failure.run);
+    complain!("To see what happened:\n  {command}");
+}
+
+/// The command that traces one of the runs of a plan.
+fn trace_command(folder: &Path, plan: &Plan, policy: Option<&str>, run: u64) -> String {
     let program = std::env::args_os().next().unwrap_or_else(|| "mcb".into());
-    let policy = error.name.as_ref().map(|name| format!(" --policy {name}"));
-    complain!(
-        "To see what happened:\n  {} trace {}{} --seed {} --run {} --campaign {}",
+    let policy = policy.map(|name| format!(" --policy {name}"));
+    format!(
+        "{} trace {}{} --seed {} --run {run} --campaign {}",
         quoted(&program.to_string_lossy()),
         quoted(&folder.to_string_lossy()),
         policy.unwrap_or_default(),
         plan.seed,
-        failure.run,
         plan.campaign
-    );
+    )
 }
 
 pub(crate) fn exact(

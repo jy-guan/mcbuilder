@@ -132,6 +132,7 @@ impl<'a> Builder<'a> {
                     origin: node.origin.clone(),
                     identity: random::identity(id, name),
                     action,
+                    notes: 0,
                     options: match &node.kind {
                         NodeKind::Chance { outcomes, .. } => outcomes.keys().cloned().collect(),
                         NodeKind::Choice { options, .. } => options.keys().cloned().collect(),
@@ -140,7 +141,19 @@ impl<'a> Builder<'a> {
                 }));
             }
         }
-        let nodes: Option<Vec<Node>> = nodes.into_iter().collect();
+        let mut nodes: Option<Vec<Node>> = nodes.into_iter().collect();
+        let mut choices = Vec::new();
+        let mut notes = 0;
+        for (index, node) in nodes.iter_mut().flatten().enumerate() {
+            let width = match &node.action {
+                Action::Choice { options, .. } => options.len(),
+                Action::Pick(_) => items.len() + 1,
+                _ => continue,
+            };
+            node.notes = notes;
+            notes += 2 * width + 1;
+            choices.push(NodeId(index));
+        }
         let mut start = self.compiler.start_state();
         // As for values stored during a run: no -0.
         for value in &mut start.variables {
@@ -150,6 +163,8 @@ impl<'a> Builder<'a> {
             (Some(entry), Some(nodes), Some(statuses)) if self.errors.is_empty() => Ok(Game {
                 nodes,
                 entry,
+                choices,
+                notes,
                 start,
                 variables,
                 texts: self.compiler.texts().map(str::to_string).collect(),

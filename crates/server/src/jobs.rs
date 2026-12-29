@@ -9,7 +9,7 @@ use std::thread;
 use std::time::Instant;
 
 use mcbuilder_engine::Game;
-use mcbuilder_engine::report::Report;
+use mcbuilder_engine::report::{OptionsReport, Report};
 use mcbuilder_engine::runtime::{Observer, Plan, PolicyId};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
@@ -22,7 +22,20 @@ const KEPT: usize = 20;
 #[cfg_attr(any(test, feature = "ts"), derive(ts_rs::TS))]
 #[cfg_attr(any(test, feature = "ts"), ts(rename = "JobKind"))]
 pub(crate) enum Kind {
+    /// What `mcb run` reports.
     Run,
+    /// What `mcb options` reports.
+    Options,
+}
+
+/// The report of a job, as its kind has it.
+#[derive(Serialize)]
+#[serde(untagged)]
+#[cfg_attr(any(test, feature = "ts"), derive(ts_rs::TS))]
+#[cfg_attr(any(test, feature = "ts"), ts(rename = "JobReport"))]
+pub(crate) enum Made {
+    Run(Report),
+    Options(OptionsReport),
 }
 
 /// What a job was asked to do, with everything filled in.
@@ -92,7 +105,10 @@ impl Jobs {
         let worker = Arc::clone(&job);
         let spawned = thread::Builder::new()
             .name("job".to_string())
-            .spawn(move || worker.work(&work.game, &work.plan, &work.policies));
+            .spawn(move || {
+                let kind = worker.settings.kind;
+                worker.work(kind, &work.game, &work.plan, &work.policies)
+            });
         if let Err(error) = spawned {
             job.finish(Outcome::Failed(format!("cannot start a thread: {error}")));
         }
@@ -128,7 +144,7 @@ struct End {
 }
 
 enum Outcome {
-    Done(Box<Report>),
+    Done(Box<Made>),
     Failed(String),
     Cancelled,
 }
@@ -163,7 +179,7 @@ pub(crate) struct View<'a> {
     /// Left out of lists.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(any(test, feature = "ts"), ts(optional))]
-    report: Option<Option<&'a Report>>,
+    report: Option<Option<&'a Made>>,
 }
 
 impl Job {
@@ -171,15 +187,22 @@ impl Job {
         self.end.borrow().is_none()
     }
 
-    fn work(&self, game: &Game, plan: &Plan, policies: &[Option<PolicyId>]) {
+    fn work(&self, kind: Kind, game: &Game, plan: &Plan, policies: &[Option<PolicyId>]) {
         // Custom modules may panic. Nothing that was being worked on is used
         // again, so it does not matter what state a panic left it in.
-        let report = panic::catch_unwind(AssertUnwindSafe(|| {
-            game.report_policies(plan, policies, self)
+        let report = panic::catch_unwind(AssertUnwindSafe(|| match kind {
+            Kind::Run => {
+                let report = game.report_policies(plan, policies, self);
+                report.map(Made::Run).map_err(|error| error.to_string())
+            }
+            Kind::Options => {
+                let report = game.options_report(plan, policies, self);
+                report.map(Made::Options).map_err(|error| error.to_string())
+            }
         }));
         self.finish(match report {
             Ok(Ok(report)) => Outcome::Done(Box::new(report)),
-            Ok(Err(error)) => Outcome::Failed(error.to_string()),
+            Ok(Err(message)) => Outcome::Failed(message),
             Err(payload) => {
                 let message = panic_message(&*payload);
                 Outcome::Failed(format!("the simulation panicked: {message}"))

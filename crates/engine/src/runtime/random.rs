@@ -27,6 +27,11 @@ pub(super) fn identity(graph: &str, node: &str) -> u64 {
     hash(format!("{graph}.{node}").as_bytes())
 }
 
+/// What keys a stream of a node that is for something other than running it.
+pub(super) fn keyed(identity: u64, purpose: &str) -> u64 {
+    identity ^ hash(purpose.as_bytes())
+}
+
 /// Where a module's random numbers come from in one node visit.
 pub(crate) enum Dice {
     /// Nothing has been rolled yet.
@@ -74,7 +79,7 @@ impl Stream {
         Self(key)
     }
 
-    fn next_u64(&mut self) -> u64 {
+    pub(super) fn next_u64(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(GAMMA);
         mix(self.0)
     }

@@ -1,7 +1,7 @@
 # The local server
 
 `mcb serve <project>` starts a server for one project and prints its address. It is what the
-web app talks to. It gives the same results as `mcb run` for the same settings.
+web app talks to. It gives the same results as `mcb run` and `mcb options` for the same settings.
 
 | Option | Meaning |
 |---|---|
@@ -65,14 +65,14 @@ metrics: [{ metric: floor_reached, at: run_end }]
 Starts a job and returns it, with status 201. Only `kind` is required:
 
 ```yaml
-kind: run
+kind: run            # or options
 policies: [random]   # all of them if left out or empty
 seed: 1              # up to 9007199254740991, the largest whole number a browser keeps exact
 campaign: 1
 runs: 100000
 ```
 
-The defaults and the rounding of `runs` are those of `mcb run`. Status 422 means that
+The defaults and the rounding of `runs` are those of the command that `kind` names. Status 422 means that
 the request or the project has a mistake, and 409 that another job is running: a job uses
 every core, so there is only one at a time.
 
@@ -83,11 +83,11 @@ id: 3
 fingerprint: 9f3c01d2a4b56e78   # of the files that the job used
 request: { kind: run, policies: [random], seed: 1, campaign: 1, runs: 100000 }  # as used, with `runs` rounded up
 state: running                  # running, done, failed or cancelled
-done: 20480                     # runs so far, over all policies
+done: 20480                     # runs so far, over all policies; not those that try options
 total: 100000
 seconds: 0.02                   # so far, or in all
 message: null                   # why it failed; after a panic in a module, only what it said
-report: null                    # when done, exactly what `mcb run --json` prints
+report: null                    # when done, exactly what the command prints with `--json`
 ```
 
 A result is out of date if its `fingerprint` is not that of the project.

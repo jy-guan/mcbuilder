@@ -2,6 +2,8 @@
 //! for what each part means. Serialized, a report is the JSON described there.
 
 mod bins;
+mod choices;
+mod options;
 mod signals;
 mod stats;
 
@@ -11,13 +13,19 @@ use std::fmt;
 use serde::Serialize;
 
 pub use self::bins::Bins;
+use self::choices::Counts;
+pub use self::choices::{ChoiceReport, OptionCount};
+pub use self::options::{
+    Mean, Measure, OptionResult, OptionsError, OptionsPolicy, OptionsReport, TestedChoice,
+    TestedOption, TrialError,
+};
 pub use self::signals::{Difference, Gap, Losses, Near, PolicySignals, Signals, Waits, WallRow};
 use self::stats::{Clusters, Dist, Moments, effective, key, normal, value_of, wilson};
 use crate::error::Error;
 pub use crate::runtime::Value;
 use crate::runtime::{
-    Failure, Game, NodeId, Observer, Plan, PolicyId, Record, Run, SimulateError, Unsolved, env,
-    problem,
+    Failure, Game, Metric, NodeId, Observer, Plan, PolicyId, Record, Run, SimulateError, Unsolved,
+    env, problem,
 };
 
 /// The most groups a metric may have.
@@ -56,6 +64,8 @@ pub struct PolicyReport {
     /// Empty without campaigns.
     pub first: Vec<First>,
     pub metrics: Vec<MetricReport<Summary>>,
+    /// Each `choice` node, in the order of the files.
+    pub choices: Vec<ChoiceReport>,
     /// `None` if the project has no signals.
     pub signals: Option<PolicySignals>,
 }
@@ -507,7 +517,6 @@ struct Seen {
 }
 
 /// What a chunk of a simulation has seen.
-#[derive(Default)]
 struct Tally {
     /// For each end, then each outcome.
     seen: Vec<Seen>,
@@ -518,6 +527,7 @@ struct Tally {
     /// For each outcome, how many players first had it at each run.
     firsts: Vec<BTreeMap<u64, u64>>,
     metrics: Vec<Recorded>,
+    choices: Counts,
     /// The metric and cell of those the current player has touched.
     cells: Vec<(usize, usize)>,
     /// `None` if the project has no signals.
@@ -539,12 +549,14 @@ impl Tally {
             first: vec![0; outcomes],
             firsts: vec![BTreeMap::new(); outcomes],
             metrics: metrics.collect(),
+            choices: Counts::new(game),
             cells: Vec::new(),
             signals: signals.map(Box::new),
         }
     }
 
-    fn add(&mut self, layout: &Layout, run: &Run, campaign: u64) {
+    fn add(&mut self, game: &Game, layout: &Layout, run: &Run, campaign: u64) {
+        self.choices.add(game, run);
         let snapshot = run.snapshot();
         let node = snapshot.end().expect("a finished run");
         let end = layout.end_at[node.0];
@@ -627,6 +639,7 @@ impl Tally {
         for (mine, theirs) in self.metrics.iter_mut().zip(other.metrics) {
             mine.merge(theirs);
         }
+        self.choices.merge(&other.choices);
         if let (Some(mine), Some(theirs)) = (&mut self.signals, other.signals) {
             mine.merge(*theirs);
         }
@@ -751,10 +764,7 @@ fn metric_report<S>(
     Ok(MetricReport {
         metric: metric.name.clone(),
         at: metric.at.clone(),
-        kind: match metric.value.result(0.0) {
-            Value::Boolean(_) => "boolean",
-            _ => "number",
-        },
+        kind: metric.kind(),
         all: summarize(&recorded.cells[0]).1,
         by: groups(game, index, recorded, &summarize)?,
         outcomes: outcomes
@@ -768,6 +778,16 @@ fn metric_report<S>(
             })
             .collect(),
     })
+}
+
+impl Metric {
+    /// `number` or `boolean`, as reports name it.
+    fn kind(&self) -> &'static str {
+        match self.value.result(0.0) {
+            Value::Boolean(_) => "boolean",
+            _ => "number",
+        }
+    }
 }
 
 impl Game {
@@ -843,7 +863,7 @@ impl Game {
             .simulate(
                 plan,
                 || Tally::new(self, layout, plan, compared),
-                |tally, run| tally.add(layout, run, campaign),
+                |tally, run| tally.add(self, layout, run, campaign),
                 Tally::merge,
                 observer,
             )
@@ -917,6 +937,12 @@ impl Game {
                 .map(|(outcome, seen)| first(outcome.clone(), seen, players))
                 .collect(),
             metrics: metrics.collect::<Result<_, _>>()?,
+            choices: tally
+                .choices
+                .report(self)
+                .into_iter()
+                .map(|(node, _)| node)
+                .collect(),
             signals: None,
         })
     }

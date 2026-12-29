@@ -17,6 +17,7 @@ export function Header({ name, view }: { name: string; view: View }) {
       <nav aria-label="Pages">
         {link('overview', 'Overview')}
         {link('metrics', 'Metrics')}
+        {link('choices', 'Choices')}
       </nav>
       <SegmentedControl
         aria-label="Colours"

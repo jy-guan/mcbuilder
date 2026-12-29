@@ -15,6 +15,7 @@
 mod build;
 mod choices;
 mod events;
+mod moments;
 mod random;
 mod run;
 mod simulate;
@@ -26,9 +27,11 @@ use std::sync::Arc;
 
 use indexmap::{IndexMap, IndexSet};
 
+pub(crate) use self::moments::{Moments, Tried};
 pub(crate) use self::random::Dice;
 pub use self::run::{Record, Run, Snapshot};
 pub(crate) use self::run::{env, problem};
+pub(crate) use self::simulate::Halt;
 pub use self::simulate::{Failure, Observer, Plan, SimulateError};
 pub use self::solve::{End, Solution, Unsolved};
 pub use self::trace::{Counters, Entry, Odds, Step, Trace, Value, What};
@@ -52,6 +55,11 @@ pub struct Game {
     nodes: Vec<Node>,
     /// The first node of the start graph.
     entry: NodeId,
+    /// The `choice` nodes, in the order of the files.
+    choices: Vec<NodeId>,
+    /// How many different notes a run can make of its choices; see
+    /// [`ChoiceNode`].
+    notes: usize,
     /// The state every run starts in.
     start: State,
     /// Each variable's type, in the order of [`State::variables`].
@@ -211,6 +219,24 @@ struct Node {
     action: Action,
     /// The names of its outcomes or options, in order.
     options: Vec<String>,
+    /// Where the notes of a `choice` node begin.
+    notes: usize,
+}
+
+/// A `choice` node, and how a run notes what happened there.
+///
+/// Its options are those named in the file, or, for a `pick` node, every item
+/// and then passing. A note is a number from `base` up: `base + i` says that
+/// option `i` was available at a visit, `base + width + i` that it was taken,
+/// and `base + 2 * width` that the visit was open, with at least two different
+/// options. Passing, which is always available, is not noted as such.
+pub(crate) struct ChoiceNode {
+    pub id: NodeId,
+    pub base: usize,
+    /// The number of options.
+    pub width: usize,
+    /// Whether it picks an item.
+    pub pick: bool,
 }
 
 /// What a node does.
@@ -407,6 +433,44 @@ impl Game {
 
     pub(crate) fn node_count(&self) -> usize {
         self.nodes.len()
+    }
+
+    /// The `choice` nodes, in the order of the files.
+    pub(crate) fn choice_nodes(&self) -> impl Iterator<Item = ChoiceNode> {
+        self.choices.iter().map(|&id| self.choice_node(id))
+    }
+
+    fn choice_node(&self, id: NodeId) -> ChoiceNode {
+        let node = &self.nodes[id.0];
+        let (width, pick) = match &node.action {
+            Action::Pick(_) => (self.items.len() + 1, true),
+            _ => (node.options.len(), false),
+        };
+        ChoiceNode {
+            id,
+            base: node.notes,
+            width,
+            pick,
+        }
+    }
+
+    /// The number of different notes; see [`ChoiceNode`].
+    pub(crate) fn note_count(&self) -> usize {
+        self.notes
+    }
+
+    /// How often each node has run.
+    pub(crate) fn visits(&self, snapshot: &Snapshot, node: NodeId) -> u32 {
+        snapshot.visits[node.0]
+    }
+
+    /// The name of option `index` of a choice node; `None` for passing.
+    pub(crate) fn option_name(&self, choice: &ChoiceNode, index: usize) -> Option<&str> {
+        if !choice.pick {
+            Some(&self.nodes[choice.id.0].options[index])
+        } else {
+            self.items.get(index).map(|item| item.name.as_str())
+        }
     }
 
     /// The value of a variable in a state, or `None` if there is no such

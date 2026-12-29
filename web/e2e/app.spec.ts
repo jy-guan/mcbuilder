@@ -2,9 +2,17 @@ import { appendFileSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import type { Report } from '../src/api/types.ts';
+import type { OptionsReport, Report } from '../src/api/types.ts';
 import * as format from '../src/lib/format.ts';
-import { example, MCB, MCB_BALATRO, printed, serve, type Server } from './server.ts';
+import {
+  example,
+  MCB,
+  MCB_BALATRO,
+  printed,
+  printedOptions,
+  serve,
+  type Server,
+} from './server.ts';
 
 let server: Server | null = null;
 
@@ -385,4 +393,130 @@ test('does not scroll sideways on a narrow screen', async ({ page }) => {
     if (await table.isVisible()) await table.click();
     expect(await overflow()).toBe(0);
   }
+});
+
+const pages = (page: Page) => page.getByRole('navigation', { name: 'Pages' });
+
+async function test_options(page: Page, settings: { runs: number; seed?: number }) {
+  await page.getByLabel('Runs', { exact: true }).fill(`${settings.runs}`);
+  await page.getByLabel('Seed').fill(`${settings.seed ?? 1}`);
+  await page.getByRole('button', { name: 'Test the options' }).click();
+}
+
+/** Compares every number on the Choices page with a report. */
+async function showsOptions(page: Page, report: OptionsReport) {
+  const nodes = report.policies[0]!.choices.map((c) => c.node);
+  const list = page.getByRole('navigation', { name: 'Choice nodes' }).getByRole('button');
+  await expect(list).toHaveText(nodes);
+  for (const node of nodes) {
+    await list.filter({ hasText: node }).click();
+    await expect(page.getByRole('heading', { level: 2, name: node })).toBeVisible();
+    for (const [m, measure] of report.measures.entries()) {
+      await page.getByLabel('Measure').selectOption(measure.measure);
+      const boolean = measure.type === 'boolean';
+      for (const policy of report.policies) {
+        const choice = policy.choices.find((c) => c.node === node)!;
+        const own = choice.own[m]!;
+        const line =
+          `Reached by ${format.count(choice.runs)} runs, ${format.count(choice.visits)} visits, ` +
+          `${format.count(choice.open)} with at least two options. ${format.count(choice.tests)} tests. ` +
+          `The policy's own choice gave ${measure.measure} ` +
+          `${format.mean(own.mean, own.low, own.high, boolean)}.`;
+        await expect(page.getByText(line, { exact: true }).first()).toBeVisible();
+        await holds(
+          page,
+          `Options, ${policy.policy}`,
+          choice.options.map((o) => {
+            const r = o.results[m];
+            return [
+              o.option ?? '(pass)',
+              format.percent(o.available / choice.visits),
+              format.percent(o.taken / o.available),
+              format.count(o.tests),
+              format.percent(o.own),
+              r ? format.mean(r.mean, r.low, r.high, boolean) : '-',
+              r ? format.difference(r.difference, boolean ? 100 : 1) : '-',
+              '',
+              r ? format.percent(r.highest) : '-',
+            ];
+          }),
+        );
+      }
+    }
+  }
+}
+
+test('shows what mcb options prints for tower, and keeps both results', async ({ page }) => {
+  await open(page, example('tower'), MCB, '#/choices');
+  await expect(page.getByText('Nothing has been tested yet.')).toBeVisible();
+  await pages(page).getByText('Overview').click();
+  await expect(page.getByRole('button', { name: 'Run', exact: true })).toBeVisible();
+  await run(page, { runs: 700, seed: 5 });
+  await expect(result(page)).toContainText('700 runs of each policy, seed 5');
+
+  // The counts of that run, before any test.
+  await pages(page).getByText('Choices').click();
+  await expect(page.getByText(/Press Test the options/)).toBeVisible();
+  const counts = printed(example('tower'), { runs: 700, seed: 5, campaign: 1 });
+  for (const policy of counts.policies) {
+    const choice = policy.choices[0]!;
+    await holds(
+      page,
+      `Options, ${policy.policy}`,
+      choice.options.map((o) => [
+        o.option ?? '(pass)',
+        format.percent(o.available / choice.visits),
+        format.percent(o.taken / o.available),
+      ]),
+    );
+  }
+
+  await expect(page.getByLabel('Runs', { exact: true })).toHaveValue('10000');
+  await test_options(page, { runs: 600, seed: 5 });
+  await expect(result(page)).toContainText('600 runs of each policy, seed 5');
+  const report = printedOptions(example('tower'), { runs: 600, seed: 5, campaign: 1 });
+  await showsOptions(page, report);
+
+  // Sorted by difference, largest first.
+  await page.getByText('By difference').click();
+  const table = page.getByRole('table', { name: 'Options, big_spender' });
+  const choice = report.policies[1]!.choices.at(-1)!;
+  const last = report.measures.length - 1;
+  const difference = (name: string) =>
+    choice.options.find((o) => (o.option ?? '(pass)') === name)!.results[last]!.difference.difference;
+  const shown = (await table.locator('tbody th').allTextContents()).map(difference);
+  expect(shown).toEqual([...shown].sort((a, b) => b - a));
+
+  // The address keeps the node and the measure over a reload.
+  await page.reload();
+  await expect(page.getByRole('heading', { level: 2, name: choice.node })).toBeVisible();
+  await expect(page.getByLabel('Measure')).toHaveValue(report.measures[last]!.measure);
+  await expect(result(page)).toContainText('600 runs');
+  await expect(page.getByLabel('Runs', { exact: true })).toHaveValue('600');
+  await pages(page).getByText('Overview').click();
+  await expect(result(page)).toContainText('700 runs');
+  await expect(page.getByLabel('Runs', { exact: true })).toHaveValue('700');
+  await showsOutcomes(page, counts);
+});
+
+test('shows what its own program prints for the options of balatro', async ({ page }) => {
+  await open(page, example('balatro'), MCB_BALATRO, '#/choices?policy=random&policy=saver');
+  await test_options(page, { runs: 40, seed: 3 });
+  await expect(result(page)).toContainText('seed 3');
+  const all = printedOptions(example('balatro'), { runs: 40, seed: 3, campaign: 1 }, MCB_BALATRO);
+  const report = {
+    ...all,
+    policies: all.policies.filter((p) => p.policy === 'random' || p.policy === 'saver'),
+  };
+  await showsOptions(page, report);
+
+  await page.setViewportSize({ width: 380, height: 800 });
+  const overflow = () =>
+    page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  await page.getByLabel('Choice node', { exact: true }).selectOption('shop.buy');
+  await expect(page.getByRole('heading', { level: 2, name: 'shop.buy' })).toBeVisible();
+  expect(await overflow()).toBe(0);
+  const point = page.getByRole('table', { name: 'Options, saver' }).getByRole('img').first();
+  await point.focus();
+  await expect(page.getByRole('tooltip')).toContainText('saver');
 });

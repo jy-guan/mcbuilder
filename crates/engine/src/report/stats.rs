@@ -123,12 +123,25 @@ impl Clusters {
         if self.players < 2.0 || total == 0.0 {
             return None;
         }
+        Some(players / (players - 1.0) * self.residual() / total / total)
+    }
+
+    /// The sum over those added of (y - ratio n) squared, whose mean over them
+    /// is 0.
+    pub fn residual(&self) -> f64 {
+        if self.n == 0.0 {
+            return 0.0;
+        }
         let ratio = self.y / self.n;
-        // The sum of (y - ratio n) squared. Its mean over those added is 0.
         let residual = self.yy - 2.0 * ratio * self.yn + ratio * ratio * self.nn;
         // Not `max`, which would hide a NaN.
-        let residual = if residual < 0.0 { 0.0 } else { residual };
-        Some(players / (players - 1.0) * residual / total / total)
+        if residual < 0.0 { 0.0 } else { residual }
+    }
+
+    /// The size of what the residual is what is left of.
+    pub fn squares(&self) -> f64 {
+        let ratio = if self.n == 0.0 { 0.0 } else { self.y / self.n };
+        self.yy + ratio * ratio * self.nn
     }
 }
 

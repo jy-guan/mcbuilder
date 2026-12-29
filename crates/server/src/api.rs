@@ -13,6 +13,7 @@ use axum::middleware::from_fn_with_state;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use mcbuilder_engine::Error;
+use mcbuilder_engine::report::OptionsError;
 use mcbuilder_engine::runtime::Plan;
 use serde::{Deserialize, Serialize};
 
@@ -148,12 +149,12 @@ pub(crate) struct Asked {
     #[serde(default = "campaign")]
     #[cfg_attr(any(test, feature = "ts"), ts(as = "Option<u64>", optional))]
     campaign: NonZeroU64,
-    #[serde(default = "runs")]
+    /// The default is that of the command that `kind` names.
     #[cfg_attr(any(test, feature = "ts"), ts(as = "Option<u64>", optional))]
-    runs: NonZeroU64,
+    runs: Option<NonZeroU64>,
 }
 
-// The defaults of `mcb run`.
+// The defaults of `mcb run` and `mcb options`.
 fn seed() -> u64 {
     1
 }
@@ -162,8 +163,12 @@ fn campaign() -> NonZeroU64 {
     NonZeroU64::MIN
 }
 
-fn runs() -> NonZeroU64 {
-    NonZeroU64::new(100_000).expect("not zero")
+fn runs(kind: Kind) -> NonZeroU64 {
+    let runs = match kind {
+        Kind::Run => 100_000,
+        Kind::Options => 10_000,
+    };
+    NonZeroU64::new(runs).expect("not zero")
 }
 
 fn parse(body: &[u8]) -> Result<Asked, Refused> {
@@ -196,7 +201,12 @@ async fn prepare(app: &Arc<App>, asked: Asked) -> Result<Work, Refused> {
         _ => game.policies().map(str::to_string).collect(),
     };
     let campaign = asked.campaign;
-    let players = asked.runs.get().div_ceil(campaign.get());
+    if matches!(asked.kind, Kind::Options) && !game.measures_options() {
+        let error = OptionsError::NothingToMeasure;
+        return Err(Refused::mistake(error.to_string()));
+    }
+    let asked_runs = asked.runs.unwrap_or_else(|| runs(asked.kind));
+    let players = asked_runs.get().div_ceil(campaign.get());
     let too_many = || Refused::mistake("there are too many runs to number");
     let runs = players.checked_mul(campaign.get()).ok_or_else(too_many)?;
     let total = runs.checked_mul(policies.len() as u64);

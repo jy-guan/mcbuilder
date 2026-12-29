@@ -61,6 +61,30 @@ enum Command {
         #[arg(long, value_name = "N")]
         threads: Option<NonZeroUsize>,
     },
+    /// Try every option at the choices of many runs, to see what each is worth.
+    Options {
+        /// The project folder, which holds game.yaml.
+        project: PathBuf,
+        /// A policy to follow; may be repeated. All of them if left out.
+        #[arg(long = "policy", value_name = "NAME")]
+        policies: Vec<String>,
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
+        /// The same seed gives the same results.
+        #[arg(long, default_value_t = 1, value_name = "N")]
+        seed: u64,
+        /// Runs per player.
+        #[arg(long, default_value = "1", value_name = "N")]
+        campaign: NonZeroU64,
+        /// Runs per policy, rounded up to whole campaigns. Many more are played
+        /// to try the options.
+        #[arg(long, default_value = "10000", value_name = "N")]
+        runs: NonZeroU64,
+        /// Threads to use; one for each processor if left out.
+        #[arg(long, value_name = "N")]
+        threads: Option<NonZeroUsize>,
+    },
     /// Work out the exact chances, if the project is small enough.
     Exact {
         /// The project folder, which holds game.yaml.
@@ -140,6 +164,25 @@ pub fn run_with(registry: Registry) {
                 threads,
             };
             results::run(&registry, &project, &options)
+        }
+        Command::Options {
+            project,
+            policies,
+            json,
+            seed,
+            campaign,
+            runs,
+            threads,
+        } => {
+            let options = RunOptions {
+                policies,
+                json,
+                seed,
+                campaign,
+                runs,
+                threads,
+            };
+            results::options(&registry, &project, &options)
         }
         Command::Exact {
             project,

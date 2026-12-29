@@ -1,8 +1,8 @@
 //! Results for a person to read.
 
 use mcbuilder_engine::report::{
-    Difference, ExactReport, ExactSummary, MetricReport, Quantiles, Report, Signals, Summary,
-    ValueShare, Waits,
+    ChoiceReport, Difference, ExactReport, ExactSummary, Measure, MetricReport, OptionsReport,
+    Quantiles, Report, Signals, Summary, TestedChoice, ValueShare, Waits,
 };
 use mcbuilder_engine::runtime::{Counters, Odds, Trace, Value, What};
 
@@ -191,7 +191,7 @@ pub(crate) fn report(report: &Report) -> String {
     }
 
     for policy in policies {
-        if policy.first.is_empty() && policy.metrics.is_empty() {
+        if policy.first.is_empty() && policy.metrics.is_empty() && policy.choices.is_empty() {
             continue;
         }
         out.push('\n');
@@ -226,8 +226,146 @@ pub(crate) fn report(report: &Report) -> String {
             }
             metrics(&mut out, &policy.metrics);
         }
+        if !policy.choices.is_empty() {
+            if !policy.first.is_empty() || !policy.metrics.is_empty() {
+                out.push('\n');
+            }
+            choices(&mut out, &policy.choices);
+        }
     }
     out
+}
+
+/// An option's name; passing has none.
+fn option(name: &Option<String>) -> &str {
+    name.as_deref().unwrap_or("(pass)")
+}
+
+/// How often the options of each choice node were available and taken.
+fn choices(out: &mut String, choices: &[ChoiceReport]) {
+    out.push_str("Choices: available as a share of visits, taken of the times available\n");
+    for choice in choices {
+        out.push_str(&format!(
+            "\n{}: reached by {} runs, {} visits, {} open\n",
+            choice.node,
+            count(choice.runs),
+            count(choice.visits),
+            count(choice.open)
+        ));
+        let mut table = Table::default();
+        table.row(cells(&["option", "available", "taken"]));
+        for found in &choice.options {
+            let of = |part: u64, whole: u64| percent(part as f64 / whole as f64);
+            table.row(vec![
+                option(&found.option).to_string(),
+                of(found.available, choice.visits),
+                of(found.taken, found.available),
+            ]);
+        }
+        table.write(out);
+    }
+}
+
+pub(crate) fn options(report: &OptionsReport) -> String {
+    let mut out = format!(
+        "{}: every option tried, {} runs of each policy, seed {}",
+        heading(&report.project),
+        count(report.runs),
+        report.seed
+    );
+    if report.campaign > 1 {
+        out.push_str(&format!(", campaigns of {}", count(report.campaign)));
+    }
+    out.push_str(
+        "\nDifferences are from the policy's own choice at the same moments, with their 95% \
+         intervals.\n",
+    );
+    // `win` and the `progress` of the signals, or everything without either.
+    let key = |measure: &Measure| {
+        measure.of == "outcome" || Some(&measure.measure) == report.progress.as_ref()
+    };
+    let mut shown: Vec<usize> = (0..report.measures.len())
+        .filter(|&i| key(&report.measures[i]))
+        .collect();
+    if shown.is_empty() {
+        shown = (0..report.measures.len()).collect();
+    }
+    if report.policies.iter().all(|p| p.choices.is_empty()) {
+        out.push_str("\nThe project has no choice nodes, so there is nothing to try.\n");
+        return out;
+    }
+    for policy in &report.policies {
+        out.push('\n');
+        if let Some(name) = &policy.policy {
+            out.push_str(&format!("=== {name} ===\n"));
+        }
+        for (index, choice) in policy.choices.iter().enumerate() {
+            if index > 0 {
+                out.push('\n');
+            }
+            tested(&mut out, &report.measures, &shown, choice);
+        }
+    }
+    out
+}
+
+/// The tests of one node, a part of a table for each measure shown.
+fn tested(out: &mut String, measures: &[Measure], shown: &[usize], choice: &TestedChoice) {
+    if choice.tests == 0 {
+        out.push_str(&format!(
+            "{}: not tested, as no run had something to choose here\n",
+            choice.node
+        ));
+        return;
+    }
+    let share = |measure: &Measure| measure.kind == "boolean";
+    let own: Vec<String> = shown
+        .iter()
+        .map(|&i| {
+            let value = mean(Some(choice.own[i].mean), share(&measures[i]));
+            format!("{} {value}", measures[i].measure)
+        })
+        .collect();
+    out.push_str(&format!(
+        "{}: {} tests. The policy's own choice: {}\n",
+        choice.node,
+        count(choice.tests),
+        own.join(", ")
+    ));
+    let mut table = Table::default();
+    for &i in shown {
+        let measure = &measures[i];
+        let (value, apart, scale) = if share(measure) {
+            ("share", "difference, points", 100.0)
+        } else {
+            ("mean", "difference", 1.0)
+        };
+        table.row(cells(&[
+            &measure.measure,
+            "tests",
+            "own",
+            value,
+            apart,
+            "highest",
+        ]));
+        for found in &choice.options {
+            let mut row = vec![
+                format!("  {}", option(&found.option)),
+                count(found.tests),
+                found.own.map_or("-".to_string(), percent),
+            ];
+            match found.results.get(i) {
+                Some(result) => row.extend([
+                    mean(Some(result.mean), share(measure)),
+                    difference(&result.difference, scale),
+                    percent(result.highest),
+                ]),
+                None => row.extend(["-", "-", "-"].map(str::to_string)),
+            }
+            table.row(row);
+        }
+    }
+    table.write(out);
 }
 
 /// A table with one column for each policy.
