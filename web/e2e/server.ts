@@ -2,7 +2,7 @@ import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import type { CombosReport, Opened, OptionsReport, Report, TreeInfo } from '../src/api/types.ts';
+import type { CombosReport, Found, Opened, OptionsReport, Report, TreeInfo } from '../src/api/types.ts';
 
 const path = (relative: string) => fileURLToPath(new URL(relative, import.meta.url));
 
@@ -129,4 +129,24 @@ export function printedTree(
     { maxBuffer: 1 << 28, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] },
   );
   return JSON.parse(output) as TreeInfo & { node: PrintedNode };
+}
+
+/** What `mcb tree --search` or `--find` prints as JSON. */
+export function printedSearch(
+  project: string,
+  settings: { seed: number; runs: number; policies?: string[] },
+  search: { name: string } | { formula: string },
+  program = MCB,
+): TreeInfo & { found: Found } {
+  const { seed, runs, policies = [] } = settings;
+  const asked = [
+    ...policies.flatMap((policy) => ['--policy', policy]),
+    ...('name' in search ? ['--search', search.name] : ['--find', search.formula]),
+  ];
+  const output = execFileSync(
+    program,
+    ['tree', '--json', '--seed', `${seed}`, '--runs', `${runs}`, ...asked, project],
+    { maxBuffer: 1 << 28, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] },
+  );
+  return JSON.parse(output) as TreeInfo & { found: Found };
 }

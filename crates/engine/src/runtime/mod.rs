@@ -39,9 +39,9 @@ pub use self::simulate::{Failure, Observer, Plan, SimulateError};
 pub use self::solve::{End, Solution, Unsolved};
 pub(crate) use self::spread::{Expansion, Position, Spread};
 pub use self::trace::{Counters, Entry, Odds, Step, Trace, Value, What};
-pub(crate) use self::trail::{Rules, StepKey, Walker};
-use crate::formula::{Compiled, CompiledCall, ItemId, State};
-use crate::project::{Origin, Scalar};
+pub(crate) use self::trail::{Named, Rules, StepKey, Walker};
+use crate::formula::{Compiled, CompiledCall, Compiler, Expected, ItemId, Registry, Scope, State};
+use crate::project::{Origin, Project, Scalar};
 
 /// A node of a [`Model`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -56,6 +56,8 @@ pub struct PolicyId(usize);
 pub struct Model {
     /// The project's display name.
     pub(crate) name: Option<String>,
+    /// What a formula compiled after the load needs.
+    source: Box<(Project, Registry)>,
     /// The nodes of all graphs.
     nodes: Vec<Node>,
     /// The first node of the start graph.
@@ -398,6 +400,16 @@ struct EndOutcome {
 }
 
 impl Model {
+    /// Compiles a formula that is true or false, with no `item`. It reads the state as a formula
+    /// of the project does, and each text has the number that it has in the model. The error is
+    /// the message that the load would give.
+    pub fn condition(&self, source: &str) -> Result<Compiled, String> {
+        let (project, registry) = &*self.source;
+        let mut compiler = Compiler::seeded(project, registry, &self.texts);
+        let compiled = compiler.compile(source, Scope::NoItem, &Expected::Boolean);
+        compiled.map_err(|errors| errors.join("; "))
+    }
+
     /// The graph and name of a node.
     pub fn name(&self, node: NodeId) -> (&str, &str) {
         let node = &self.nodes[node.0];

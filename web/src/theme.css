@@ -856,8 +856,19 @@ table.counts tbody th {
   text-decoration: underline;
 }
 
-.node-row button.unfold {
+.node-row button.unfold,
+.node-row button.pin {
   margin-left: 0.6rem;
+}
+
+/* Shown on the line pointed at or focused, and on a pinned one. */
+.node-row button.pin:not(.pinned) {
+  opacity: 0;
+}
+
+.node-row:hover button.pin,
+.node-row:focus-within button.pin {
+  opacity: 1;
 }
 
 .node-cells {
@@ -919,12 +930,173 @@ table.counts tbody th {
   font-size: 0.75rem;
 }
 
-.node-panel {
+/* The search and pins, and the panel below them, which scroll together. */
+.tree-side {
   position: sticky;
   top: 0.5rem;
   max-height: calc(100vh - 1rem);
   overflow: auto;
   min-width: 0;
+  font-size: 0.875rem;
+}
+
+.tree-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin-bottom: 0.75rem;
+}
+
+.search form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.5rem;
+}
+
+/* Its message stands below, so the other controls stay level with the field. */
+.search form:has([aria-invalid='true']) {
+  align-items: flex-start;
+}
+
+.search form:has([aria-invalid='true']) > :not(:first-child) {
+  margin-top: 1.55rem;
+}
+
+.search form > :first-child {
+  flex: 1 1 12rem;
+}
+
+.found {
+  margin-top: 0.5rem;
+}
+
+.found p,
+.found ul,
+.found ol {
+  margin: 0 0 0.35rem;
+}
+
+.found ul,
+.found ol,
+.pins ul {
+  list-style: none;
+  padding: 0;
+}
+
+.found-paths {
+  max-height: 14rem;
+  overflow: auto;
+  border-top: 1px solid var(--grid);
+}
+
+.found-paths button {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 0.75rem;
+  width: 100%;
+  padding: 0.25rem;
+  border: 0;
+  border-bottom: 1px solid var(--grid);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.found-paths button:hover,
+.found-paths button[aria-pressed='true'] {
+  background: var(--mantine-color-default-hover);
+}
+
+.found-step {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.found-cells {
+  display: flex;
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.found-cell {
+  min-width: 4.25rem;
+  text-align: right;
+}
+
+.pins ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin: 0 0 0.5rem;
+}
+
+.pins li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 0.35rem;
+  max-width: 100%;
+  padding: 0.1rem 0.5rem;
+  border: 1px solid var(--axis);
+  border-radius: 1rem;
+  overflow-wrap: anywhere;
+}
+
+.pins button.pin-select,
+.pins button.pin-remove {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.pins button[aria-pressed='true'] {
+  font-weight: 600;
+}
+
+.pin-note {
+  color: var(--quiet);
+}
+
+.pin-actions,
+.path-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.node-panel {
+  min-width: 0;
+}
+
+/* With pins side by side, they have the whole width, below the outline. */
+.tree-layout.side {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.tree-layout.side .tree-side {
+  display: contents;
+  font-size: 0.875rem;
+}
+
+.tree-layout.side .tree-tools {
+  order: -1;
+  font-size: 0.875rem;
+}
+
+.side-panels {
+  display: grid;
+  /* Three columns at most. */
+  grid-template-columns: repeat(auto-fill, minmax(max(20rem, (100% - 3rem) / 3), 1fr));
+  gap: 1.5rem;
+  align-items: start;
   font-size: 0.875rem;
 }
 
@@ -1011,9 +1183,18 @@ table.counts tbody th {
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .tree-side {
+    display: contents;
+  }
+
+  /* The search comes before a long outline. */
+  .tree-tools {
+    order: -1;
+    font-size: 0.875rem;
+  }
+
   .node-panel {
-    position: static;
-    max-height: none;
+    font-size: 0.875rem;
   }
 }
 
@@ -1034,6 +1215,11 @@ table.counts tbody th {
 
   .node-track {
     width: 1.75rem;
+  }
+
+  /* No pointer to show it, and no room: the panel has the button. */
+  .node-row button.pin:not(.pinned) {
+    display: none;
   }
 
   .node-note {

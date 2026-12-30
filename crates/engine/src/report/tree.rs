@@ -33,6 +33,10 @@ use crate::runtime::{
     Value, Walker,
 };
 
+mod search;
+
+pub use self::search::{Found, FoundPath, Matched, OtherPaths, Search, Searched};
+
 /// About as many runs as a thread takes at once in a replay.
 const BATCH: usize = 64;
 
@@ -388,6 +392,8 @@ pub enum TreeError {
         taken: Vec<TreeStep>,
     },
     TooManyRuns,
+    /// A name that nothing has, or a formula that does not compile.
+    Search(String),
     /// The observer asked to stop.
     Stopped,
 }
@@ -410,6 +416,7 @@ impl fmt::Display for TreeError {
                 TreeStep::path_text(taken)
             ),
             Self::TooManyRuns => f.write_str("there are too many runs to keep"),
+            Self::Search(message) => f.write_str(message),
             Self::Stopped => SimulateError::Stopped.fmt(f),
         }
     }

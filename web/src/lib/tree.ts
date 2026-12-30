@@ -26,6 +26,22 @@ export const base = (node: Opened): Path => [...node.path, ...node.chain];
 
 export const childPath = (node: Opened, child: Child): Path => [...base(node), ...child.chain];
 
+/** Reads a path as [`pathText`] writes it, or `null` if it is not one. */
+export function parsePath(text: string): Path | null {
+  if (text.trim() === '') return [];
+  const steps: Path = [];
+  for (const part of text.split(' > ')) {
+    const at = part.indexOf(':');
+    if (at < 0) return null;
+    steps.push({ node: part.slice(0, at).trim(), way: part.slice(at + 1).trim() });
+  }
+  return steps;
+}
+
+/** Whether `path` begins with all the steps of `start`. */
+const begins = (path: Path, start: Path) =>
+  start.length <= path.length && start.every((step, i) => same(step, path[i]!));
+
 /** How many colours there are. */
 export const SLOTS = 8;
 
@@ -156,6 +172,8 @@ export interface Unfolding {
   chains: ReadonlySet<string>;
   /** The viewed line. It is empty for the start. */
   selected: Path;
+  /** The viewed path was chosen as a path, so it may end inside a line. */
+  exact?: boolean;
 }
 
 export const CLOSED: Unfolding = {
@@ -171,12 +189,14 @@ export const LISTED = 200;
 /**
  * Opens in a new tree what was open in the old one, wherever its paths still
  * occur, and says how many open lines do not. A line that is now part of a
- * longer one, or split into two, is opened with what it has become.
+ * longer one, or split into two, is opened with what it has become. The ways
+ * to the ends of the paths of `reach` are opened too.
  */
 export async function reopen(
   root: Opened,
   before: Unfolding,
   opened: (path: Path) => Promise<Opened>,
+  reach: Path[] = [],
 ): Promise<{ view: Unfolding; lost: number }> {
   const open = new Map<string, Path>();
   const others = new Map(before.others);
@@ -186,12 +206,18 @@ export async function reopen(
   interface Wanted {
     path: Path;
     open: boolean;
+    select: boolean;
   }
 
   async function visit(node: Opened, wanted: Wanted[]) {
     const from = base(node);
     const found = new Map<number, Wanted[]>();
     for (const one of wanted) {
+      // It ends among the steps that every run begins with.
+      if (!one.open && one.path.length <= from.length && begins(from, one.path)) {
+        if (one.select) selected = one.path;
+        continue;
+      }
       const next = one.path[from.length];
       const index = node.children.findIndex((child) => next && same(child.chain[0]!, next));
       const path = index < 0 ? [] : childPath(node, node.children[index]!);
@@ -204,7 +230,8 @@ export async function reopen(
       const path = childPath(node, child);
       const deeper = here.filter((one) => one.path.length > path.length);
       const ends = here.filter((one) => one.path.length <= path.length);
-      if (ends.some((one) => !one.open)) selected = path;
+      const viewed = ends.find((one) => one.select);
+      if (viewed) selected = before.exact ? viewed.path : path;
       if (!child.shown && (ends.length > 0 || deeper.length > 0)) {
         const key = pathText(from);
         const place = node.children.slice(0, index).filter((c) => !c.shown).length;
@@ -220,10 +247,19 @@ export async function reopen(
     }
   }
 
-  const wanted: Wanted[] = [...before.open.values()].map((path) => ({ path, open: true }));
-  if (before.selected.length > 0) wanted.push({ path: before.selected, open: false });
+  const wanted: Wanted[] = [...before.open.values()].map((path) => ({
+    path,
+    open: true,
+    select: false,
+  }));
+  if (before.selected.length > 0) {
+    wanted.push({ path: before.selected, open: false, select: true });
+  }
+  wanted.push(...reach.map((path) => ({ path, open: false, select: false })));
   await visit(root, wanted);
-  return { view: { open, others, chains: before.chains, selected }, lost };
+  const exact = before.exact === true && selected.length > 0;
+  const view: Unfolding = { open, others, chains: before.chains, selected };
+  return { view: exact ? { ...view, exact } : view, lost };
 }
 
 /** One line of the outline. */
@@ -286,9 +322,23 @@ export function rows(
 
 /** Closes a line, and with it all that is below it. */
 export function close(view: Unfolding, path: Path): Unfolding {
-  const inside = (other: Path) =>
-    other.length >= path.length && path.every((step, i) => same(step, other[i]!));
+  const inside = (other: Path) => begins(other, path);
   const open = new Map([...view.open].filter(([, other]) => !inside(other)));
   const selected = inside(view.selected) && view.selected.length > path.length ? path : view.selected;
   return { ...view, open, selected };
+}
+
+/**
+ * The key of the line that holds the end of a path: the path itself, or the line that it ends
+ * inside. `undefined` if no line shown does.
+ */
+export function holding(root: Opened, lines: Row[], path: Path): string | undefined {
+  if (path.length <= root.chain.length && begins(root.chain, path)) return '';
+  const found = lines.find(
+    (row) =>
+      row.type === 'line' &&
+      path.length > row.path.length - row.child.chain.length &&
+      begins(row.path, path),
+  );
+  return found?.key;
 }

@@ -2,13 +2,13 @@
 
 use mcbuilder_engine::report::{
     Chance, ChildPolicy, ChoiceReport, Combo, CombosPolicy, CombosReport, Difference, ExactBasis,
-    ExactReport, ExactSummary, HIGHER_LIMIT, Measure, MetricReport, NodePolicy, OptionsReport,
-    Quantiles, Report, Signals, Spread, StateHere, Summary, TestedChoice, TreeInfo, TreeStep,
-    ValueShare, Waits,
+    ExactReport, ExactSummary, Found, HIGHER_LIMIT, Matched, Measure, MetricReport, NodePolicy,
+    OptionsReport, Quantiles, Report, Searched, Signals, Spread, StateHere, Summary, TestedChoice,
+    TreeInfo, TreeStep, ValueShare, Waits,
 };
 use mcbuilder_engine::runtime::{Counters, Odds, Trace, Value, What};
 
-use crate::results::Node;
+use crate::results::{Asked, Node};
 
 /// The most values of a metric whose shares are shown.
 const VALUES: usize = 12;
@@ -1394,19 +1394,14 @@ fn follows_rows(table: &mut Table, policies: &[NodePolicy]) {
     }
 }
 
-pub(crate) fn tree(info: &TreeInfo, node: &Node, depth: u32) -> String {
-    let opened = &node.opened;
+/// The lines that say what a tree is of.
+fn tree_heading(info: &TreeInfo) -> String {
     let unfolded = if info.unfolded.is_empty() {
         "none".to_string()
     } else {
         info.unfolded.join(", ")
     };
-    let names: Vec<String> = info
-        .policies
-        .iter()
-        .map(|p| policy(p).to_string())
-        .collect();
-    let mut out = format!(
+    format!(
         "{}: {} runs of each policy, seed {}\nPolicies: {}. Unfolded: {unfolded}.\n\n",
         heading(&info.project),
         count(info.runs),
@@ -1416,7 +1411,36 @@ pub(crate) fn tree(info: &TreeInfo, node: &Node, depth: u32) -> String {
             .map(|p| p.as_deref().unwrap_or("(none)"))
             .collect::<Vec<_>>()
             .join(", ")
-    );
+    )
+}
+
+/// The name of each policy of a tree, at the head of its columns.
+fn tree_names(info: &TreeInfo) -> Vec<String> {
+    let names = info.policies.iter();
+    names.map(|p| policy(p).to_string()).collect()
+}
+
+/// The nodes asked for, each in turn.
+pub(crate) fn tree(info: &TreeInfo, asked: &[Asked], depth: u32) -> String {
+    let mut out = tree_heading(info);
+    for (index, one) in asked.iter().enumerate() {
+        if index > 0 {
+            out.push('\n');
+        }
+        match one {
+            Asked::Node(node) => tree_node(&mut out, info, node, depth),
+            Asked::Lost { path, error } => {
+                out.push_str(&format!("At {}\n", TreeStep::path_text(path)));
+                prose(&mut out, &error.to_string());
+            }
+        }
+    }
+    out
+}
+
+fn tree_node(out: &mut String, info: &TreeInfo, node: &Node, depth: u32) {
+    let opened = &node.opened;
+    let names = tree_names(info);
     if opened.path.is_empty() {
         out.push_str("At the start\n");
     } else {
@@ -1429,13 +1453,13 @@ pub(crate) fn tree(info: &TreeInfo, node: &Node, depth: u32) -> String {
     for (held, name) in opened.policies.iter().zip(&info.policies) {
         for line in basis(held) {
             match name {
-                Some(name) => prose(&mut out, &format!("{name}: {line}")),
-                None => prose(&mut out, &line),
+                Some(name) => prose(out, &format!("{name}: {line}")),
+                None => prose(out, &line),
             }
         }
     }
     for line in unsolved(&opened.policies, &info.policies) {
-        prose(&mut out, &line);
+        prose(out, &line);
     }
     out.push('\n');
 
@@ -1451,7 +1475,7 @@ pub(crate) fn tree(info: &TreeInfo, node: &Node, depth: u32) -> String {
     here.extend(policies.iter().map(|p| beside(&p.here, p.exact.here)));
     table.row(here);
     follows_rows(&mut table, policies);
-    table.write(&mut out);
+    table.write(out);
     for gap in &opened.gaps {
         let progress = info.progress.as_deref().unwrap_or("progress");
         let found = [
@@ -1484,15 +1508,15 @@ pub(crate) fn tree(info: &TreeInfo, node: &Node, depth: u32) -> String {
             }
             _ => out.push_str("\nState here\n"),
         }
-        state(&mut out, "  ", found);
+        state(out, "  ", found);
     }
 
     if depth == 0 {
-        return out;
+        return;
     }
     if opened.children.is_empty() {
         out.push_str("\nEvery run has ended here.\n");
-        return out;
+        return;
     }
     out.push_str(
         "\nThe chance of each step (95% interval) and its runs, and after \"=\" its exact \
@@ -1500,7 +1524,74 @@ pub(crate) fn tree(info: &TreeInfo, node: &Node, depth: u32) -> String {
     );
     let mut lines = vec![Branch::Cells(String::new(), names)];
     branches(&mut lines, node, 0, depth);
-    columns(&mut out, &lines, true);
+    columns(out, &lines, true);
+}
+
+/// What a search of the runs found.
+pub(crate) fn found(info: &TreeInfo, found: &Found) -> String {
+    let mut out = tree_heading(info);
+    match &found.search {
+        Searched::Name { name, matched } => {
+            let matched: Vec<&str> = matched
+                .iter()
+                .map(|what| match what {
+                    Matched::Node => "a node",
+                    Matched::Way => "an outcome or option",
+                    Matched::Item => "an item",
+                })
+                .collect();
+            let matched = matched.join(" and ");
+            prose(
+                &mut out,
+                &format!("Search for the name '{name}': {matched}."),
+            );
+        }
+        Searched::Formula { formula } => {
+            prose(&mut out, &format!("Search for the formula: {formula}"));
+        }
+    }
+    for note in &found.notes {
+        prose(&mut out, note);
+    }
+    out.push('\n');
+    let mut lines = vec![Branch::Cells(String::new(), tree_names(info))];
+    let all = found.policies.iter().map(chance).collect();
+    lines.push(Branch::Cells("runs that found it".to_string(), all));
+    if found.paths.is_empty() {
+        columns(&mut out, &lines, false);
+        out.push_str("\nNo run found it.\n");
+        return out;
+    }
+    lines.push(Branch::Line(String::new()));
+    lines.push(Branch::Line(
+        "The path to the first step found, most likely first. Each can be given to --open."
+            .to_string(),
+    ));
+    for path in &found.paths {
+        let label = if path.path.is_empty() {
+            "(the start)".to_string()
+        } else {
+            TreeStep::path_text(&path.path)
+        };
+        let cells = path.policies.iter();
+        let cells = cells.map(|found| found.as_ref().map_or("-".to_string(), chance));
+        lines.push(Branch::Cells(label, cells.collect()));
+    }
+    let others = &found.others;
+    if others.paths > 0 {
+        let shares: Vec<String> = others
+            .runs
+            .iter()
+            .map(|&runs| format!("{}%", one_decimal(runs as f64 / info.runs as f64)))
+            .collect();
+        let noun = if others.paths == 1 { "path" } else { "paths" };
+        lines.push(Branch::Line(format!(
+            "{} other {noun}: {}",
+            count(others.paths as u64),
+            shares.join(", ")
+        )));
+    }
+    columns(&mut out, &lines, false);
     out
 }
 

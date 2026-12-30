@@ -29,7 +29,7 @@ impl Model {
             errors: Vec::new(),
         };
         builder.index_graphs();
-        builder.model()
+        builder.model(registry)
     }
 }
 
@@ -108,7 +108,7 @@ impl<'a> Builder<'a> {
         node
     }
 
-    fn model(mut self) -> Result<Model, Vec<Error>> {
+    fn model(mut self, registry: &Registry) -> Result<Model, Vec<Error>> {
         let project = self.project;
         let variables = self.variables();
         let entry = self.start();
@@ -162,6 +162,7 @@ impl<'a> Builder<'a> {
         }
         match (entry, nodes, statuses) {
             (Some(entry), Some(nodes), Some(statuses)) if self.errors.is_empty() => Ok(Model {
+                source: Box::new((project.clone(), registry.clone())),
                 nodes,
                 entry,
                 choices,

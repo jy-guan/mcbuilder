@@ -11,7 +11,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use mcbuilder_engine::module::{ChanceCall, Input, Module, Use};
-use mcbuilder_engine::report::{TreeSettings, TreeStep};
+use mcbuilder_engine::report::{Search, TreeSettings, TreeStep};
 use mcbuilder_engine::{Model, Registry, load};
 use serde_json::{Value, json};
 
@@ -207,6 +207,12 @@ impl Server {
         let host = self.host();
         let headers = [("Host", &*host), ("Content-Type", "application/json")];
         self.send("POST", &format!("/api/jobs/{id}/open"), &headers, body)
+    }
+
+    fn search(&self, id: &Value, body: &str) -> Answer {
+        let host = self.host();
+        let headers = [("Host", &*host), ("Content-Type", "application/json")];
+        self.send("POST", &format!("/api/jobs/{id}/search"), &headers, body)
     }
 
     #[track_caller]
@@ -924,4 +930,65 @@ fn serves_the_app_or_says_how_to_build_it() {
             );
         }
     }
+}
+
+#[test]
+fn a_tree_is_searched_by_name_or_formula() {
+    let server = start();
+    server.set("project.yaml", WITH_SUB);
+    server.set("main.yaml", CALLING);
+    server.set("sub.yaml", SUB);
+    let job = server.finished(json!({ "kind": "tree", "runs": 1000, "seed": 3 }));
+    let id = &job["id"];
+    let model = direct(&server);
+    let settings = TreeSettings {
+        seed: 3,
+        runs: 1000.try_into().unwrap(),
+        ..TreeSettings::new(model.choose_policies(&[]).unwrap())
+    };
+    let tree = model.tree(settings, |_| {}).unwrap();
+    for (body, search) in [
+        (
+            json!({ "name": "main.a" }),
+            Search::Name("main.a".to_string()),
+        ),
+        (
+            json!({ "formula": "true" }),
+            Search::Formula("true".to_string()),
+        ),
+    ] {
+        let answer = server.search(id, &body.to_string());
+        assert_eq!(answer.status, 200, "{}", answer.body);
+        let expected = tree.search(&search, |_| {}).unwrap();
+        assert_eq!(answer.json(), serde_json::to_value(expected).unwrap());
+    }
+
+    for (body, message) in [
+        (
+            r#"{"name":"cellar"}"#,
+            "no node, outcome, option or item is called 'cellar'",
+        ),
+        (r#"{"formula":"cellar"}"#, "no variable called 'cellar'"),
+        (r#"{"formula":"1"}"#, "this needs true or false"),
+        (r#"{}"#, "give a 'name' or a 'formula', and not both"),
+        (
+            r#"{"name":"a","formula":"true"}"#,
+            "give a 'name' or a 'formula', and not both",
+        ),
+        (r#"{"name":"a","extra":1}"#, "the request cannot be read"),
+        ("[]", "the request must be a JSON object"),
+    ] {
+        let error = refused(&server.search(id, body), 422);
+        assert!(
+            error["message"].as_str().unwrap().contains(message),
+            "{error}"
+        );
+    }
+
+    let body = r#"{"name":"main.a"}"#;
+    refused(&server.search(&json!(99), body), 404);
+    let run = server.finished(json!({ "kind": "run", "runs": 10 }));
+    refused(&server.search(&run["id"], body), 422);
+    server.finished(json!({ "kind": "tree", "runs": 10 }));
+    refused(&server.search(id, body), 410);
 }

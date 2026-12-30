@@ -9,13 +9,14 @@
 //! the model alone ([`Rules`]). So you can stop a run just before its next step, save it, and
 //! continue from there.
 
+use std::collections::HashMap;
 use std::mem::{size_of, size_of_val};
 use std::sync::Arc;
 
 use super::run::{Run, Snapshot};
 use super::{Action, Draw, Model, NodeId, PolicyId, Return};
-use crate::error::Error;
-use crate::formula::ItemId;
+use crate::error::{Error, suggestion};
+use crate::formula::{ItemId, State};
 
 /// How a run left a node.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -246,6 +247,218 @@ impl Model {
     fn by_name(&self, mut items: Vec<u32>) -> Box<[u32]> {
         items.sort_unstable_by_key(|&item| &self.items[item as usize].name);
         items.into_boxed_slice()
+    }
+}
+
+/// What a name of [`Model::named`] stands for.
+pub(crate) struct Named {
+    name: String,
+    /// The node of this name.
+    pub node: Option<NodeId>,
+    /// Whether a way of some node has this name, items apart.
+    pub way: bool,
+    pub item: Option<ItemId>,
+    /// Why some of what it names can never be a step.
+    pub notes: Vec<String>,
+}
+
+impl Named {
+    /// Whether this step, or the state after it, is what was named. There is no step at the start.
+    pub fn matches(
+        &self,
+        model: &Model,
+        rules: &Rules,
+        step: Option<&StepKey>,
+        state: &State,
+    ) -> bool {
+        let taken = step.is_some_and(|key| {
+            Some(key.0) == self.node
+                || (self.way && model.way_is(rules, key, &self.name))
+                || self.item.is_some_and(|item| model.way_takes(key, item))
+        });
+        taken
+            || self
+                .item
+                .is_some_and(|item| state.collections.iter().any(|held| held.contains(&item)))
+    }
+}
+
+/// Where a node can be a step.
+enum Reach {
+    /// It adds steps.
+    Step,
+    /// It is in this folded graph, or behind it.
+    Folded(String),
+    /// It has one way out, or is in a graph that nothing calls.
+    Never,
+}
+
+impl Model {
+    /// Whether the way of a step has this name. An item of a draw is not a way.
+    fn way_is(&self, rules: &Rules, (node, way): &StepKey, name: &str) -> bool {
+        match way {
+            Way::End => self.outcome(*node).unwrap_or("end") == name,
+            Way::Items(items) => items.is_empty() && name == "nothing",
+            &Way::Index(index) => match &self.nodes[node.0].action {
+                Action::Check { .. } => self.nodes[index as usize].name == name,
+                _ => rules.names[node.0][index as usize] == name,
+            },
+        }
+    }
+
+    /// Whether the way of a step is a pick of this item, or a draw that has it.
+    fn way_takes(&self, (node, way): &StepKey, item: ItemId) -> bool {
+        match way {
+            Way::End => false,
+            Way::Items(items) => items.contains(&(item.0 as u32)),
+            &Way::Index(index) => {
+                matches!(self.nodes[node.0].action, Action::Pick(_)) && index as usize == item.0
+            }
+        }
+    }
+
+    /// The names of the ways out of a node, items apart.
+    fn way_names(&self, node: NodeId) -> Vec<String> {
+        let held = &self.nodes[node.0];
+        match &held.action {
+            Action::Effect { .. } => Vec::new(),
+            Action::Chance { .. } | Action::Module(_) | Action::Choice { .. } => {
+                held.options.clone()
+            }
+            Action::Check { cases, otherwise } => cases
+                .iter()
+                .map(|(_, target)| target)
+                .chain([otherwise])
+                .map(|target| self.nodes[target.0].name.clone())
+                .collect(),
+            Action::Pick(_) => vec!["pass".to_string()],
+            Action::Draw(_) => vec!["nothing".to_string()],
+            Action::Call { entry, next } => match next {
+                Return::One(_) => Vec::new(),
+                Return::ByOutcome(targets) => {
+                    self.outcome_names(&self.nodes[entry.0].graph, targets.len())
+                }
+            },
+            Action::End { .. } => vec![self.outcome(node).unwrap_or("end").to_string()],
+        }
+    }
+
+    /// The graphs that a run can reach, each with the folded graph on the way to it, if every way
+    /// there has one.
+    fn behind(&self, rules: &Rules) -> HashMap<&str, Option<&str>> {
+        let start = self.nodes[self.entry.0].graph.as_str();
+        let mut found = HashMap::from([(start, None)]);
+        let mut next = vec![start];
+        while let Some(graph) = next.pop() {
+            let behind = found[graph];
+            for (index, node) in self.nodes.iter().enumerate() {
+                let Action::Call { entry, .. } = &node.action else {
+                    continue;
+                };
+                if node.graph != graph {
+                    continue;
+                }
+                let called = self.nodes[entry.0].graph.as_str();
+                let behind = behind.or(rules.folds[index].then_some(called));
+                let better = match found.get(called) {
+                    None => true,
+                    Some(before) => before.is_some() && behind.is_none(),
+                };
+                if better {
+                    found.insert(called, behind);
+                    next.push(called);
+                }
+            }
+        }
+        found
+    }
+
+    /// Finds what a name stands for: a node, as `graph.node` or a bare name that one graph has, a
+    /// way out of a node, or an item. The error says that it is none of these.
+    pub(crate) fn named(&self, rules: &Rules, name: &str) -> Result<Named, String> {
+        let full = |index: usize| {
+            let node = &self.nodes[index];
+            format!("{}.{}", node.graph, node.name)
+        };
+        let all = 0..self.nodes.len();
+        let mut nodes: Vec<usize> = all.clone().filter(|&i| full(i) == name).collect();
+        if nodes.is_empty() {
+            nodes = all
+                .clone()
+                .filter(|&i| self.nodes[i].name == name)
+                .collect();
+        }
+        let ways: Vec<usize> = all
+            .clone()
+            .filter(|&i| self.way_names(NodeId(i)).iter().any(|way| way == name))
+            .collect();
+        let item = self.items.iter().position(|item| item.name == name);
+        let mut notes = Vec::new();
+        let node = match nodes[..] {
+            [] => None,
+            [node] => Some(node),
+            _ => {
+                let each: Vec<String> = nodes.iter().map(|&i| format!("'{}'", full(i))).collect();
+                let message = format!(
+                    "several graphs have a node called '{name}': write {}",
+                    each.join(" or ")
+                );
+                if ways.is_empty() && item.is_none() {
+                    return Err(message);
+                }
+                notes.push(message);
+                None
+            }
+        };
+        if node.is_none() && ways.is_empty() && item.is_none() {
+            let mut known: Vec<String> = all
+                .clone()
+                .flat_map(|i| {
+                    let mut known = self.way_names(NodeId(i));
+                    known.extend([full(i), self.nodes[i].name.clone()]);
+                    known
+                })
+                .collect();
+            known.extend(self.items.iter().map(|item| item.name.clone()));
+            let hint = suggestion(name, known.iter().map(String::as_str));
+            return Err(format!(
+                "no node, outcome, option or item is called '{name}'{hint}"
+            ));
+        }
+        let behind = self.behind(rules);
+        let reach = |index: usize| match behind.get(self.nodes[index].graph.as_str()) {
+            Some(Some(folded)) => Reach::Folded((*folded).to_string()),
+            Some(None) if rules.stops[index] => Reach::Step,
+            _ => Reach::Never,
+        };
+        let mut note = |what: &str, found: &[usize]| {
+            if found.iter().any(|&i| matches!(reach(i), Reach::Step)) {
+                return;
+            }
+            let folded = found.iter().find_map(|&i| match reach(i) {
+                Reach::Folded(graph) => Some(graph),
+                _ => None,
+            });
+            notes.push(match folded {
+                Some(graph) => format!(
+                    "{what} is inside the folded graph `{graph}`: unfold it to find its steps."
+                ),
+                None => format!("{what} adds no step, since no run has a second way there."),
+            });
+        };
+        if let Some(node) = node {
+            note(&format!("`{}`", full(node)), &[node]);
+        }
+        if !ways.is_empty() {
+            note(&format!("The way `{name}`"), &ways);
+        }
+        Ok(Named {
+            name: name.to_string(),
+            node: node.map(NodeId),
+            way: !ways.is_empty(),
+            item: item.map(ItemId),
+            notes,
+        })
     }
 }
 

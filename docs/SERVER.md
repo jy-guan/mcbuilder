@@ -150,3 +150,19 @@ The server keeps only the tree of the newest finished tree job, so that there is
 memory. After another tree job finishes, a request to open a node of an earlier one has status 410.
 Jobs of other kinds, and tree jobs that fail or that you cancel, do not replace the tree. The whole
 server opens one node at a time, and a request waits its turn.
+
+### `POST /api/jobs/<id>/search`
+
+[Searches](RESULTS.md#search-the-tree) the runs of the tree of a job:
+
+```yaml
+name: lucky_coin            # a node, outcome, option or item
+# or
+formula: "gold >= 20"       # true or false, with no item
+```
+
+The request has exactly one of the two, and the server refuses unknown fields. The answer, with
+status 200, is what was found, as `found` in `mcb tree --search` with `--json`.
+
+The statuses are those of a request to open a node. Status 422 also covers a name that nothing has,
+and a formula that does not compile. A search waits its turn with the requests to open a node.

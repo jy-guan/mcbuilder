@@ -13,6 +13,8 @@ export interface View {
   policies: string[] | null;
   /** The unfolded graphs in the tree. `null` if the address does not say. */
   unfold: string[] | null;
+  /** The pinned paths of the tree, as text, in the order pinned. */
+  pins: string[];
 }
 
 export function parseHash(hash: string): View {
@@ -32,6 +34,7 @@ export function parseHash(hash: string): View {
     measure: query.get('measure'),
     policies: list('policy'),
     unfold: list('unfold'),
+    pins: query.getAll('pin').filter((pin) => pin !== ''),
   };
 }
 
@@ -47,6 +50,7 @@ export function formatHash(view: View): string {
   };
   list('policy', view.policies);
   list('unfold', view.unfold);
+  for (const pin of view.pins) query.append('pin', pin);
   const text = query.toString();
   return `#/${view.page}${text === '' ? '' : `?${text}`}`;
 }

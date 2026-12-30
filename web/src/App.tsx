@@ -119,6 +119,8 @@ export function App() {
               names={names}
               state={treeState}
               colour={colour}
+              pins={view.pins}
+              onPins={(pins) => show({ pins }, true)}
               onUnfold={(graph) => {
                 const next = [...new Set([...unfold, graph])];
                 show({ unfold: next }, true);

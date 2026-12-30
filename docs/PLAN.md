@@ -743,6 +743,24 @@ server, release build, 10,000 runs, in seconds:
 The exact numbers add about 0.04 s to each open on `tower`, mostly for the solve of what follows.
 They add nothing measurable on `balatro`.
 
+**Step 19, measured.** A separate Python calculation gives the exact chance of the first find at
+each path of `tower`. It does this for all five items and three formulas, under all three policies.
+The 95% intervals of the search hold it for all 24 totals, and for 161 of the 164 totals and paths
+together. A formula search and a `run_end` metric of the same formula find the same runs exactly. A
+name search finds an item that a folded graph grants with chance 7/16, at that chance.
+
+A search for an item finds the runs where any collection holds it. On `tower`, a shop leaves the
+items that a run did not buy in `offers` until its next draw. So `lucky_coin` finds the runs that
+were offered the coin: 46% of the runs of `random`, against 23% that own it. Times through the
+server, release build, 10,000 runs, in seconds:
+
+| | Make the tree | Search by name | Search by formula |
+| --- | --- | --- | --- |
+| `tower`, one policy | 0.048 | 0.002 | 0.002 |
+| `tower`, all three | 0.069 | 0.006 | 0.007 |
+| `balatro`, one policy | 0.075 | 0.055 | 0.041 |
+| `balatro`, all six | 0.665 | 0.479 | 0.224 |
+
 **Not in milestone 3:** trees of campaigns, groups of runs by a formula, and edit functions.
 
 ## Later milestones

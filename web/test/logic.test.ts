@@ -53,6 +53,7 @@ describe('the address', () => {
       measure: 'win=?',
       policies: ['p q', 'r,s'],
       unfold: ['a & b', 'c'],
+      pins: ['a.b: c > d.e: f: g', 'a.b: h & i = j?'],
     };
     expect(parseHash(formatHash(view))).toEqual(view);
   });
@@ -60,7 +61,7 @@ describe('the address', () => {
   it('tells all the policies chosen from none said', () => {
     expect(parseHash('').policies).toBeNull();
     expect(parseHash('#/metrics?metric=a').page).toBe('metrics');
-    const all: View = { page: 'overview', metric: null, part: 'all', node: null, measure: null, policies: [], unfold: null };
+    const all: View = { page: 'overview', metric: null, part: 'all', node: null, measure: null, policies: [], unfold: null, pins: [] };
     expect(parseHash(formatHash(all))).toEqual(all);
     expect(formatHash({ ...all, policies: null })).toBe('#/overview');
   });

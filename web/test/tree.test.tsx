@@ -14,8 +14,11 @@ import {
   close,
   described,
   interval,
+  holding,
+  parsePath,
   pathText,
   reopen,
+  rows,
   slots,
   tooltip,
   unsolvedText,
@@ -241,6 +244,60 @@ describe('lines opened again', () => {
     expect(pathText(found.view.selected)).toBe('main.a: b');
   });
 
+  it('opens the ways to paths, and views a path that ends inside a chain', async () => {
+    const root = node([], [{ chain: [a!, b!], runs: [100] }]);
+    node([a!, b!], [
+      { chain: [c!, d!], runs: [60] },
+      { chain: [d!], runs: [40], leaf: true },
+    ]);
+    node([a!, b!, c!, d!], [{ chain: [a!], runs: [60], leaf: true }]);
+    const found = await reopen(root, CLOSED, fetch, [
+      [a!, b!, c!],
+      [a!, b!, c!, d!, a!],
+      // No line goes that way.
+      [b!],
+    ]);
+    expect([...found.view.open.keys()]).toEqual([
+      'main.a: a > main.a: b',
+      'main.a: a > main.a: b > main.a: c > main.a: d',
+    ]);
+    expect(found.lost).toBe(0);
+    expect(found.view.selected).toEqual([]);
+
+    const lines = rows(root, found.view, (key) => ({ node: nodes.get(key) }));
+    const at = (...path: TreeStep[]) => holding(root, lines, path);
+    expect(at(a!)).toBe('main.a: a > main.a: b');
+    expect(at(a!, b!, c!)).toBe('main.a: a > main.a: b > main.a: c > main.a: d');
+    expect(at()).toBe('');
+    expect(at(b!)).toBeUndefined();
+  });
+
+  it('keeps a path that ends inside a chain as the viewed one', async () => {
+    const root = node([], [{ chain: [a!, b!], runs: [100] }]);
+    const found = await reopen(root, { ...CLOSED, selected: [a!], exact: true }, fetch);
+    expect(found.view.selected).toEqual([a!]);
+    // A line that was chosen follows what it has become.
+    const line = await reopen(root, { ...CLOSED, selected: [a!] }, fetch);
+    expect(line.view.selected).toEqual([a!, b!]);
+  });
+
+  it('views and holds a path among the steps that every run begins with', async () => {
+    const root = { ...opened(['p'], [], [{ chain: [c!], runs: [100] }]), chain: [a!, b!] };
+    const found = await reopen(root, { ...CLOSED, selected: [a!], exact: true }, fetch, [[a!]]);
+    expect(found.view.selected).toEqual([a!]);
+    expect(holding(root, rows(root, found.view, () => ({})), [a!])).toBe('');
+  });
+
+  it('reads a path as it writes it', () => {
+    const path = [
+      { node: 'main.a', way: 'x: y' },
+      { node: 'sub.b', way: 'apple, pear' },
+    ];
+    expect(parsePath(pathText(path))).toEqual(path);
+    expect(parsePath('')).toEqual([]);
+    expect(parsePath('main.a')).toBeNull();
+  });
+
   it('are closed with all below them', () => {
     const view = { ...CLOSED, open: open([a!], [a!, b!], [c!]), selected: [a!, b!, d!] };
     const closed = close(view, [a!]);
@@ -252,7 +309,7 @@ describe('lines opened again', () => {
 describe('the page', () => {
   let jobs: Job[];
   let asked: string[];
-  let answer: (path: string) => [number, unknown];
+  let answer: (path: string, body: string) => [number, unknown];
   const overview = (policies: string[]) => ({
     fingerprint: 'f',
     name: 'Project',
@@ -271,10 +328,10 @@ describe('the page', () => {
     project = overview(['a', 'b', 'c']);
     answer = () => [410, { message: 'gone' }];
     window.location.hash = '#/tree';
-    vi.stubGlobal('fetch', async (url: string) => {
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
       asked.push(url);
       const [status, body] = url.endsWith('/open')
-        ? answer(url)
+        ? answer(url, init!.body as string)
         : url === '/api/project'
           ? [200, project]
           : url === '/api/jobs'
@@ -438,6 +495,67 @@ describe('the page', () => {
       ['Getting here, points', '0 (0 to 0)'],
       ['Win, points', '+1 (-1 to +3)'],
     ]);
+  });
+
+  it('says of each pin whether it still occurs, and drops one on request', async () => {
+    const root = opened(['a'], [], [{ chain: [step('x')], runs: [100] }]);
+    jobs = [made(['a'], root)];
+    const untaken = opened(['a'], [step('z')], []);
+    untaken.policies[0]!.here = chance(0, 100);
+    answer = (_, body) => {
+      const path = (JSON.parse(body) as { path: TreeStep[] }).path;
+      const last = path.at(-1)!;
+      if (last.way === 'x') return [200, opened(['a'], path, [])];
+      if (last.way === 'z') return [200, untaken];
+      if (last.way === 'gone') {
+        return [422, { message: 'no run takes this path', taken: [step('x')] }];
+      }
+      return [422, { message: `no node called '${last.node}'` }];
+    };
+    window.location.hash = formatHash({
+      ...parseHash('#/tree'),
+      pins: ['main.a: x', 'main.a: z', 'main.a: gone', 'main.a: x > main.b: q'],
+    });
+    show();
+    const pins = await screen.findByRole('region', { name: 'Pins' });
+    const items = () => within(pins).getAllByRole('listitem').map((li) => li.textContent);
+    await waitFor(() =>
+      expect(items()).toEqual([
+        'main.a: x×',
+        'main.a: z×no run takes it',
+        'main.a: gone×no longer occurs; still reached: main.a: x',
+        // The server does not say for an unknown node, so the start of the path is opened.
+        'main.b: q×no longer occurs; still reached: main.a: x',
+      ]),
+    );
+    fireEvent.click(within(pins).getByRole('button', { name: 'Remove the pin main.a: gone' }));
+    expect(items()).toHaveLength(3);
+    expect(parseHash(window.location.hash).pins).toEqual([
+      'main.a: x',
+      'main.a: z',
+      'main.a: x > main.b: q',
+    ]);
+  });
+
+  it('pins the viewed path, and shows the pins side by side', async () => {
+    const root = opened(['a'], [], [
+      { chain: [step('x')], runs: [60], leaf: true },
+      { chain: [step('y')], runs: [40], leaf: true },
+    ]);
+    jobs = [made(['a'], root)];
+    answer = (_, body) => [200, opened(['a'], (JSON.parse(body) as { path: TreeStep[] }).path, [])];
+    show();
+    await screen.findByRole('tree');
+    const panel = () => screen.getByRole('complementary', { name: 'The line looked at' });
+    for (const way of ['x', 'y']) {
+      fireEvent.click(screen.getByRole('treeitem', { name: new RegExp(`^main.a: ${way};`) }));
+      fireEvent.click(within(panel()).getByRole('button', { name: 'Pin' }));
+    }
+    expect(parseHash(window.location.hash).pins).toEqual(['main.a: x', 'main.a: y']);
+    fireEvent.click(screen.getByRole('button', { name: 'Side by side' }));
+    await screen.findByRole('complementary', { name: 'Pinned: main.a: x' });
+    expect(screen.getByRole('complementary', { name: 'Pinned: main.a: y' })).toBeDefined();
+    expect(screen.queryByRole('complementary', { name: 'The line looked at' })).toBeNull();
   });
 
   it('opens a line by its path, once', async () => {

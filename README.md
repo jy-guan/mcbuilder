@@ -152,6 +152,13 @@ In `tower`, the path above is one line at the start, under `big_spender`.
 **Fold.** A called graph that counts as one step, and shows only its outcome. In `tower`, `fight`
 starts as a fold, and `--unfold fight` shows each swing. [The tree](docs/RESULTS.md#the-tree).
 
+**Search.** The first step of each run that has a name, or after which a formula is true. In
+`tower`, `mcb tree --search lucky_coin` shows the paths on which players get the coin.
+[Search the tree](docs/RESULTS.md#search-the-tree).
+
+**Pin.** A line of the tree that the Tree page keeps in its address, to compare it with others.
+[The Tree page](docs/RESULTS.md#the-tree-page).
+
 **Exact chance.** The chance that the engine calculates, not one that it finds from the runs. In
 `tower`, the first fight ends `cleared` with an exact chance beside the sampled one.
 [Exact chances](docs/RESULTS.md#exact-chances).

@@ -15,6 +15,7 @@ use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
 use mcbuilder_engine::Registry;
+use mcbuilder_engine::report::Search;
 
 use crate::results::{CombosOptions, RunOptions, TraceOptions, TreeOptions};
 
@@ -134,9 +135,16 @@ enum Command {
         /// The most states that the exact numbers of one policy hold at once.
         #[arg(long, default_value = "200000", value_name = "N")]
         most: usize,
-        /// The node to open, as `graph.node: way > graph.node: way`. Without it, the start.
+        /// The node to open, as `graph.node: way > graph.node: way`. Without it, the start. You
+        /// can give it several times.
         #[arg(long, value_name = "PATH")]
-        open: Option<String>,
+        open: Vec<String>,
+        /// Find the first step of each run at this node, outcome, option or item.
+        #[arg(long, value_name = "NAME", conflicts_with_all = ["find", "open", "depth"])]
+        search: Option<String>,
+        /// Find the first step of each run after which this formula is true.
+        #[arg(long, value_name = "FORMULA", conflicts_with_all = ["open", "depth"])]
+        find: Option<String>,
         /// Show the steps inside this graph, not only how it ended. You can give it several times.
         #[arg(long, value_name = "GRAPH")]
         unfold: Vec<String>,
@@ -280,10 +288,13 @@ pub fn run_with(registry: Registry) {
             threads,
             most,
             open,
+            search,
+            find,
             unfold,
             depth,
             json,
         } => {
+            let search = search.map(Search::Name).or(find.map(Search::Formula));
             let options = TreeOptions {
                 policies,
                 runs,
@@ -291,6 +302,7 @@ pub fn run_with(registry: Registry) {
                 threads,
                 most,
                 open,
+                search,
                 unfold,
                 depth,
                 json,

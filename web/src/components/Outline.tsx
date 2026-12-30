@@ -14,6 +14,7 @@ import {
   stepText,
   takes,
   tooltip,
+  type Path,
   type Row,
   type Unfolding,
 } from '../lib/tree.ts';
@@ -119,17 +120,22 @@ interface Props {
   shown: Shown[];
   rows: Row[];
   view: Unfolding;
+  /** The key of the line that holds the viewed path. */
+  selected: string | undefined;
+  /** The pinned paths, as text. */
+  pins: string[];
+  onPin: (path: Path) => void;
   onChange: (view: Unfolding) => void;
   onUnfold: (graph: string) => void;
 }
 
-export function Outline({ root, runs, shown, rows, view, onChange, onUnfold }: Props) {
+export function Outline(props: Props) {
+  const { root, runs, shown, rows, view, selected, pins, onPin, onChange, onUnfold } = props;
   const [focused, setFocused] = useState('');
   const list = useRef<HTMLDivElement>(null);
   const items = rows.filter((row): row is Item => row.type !== 'waiting');
   // The one that the Tab key goes to.
   const current = items.some((row) => row.key === focused) ? focused : '';
-  const selected = pathText(view.selected);
 
   const expanded = (row: Item): boolean | undefined => {
     if (row.type === 'line') return row.child.leaf ? undefined : row.open;
@@ -149,8 +155,8 @@ export function Outline({ root, runs, shown, rows, view, onChange, onUnfold }: P
   };
 
   const choose = (row: Item) => {
-    if (row.type === 'start') onChange({ ...view, selected: [] });
-    else if (row.type === 'line') onChange({ ...view, selected: row.path });
+    if (row.type === 'start') onChange({ ...view, selected: [], exact: false });
+    else if (row.type === 'line') onChange({ ...view, selected: row.path, exact: false });
     else if (row.type === 'others') toggle(row);
     else if (row.type === 'more') {
       const listed = view.others.get(row.of) ?? 0;
@@ -211,7 +217,7 @@ export function Outline({ root, runs, shown, rows, view, onChange, onUnfold }: P
     role: 'treeitem',
     'aria-level': row.level,
     'aria-expanded': expanded(row),
-    'aria-selected': row.type === 'start' ? selected === '' : row.type === 'line' && row.key === selected,
+    'aria-selected': (row.type === 'start' || row.type === 'line') && row.key === selected,
     'aria-label': label,
     tabIndex: row.key === current ? 0 : -1,
     style: { '--level': row.level - 1 } as CSSProperties,
@@ -363,6 +369,15 @@ export function Outline({ root, runs, shown, rows, view, onChange, onUnfold }: P
                     unfold{graphs.length > 1 ? ` ${graph}` : ''}
                   </button>
                 ))}
+                <button
+                  type="button"
+                  className={pins.includes(row.key) ? 'small pin pinned' : 'small pin'}
+                  tabIndex={tab}
+                  aria-label={pins.includes(row.key) ? 'Unpin' : 'Pin'}
+                  onClick={only(() => onPin(row.path))}
+                >
+                  {pins.includes(row.key) ? 'pinned' : 'pin'}
+                </button>
               </span>
             </span>
             <span className="node-cells">

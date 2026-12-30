@@ -383,6 +383,40 @@ ends: Array<EndShare>, outcomes: Array<OutcomeShare>,
 metrics: Array<MetricMean>, };
 
 /**
+ * What a search found. Every share is of all runs of a policy.
+ */
+export type Found = { search: Searched, 
+/**
+ * Why something named can never be a step.
+ */
+notes: Array<string>, 
+/**
+ * For each policy, the runs that found it anywhere.
+ */
+policies: Array<Chance>, 
+/**
+ * The paths to the first steps found, the most likely first.
+ */
+paths: Array<FoundPath>, 
+/**
+ * The paths that are not listed.
+ */
+others: OtherPaths, };
+
+/**
+ * The runs whose first step found is at the end of a path.
+ */
+export type FoundPath = { 
+/**
+ * From the start. It is empty for what the start has.
+ */
+path: Array<TreeStep>, 
+/**
+ * `None` for a policy with no run there.
+ */
+policies: Array<Chance | null>, };
+
+/**
  * The differences between two policies: the first less the second.
  */
 export type Gap = { policy: string | null, other: string | null, 
@@ -473,6 +507,11 @@ margin: Summary,
  * `None` without `near` or a loss.
  */
 near: Near | null, };
+
+/**
+ * What a name stood for.
+ */
+export type Matched = "node" | "way" | "item";
 
 /**
  * A mean, or for `win` a share, with its 95% interval.
@@ -647,6 +686,12 @@ progress: string | null,
  */
 measures: Array<Measure>, policies: Array<OptionsPolicy>, };
 
+export type OtherPaths = { paths: number, 
+/**
+ * Their runs, for each policy.
+ */
+runs: Array<number>, };
+
 export type OtherPolicy = { runs: number, 
 /**
  * Of the runs of the node. `None` if the policy has none there.
@@ -795,6 +840,16 @@ signals: Signals | null,
  * Between each pair of policies. It is empty if there are none to give.
  */
 gaps: Array<Gap>, policies: Array<PolicyReport>, };
+
+/**
+ * The body of a request to search a tree: a name or a formula.
+ */
+export type SearchRequest = { name?: string, formula?: string, };
+
+/**
+ * What was asked.
+ */
+export type Searched = { "kind": "name", name: string, matched: Array<Matched>, } | { "kind": "formula", formula: string, };
 
 /**
  * The `signals` of `project.yaml`, with `None` for what is left out.

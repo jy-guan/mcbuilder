@@ -27,7 +27,9 @@ A project with its own Rust modules has its own program, which you use instead o
 | `--most N` | `exact` | The most states to follow, default 5000000. More need more time and memory |
 | `--run N` | `trace` | Which run to explain. The first run is 0, which is the default |
 | `--grant A,B` | `trace` | Give the run these items, one or more, as `combos` does |
-| `--open PATH` | `tree` | The node to open, such as `"climb.fight: cleared > climb.at_top: between > climb.between: shop"`. The default is the start |
+| `--open PATH` | `tree` | The node to open, such as `"climb.fight: cleared > climb.at_top: between > climb.between: shop"`. The default is the start. You can give it several times |
+| `--search NAME` | `tree` | [Find](#search-the-tree) a node, outcome, option or item, in place of the tree |
+| `--find FORMULA` | `tree` | [Find](#search-the-tree) where a formula is first true, in place of the tree |
 | `--unfold GRAPH` | `tree` | Show the steps inside this graph. You can give it several times |
 | `--depth N` | `tree` | Levels to open below the node, default 3 |
 
@@ -341,6 +343,65 @@ In the text, `= 79.84%` is an exact chance, beside the sampled numbers: `79.8% (
 wide for this. Then the exact chances are on the lines below, in the same columns. Exact chances
 have up to 5 significant digits. A line under the heading of the node gives the basis of each
 policy.
+
+### Search the tree
+
+`--search NAME` and `--find FORMULA` find the first step of each run that has something. You can
+give one of the two, without `--open` and `--depth`. The search plays every run of every policy
+once more, with the seed and runs of the tree. A run stops at its first find.
+
+**A name** can be any of these, and a step that matches any of them counts:
+
+| Name | The first step found |
+| --- | --- |
+| A node, as `graph.node`, or `node` alone if one graph has that name | the first step at the node |
+| An outcome, an option, or a node that a `check` goes on to. Also the outcome of an `end` | the first step with that way |
+| An item | the first step that picks or draws it, or after which a collection holds it |
+
+An item that the run holds at the start counts there, with an empty path. So an item that a folded
+graph grants is found at the step of that `call`. A node, option or outcome that is only inside
+folded graphs can never be a step. The result has a note that says which graph to unfold.
+
+**A formula** is true or false, and cannot use `item`. The engine checks it on the state at the
+start, and then on the state after each step. So a search sees the state between steps only. It
+does not find a condition that is true for a moment inside a folded graph. A fault in the formula,
+such as a division by zero, fails the search and names the policy and the run.
+
+The text gives, for each policy, the share of all runs that found it. Then come the paths to the
+first step found, the most likely first, with the share of each policy. There are at most 20, and a
+line counts the rest. Each path is in the form that `--open` takes.
+
+With `--json`, the result has the facts of the tree and `found`:
+
+```yaml
+found:
+  search: { kind: name, name: lucky_coin, matched: [item] }
+  # or { kind: formula, formula: "floor >= 3" }
+  notes: []
+  policies: [{ runs: 874, share: 0.437, low: 0.415, high: 0.459 }]
+  paths:                      # most likely first, 20 at most
+    - path:                   # from the start, the step found last
+        - { node: climb.fight, way: cleared, graph: fight }
+        - { node: climb.at_top, way: between }
+        - { node: climb.between, way: shop }
+      policies: [{ runs: 457, share: 0.229, low: 0.211, high: 0.247 }]   # null without runs
+  others: { paths: 0, runs: [0] }
+```
+
+### Several paths
+
+`--open` can be given several times. The command prints each node in turn. A path that no run takes
+and no spread reaches does not stop the command. Its place says so, with the longest start of it
+that is reached. The command then exits with status 1. With `--json`, `nodes` is a list in place of
+`node`. A lost path there is `{ path, lost: { taken } }`.
+
+### The Tree page
+
+The [server](SERVER.md) shows the tree in a browser. It searches by name or by formula, and opens
+the ways to the first paths that it found. You can pin a line. The address of the page keeps the
+pins, so they survive a reload and a new tree. A pin whose path no longer occurs says so, with the
+part that is still reached. **Close all but pinned** closes the other lines, and **Side by side**
+shows the panels of all pins.
 
 ### The JSON of a tree
 

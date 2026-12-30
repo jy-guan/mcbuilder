@@ -376,9 +376,14 @@ interface Props {
   error: string | undefined;
   /** The line of the outline, which the start has none of. */
   line: Row | undefined;
+  /** The pinned paths, as text. */
+  pins: string[];
+  onPin: (path: Path) => void;
+  /** Of one of several pins shown side by side. */
+  title?: string;
 }
 
-export function NodePanel({ info, shown, path, node, error, line }: Props) {
+export function NodePanel({ info, shown, path, node, error, line, pins, onPin, title }: Props) {
   const text = pathText(path);
   const row = line?.type === 'line' ? line : null;
   const chances: Thing[] = [];
@@ -408,28 +413,38 @@ export function NodePanel({ info, shown, path, node, error, line }: Props) {
     },
   });
   return (
-    <aside className="node-panel" aria-label="The line looked at">
-      <h2>{path.length === 0 ? 'The start' : 'The line looked at'}</h2>
+    <aside
+      className="node-panel"
+      aria-label={title === undefined ? 'The line looked at' : `Pinned: ${title}`}
+    >
+      <h2>{title ?? (path.length === 0 ? 'The start' : 'The line looked at')}</h2>
       {path.length > 0 && (
         <div className="path">
           <Code block aria-label="Path">
             {text}
           </Code>
-          <CopyButton value={text}>
-            {({ copied, copy }) => (
-              <Button variant="default" size="compact-sm" onClick={copy}>
-                {copied ? 'Copied' : 'Copy the path'}
-              </Button>
-            )}
-          </CopyButton>
+          <div className="path-actions">
+            <CopyButton value={text}>
+              {({ copied, copy }) => (
+                <Button variant="default" size="compact-sm" onClick={copy}>
+                  {copied ? 'Copied' : 'Copy the path'}
+                </Button>
+              )}
+            </CopyButton>
+            <Button variant="default" size="compact-sm" onClick={() => onPin(path)}>
+              {pins.includes(text) ? 'Unpin' : 'Pin'}
+            </Button>
+          </div>
         </div>
       )}
       {error !== undefined && <p role="alert">{error}</p>}
       {!node && error === undefined && <Loader size="sm" aria-label="Opening" />}
       {node && <Basis node={node} shown={shown} />}
-      <Part title="How likely">
-        <ByPolicy label="How likely" head="Chance" shown={shown} rows={chances} />
-      </Part>
+      {(node || row) && (
+        <Part title="How likely">
+          <ByPolicy label="How likely" head="Chance" shown={shown} rows={chances} />
+        </Part>
+      )}
       {node && (
         <>
           {node.gaps.length > 0 && (

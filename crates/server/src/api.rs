@@ -13,10 +13,11 @@ use axum::middleware::from_fn_with_state;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use mcbuilder_engine::report::{
-    ComboSettings, CombosError, Opened, OptionsError, TreeError, TreeStep,
+    ComboSettings, CombosError, OptionsError, Search, Tree, TreeError, TreeStep,
 };
 use mcbuilder_engine::runtime::Plan;
 use mcbuilder_engine::{Error, Model};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::App;
@@ -35,6 +36,7 @@ pub(crate) fn router(app: Arc<App>) -> Router {
         .route("/api/jobs", get(list).post(start))
         .route("/api/jobs/{id}", get(job).delete(cancel))
         .route("/api/jobs/{id}/open", post(open))
+        .route("/api/jobs/{id}/search", post(search))
         .fallback(elsewhere)
         .method_not_allowed_fallback(async || not_allowed())
         .layer(from_fn_with_state(Arc::clone(&app), guard))
@@ -392,18 +394,30 @@ pub(crate) struct PathStep {
     way: String,
 }
 
-async fn open(
-    State(app): State<Arc<App>>,
+/// The body of a request to search a tree: a name or a formula.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(any(test, feature = "ts"), derive(ts_rs::TS))]
+pub(crate) struct SearchRequest {
+    #[cfg_attr(any(test, feature = "ts"), ts(optional))]
+    name: Option<String>,
+    #[cfg_attr(any(test, feature = "ts"), ts(optional))]
+    formula: Option<String>,
+}
+
+/// The job and the request of a request about a tree.
+fn about_tree<T: DeserializeOwned>(
+    app: &App,
     id: Result<Path<String>, PathRejection>,
     body: Result<Bytes, BytesRejection>,
-) -> Result<Response, Refused> {
+) -> Result<(Arc<Job>, T), Refused> {
     let body = body.map_err(|error| Refused::new(error.status(), error.body_text()))?;
-    let job = find(&app, id)?;
+    let job = find(app, id)?;
     // Without this, a list of the values in order would do as well.
     if body.trim_ascii_start().first() != Some(&b'{') {
         return Err(Refused::mistake("the request must be a JSON object"));
     }
-    let asked: OpenRequest = serde_json::from_slice(&body)
+    let asked = serde_json::from_slice(&body)
         .map_err(|error| Refused::mistake(format!("the request cannot be read: {error}")))?;
     if !matches!(job.kind(), Kind::Tree) {
         return Err(Refused::mistake("this job is not a tree"));
@@ -412,6 +426,54 @@ async fn open(
         let message = "this job is still running";
         return Err(Refused::new(StatusCode::CONFLICT, message));
     }
+    Ok((job, asked))
+}
+
+/// Does `work` with the tree of a job, when its turn comes, and answers with what it gives.
+async fn with_tree<T: Serialize + Send + 'static>(
+    app: &App,
+    job: &Job,
+    work: impl FnOnce(&Tree) -> Result<T, TreeError> + Send + 'static,
+) -> Result<Response, Refused> {
+    let turn = Arc::clone(&app.opening).lock_owned().await;
+    // The code takes it only now, so that requests in the queue do not hold on to an old tree.
+    let tree = app.jobs.tree(job.id()).ok_or_else(|| {
+        let message = "this tree is no longer kept; make it again";
+        Refused::new(StatusCode::GONE, message)
+    })?;
+    let working = tokio::task::spawn_blocking(move || {
+        // Held until the work is done, even if nobody waits for it.
+        let _turn = turn;
+        work(&tree)
+    });
+    let done = working.await.map_err(|error| {
+        let message = match error.try_into_panic() {
+            Ok(payload) => format!("the simulation panicked: {}", panic_message(&*payload)),
+            Err(error) => format!("the tree could not be read: {error}"),
+        };
+        Refused::new(StatusCode::INTERNAL_SERVER_ERROR, message)
+    })?;
+    let done = done.map_err(|error| {
+        let message = error.to_string();
+        match error {
+            TreeError::UnknownNode(_) | TreeError::Search(_) => Refused::mistake(message),
+            TreeError::Untaken { taken } => Refused {
+                taken: Some(taken),
+                ..Refused::mistake(message)
+            },
+            _ => Refused::new(StatusCode::INTERNAL_SERVER_ERROR, message),
+        }
+    })?;
+    let json = serde_json::to_string(&done).expect("plain data");
+    Ok(send(StatusCode::OK, json))
+}
+
+async fn open(
+    State(app): State<Arc<App>>,
+    id: Result<Path<String>, PathRejection>,
+    body: Result<Bytes, BytesRejection>,
+) -> Result<Response, Refused> {
+    let (job, asked): (_, OpenRequest) = about_tree(&app, id, body)?;
     let path: Vec<TreeStep> = asked
         .path
         .into_iter()
@@ -421,35 +483,22 @@ async fn open(
             graph: None,
         })
         .collect();
-    let turn = Arc::clone(&app.opening).lock_owned().await;
-    // The code takes it only now, so that requests in the queue do not hold on to an old tree.
-    let tree = app.jobs.tree(job.id()).ok_or_else(|| {
-        let message = "this tree is no longer kept; make it again";
-        Refused::new(StatusCode::GONE, message)
-    })?;
-    let opening = tokio::task::spawn_blocking(move || {
-        // Held until the node is open, even if nobody waits for it.
-        let _turn = turn;
-        tree.open(&path, |_| {})
-    });
-    let opened: Result<Opened, TreeError> = opening.await.map_err(|error| {
-        let message = match error.try_into_panic() {
-            Ok(payload) => format!("the simulation panicked: {}", panic_message(&*payload)),
-            Err(error) => format!("the node could not be opened: {error}"),
-        };
-        Refused::new(StatusCode::INTERNAL_SERVER_ERROR, message)
-    })?;
-    let opened = opened.map_err(|error| {
-        let message = error.to_string();
-        match error {
-            TreeError::UnknownNode(_) => Refused::mistake(message),
-            TreeError::Untaken { taken } => Refused {
-                taken: Some(taken),
-                ..Refused::mistake(message)
-            },
-            _ => Refused::new(StatusCode::INTERNAL_SERVER_ERROR, message),
+    with_tree(&app, &job, move |tree| tree.open(&path, |_| {})).await
+}
+
+async fn search(
+    State(app): State<Arc<App>>,
+    id: Result<Path<String>, PathRejection>,
+    body: Result<Bytes, BytesRejection>,
+) -> Result<Response, Refused> {
+    let (job, asked): (_, SearchRequest) = about_tree(&app, id, body)?;
+    let search = match (asked.name, asked.formula) {
+        (Some(name), None) => Search::Name(name),
+        (None, Some(formula)) => Search::Formula(formula),
+        _ => {
+            let message = "give a 'name' or a 'formula', and not both";
+            return Err(Refused::mistake(message));
         }
-    })?;
-    let json = serde_json::to_string(&opened).expect("plain data");
-    Ok(send(StatusCode::OK, json))
+    };
+    with_tree(&app, &job, move |tree| tree.search(&search, |_| {})).await
 }

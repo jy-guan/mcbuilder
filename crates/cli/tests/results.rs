@@ -989,3 +989,111 @@ fn a_tree_has_the_exact_chances_beside_the_sampled_ones_or_says_why_not() {
         "{found}"
     );
 }
+
+#[test]
+fn tree_search_finds_names_and_formulas_and_its_paths_open() {
+    let arguments = ["tree", "--runs", "2000", "--policy", "random"];
+    let run = |more: &[&str]| {
+        let output = mcb(&[&arguments[..], more].concat(), "tower");
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        text(&output.stdout)
+    };
+    let found = run(&["--search", "lucky_coin"]);
+    assert!(
+        found.contains("Search for the name 'lucky_coin': an item."),
+        "{found}"
+    );
+    assert!(found.contains("runs that found it"), "{found}");
+    let found = run(&["--find", "floor >= 3"]);
+    assert!(
+        found.contains("Search for the formula: floor >= 3"),
+        "{found}"
+    );
+    let folded = run(&["--search", "shop.buy"]);
+    assert!(
+        folded.contains("`shop.buy` is inside the folded graph `shop`"),
+        "{folded}"
+    );
+    assert!(folded.contains("No run found it."), "{folded}");
+
+    for more in [["--search", "lucky_coin"], ["--find", "floor >= 3"]] {
+        let found = json(&[&arguments[..], &more, &["--json"]].concat(), "tower");
+        assert_eq!(found["runs"], 2000);
+        let found = &found["found"];
+        let all = found["policies"][0]["runs"].as_u64().unwrap();
+        assert!(all > 0 && all <= 2000);
+        // Each path is as `--open` takes it, and is a line of the text.
+        let written = run(&more);
+        let path = found["paths"][0]["path"].as_array().unwrap();
+        let path: Vec<String> = path
+            .iter()
+            .map(|step| {
+                format!(
+                    "{}: {}",
+                    step["node"].as_str().unwrap(),
+                    step["way"].as_str().unwrap()
+                )
+            })
+            .collect();
+        let path = path.join(" > ");
+        assert!(
+            written.lines().any(|line| line.starts_with(&path)),
+            "{written}"
+        );
+        let opened = json(
+            &[&arguments[..], &["--json", "--open", &path]].concat(),
+            "tower",
+        );
+        let here = opened["node"]["policies"][0]["here"]["runs"]
+            .as_u64()
+            .unwrap();
+        assert!(here >= found["paths"][0]["policies"][0]["runs"].as_u64().unwrap());
+    }
+
+    let output = mcb(&["tree", "--runs", "50", "--find", "flor > 1"], "tower");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let error = text(&output.stderr);
+    assert!(error.contains("no variable called 'flor'"), "{error}");
+    let both = ["tree", "--search", "a", "--find", "b"];
+    assert_eq!(mcb(&both, "tower").status.code(), Some(2));
+}
+
+#[test]
+fn several_paths_are_opened_in_turn_and_a_lost_one_says_so() {
+    let kept = "climb.fight: cleared > climb.at_top: between";
+    let lost = "climb.fight: cleared > climb.at_top: nowhere";
+    let arguments = [
+        "tree", "--runs", "500", "--depth", "1", "--policy", "random",
+    ];
+    let several = [&arguments[..], &["--open", lost, "--open", kept]].concat();
+    let output = mcb(&several, "tower");
+    assert_eq!(output.status.code(), Some(1));
+    let found = text(&output.stdout);
+    assert!(
+        found.contains(&format!("At {lost}\nno run takes this path")),
+        "{found}"
+    );
+    assert!(
+        found.contains("is: climb.fight: cleared"),
+        "the part that is reached: {found}"
+    );
+    assert!(found.contains(&format!("\nAt {kept}\n")), "{found}");
+
+    let output = mcb(&[&several[..], &["--json"]].concat(), "tower");
+    assert_eq!(output.status.code(), Some(1));
+    let found: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(found.get("node").is_none());
+    let nodes = found["nodes"].as_array().unwrap();
+    assert_eq!(nodes.len(), 2);
+    assert_eq!(nodes[0]["lost"]["taken"][0]["way"], "cleared");
+    assert_eq!(nodes[0]["path"][1]["way"], "nowhere");
+    // The kept one is as `--open` gives it alone.
+    let alone = [&arguments[..], &["--json", "--open", kept]].concat();
+    assert_eq!(nodes[1], json(&alone, "tower")["node"]);
+
+    // One lost path alone fails as before.
+    let output = mcb(&[&arguments[..], &["--open", lost]].concat(), "tower");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+}

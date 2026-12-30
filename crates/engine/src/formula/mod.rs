@@ -165,12 +165,28 @@ impl<'a> Compiler<'a> {
         Self::with_broken(project, registry, HashSet::new())
     }
 
+    /// A compiler in which each of `texts` has the number of its place, as in the model that was
+    /// built with those texts.
+    pub(crate) fn seeded(project: &'a Project, registry: &'a Registry, texts: &[String]) -> Self {
+        let texts = texts.iter().map(|text| Arc::from(text.as_str())).collect();
+        Self::indexed(project, registry, HashSet::new(), texts)
+    }
+
     fn with_broken(project: &'a Project, registry: &'a Registry, broken: HashSet<Broken>) -> Self {
+        Self::indexed(project, registry, broken, IndexSet::new())
+    }
+
+    fn indexed(
+        project: &'a Project,
+        registry: &'a Registry,
+        broken: HashSet<Broken>,
+        texts: IndexSet<Arc<str>>,
+    ) -> Self {
         let mut compiler = Self {
             project,
             registry,
             broken,
-            texts: IndexSet::new(),
+            texts,
             tags: IndexMap::new(),
             attributes: IndexMap::new(),
             counters: project

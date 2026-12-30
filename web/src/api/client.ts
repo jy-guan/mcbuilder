@@ -3,9 +3,12 @@ import type {
   Job,
   JobRequest,
   Opened,
+  Found,
   PathStep,
   ProjectMistake,
   ProjectOverview,
+  SearchRequest,
+  TreeStep,
 } from './types.ts';
 
 /** Why a request gave nothing. A status of 0 means that no server answered. */
@@ -13,10 +16,14 @@ export class ApiError extends Error {
   readonly status: number;
   readonly errors: ProjectMistake[];
 
-  constructor(status: number, message: string, errors: ProjectMistake[] = []) {
+  /** For a path that no run takes, the longest part of it that runs do. */
+  readonly taken: TreeStep[] | undefined;
+
+  constructor(status: number, message: string, errors: ProjectMistake[] = [], taken?: TreeStep[]) {
     super(message);
     this.status = status;
     this.errors = errors;
+    this.taken = taken;
   }
 }
 
@@ -36,8 +43,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new ApiError(0, 'Cannot reach the server.');
   }
   if (!response.ok) {
-    const { message, errors } = body as ErrorBody;
-    throw new ApiError(response.status, message, errors);
+    const { message, errors, taken } = body as ErrorBody;
+    throw new ApiError(response.status, message, errors, taken);
   }
   return body as T;
 }
@@ -57,3 +64,5 @@ export const openNode = (id: number, path: PathStep[]) =>
   post<Opened>(`/api/jobs/${id}/open`, {
     path: path.map(({ node, way }) => ({ node, way })),
   });
+export const searchTree = (id: number, search: SearchRequest) =>
+  post<Found>(`/api/jobs/${id}/search`, search);

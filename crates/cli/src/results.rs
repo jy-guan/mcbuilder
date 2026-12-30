@@ -7,7 +7,7 @@ use std::sync::Arc;
 use mcbuilder_engine::Registry;
 use mcbuilder_engine::report::{
     ComboRunError, ComboSettings, CombosError, ExactError, Opened, OptionsError, PolicyError,
-    ReportError, Tree, TreeError, TreeSettings, TreeStep,
+    ReportError, Search, Tree, TreeError, TreeInfo, TreeSettings, TreeStep,
 };
 use mcbuilder_engine::runtime::{Model, Plan, PolicyId, Unsolved};
 use serde::Serialize;
@@ -83,8 +83,10 @@ pub(crate) struct TreeOptions {
     pub threads: Option<NonZeroUsize>,
     /// The most states of the exact numbers.
     pub most: usize,
-    /// The path of the node to open.
-    pub open: Option<String>,
+    /// The paths of the nodes to open. None is the start.
+    pub open: Vec<String>,
+    /// What to find in place of opening a node.
+    pub search: Option<Search>,
     pub unfold: Vec<String>,
     pub depth: u32,
     pub json: bool,
@@ -97,14 +99,31 @@ pub(crate) struct Node {
     pub below: Vec<Option<Node>>,
 }
 
+/// One of the nodes asked for, or the path of one that no run takes.
+pub(crate) enum Asked {
+    Node(Node),
+    Lost {
+        path: Vec<TreeStep>,
+        error: TreeError,
+    },
+}
+
 pub(crate) fn tree(registry: &Registry, folder: &Path, options: &TreeOptions) -> bool {
-    let path = match TreeStep::parse_path(options.open.as_deref().unwrap_or_default()) {
-        Ok(path) => path,
+    let paths: Result<Vec<_>, _> = options
+        .open
+        .iter()
+        .map(|path| TreeStep::parse_path(path))
+        .collect();
+    let mut paths = match paths {
+        Ok(paths) => paths,
         Err(message) => {
             complain!("error: {message}");
             return false;
         }
     };
+    if paths.is_empty() {
+        paths.push(Vec::new());
+    }
     let Some((model, policies)) = prepare(registry, folder, &options.policies) else {
         return false;
     };
@@ -141,20 +160,67 @@ pub(crate) fn tree(registry: &Registry, folder: &Path, options: &TreeOptions) ->
         Ok(tree) => tree,
         Err(error) => return fail(error),
     };
-    let progress = Progress::new("run steps replayed", None);
-    let node = expand(&tree, &path, options.depth, &progress);
-    progress.finish();
-    let node = match node {
-        Ok(node) => node,
-        Err(error) => return fail(error),
-    };
-    let info = tree.info();
-    if !options.json {
-        return print(&text::tree(&info, &node, options.depth));
+    if let Some(search) = &options.search {
+        let progress = Progress::new("runs searched", Some(total));
+        let found = tree.search(search, |runs| progress.add(runs));
+        progress.finish();
+        let found = match found {
+            Ok(found) => found,
+            Err(error) => return fail(error),
+        };
+        let info = tree.info();
+        let mut value = serde_json::to_value(&info).expect("plain data");
+        value["found"] = serde_json::to_value(&found).expect("plain data");
+        return output(options.json, &value, || text::found(&info, &found));
     }
-    let mut value = serde_json::to_value(&info).expect("plain data");
-    value["node"] = nested(&node);
-    output(true, &value, String::new)
+    let progress = Progress::new("run steps replayed", None);
+    let several = paths.len() > 1;
+    let mut asked = Vec::with_capacity(paths.len());
+    for path in paths {
+        match expand(&tree, &path, options.depth, &progress) {
+            Ok(node) => asked.push(Asked::Node(node)),
+            // Of several, the rest are still of use.
+            Err(error @ TreeError::Untaken { .. }) if several => {
+                asked.push(Asked::Lost { path, error });
+            }
+            Err(error) => {
+                progress.finish();
+                return fail(error);
+            }
+        }
+    }
+    progress.finish();
+    print_nodes(&tree.info(), &asked, options)
+}
+
+/// Prints the nodes that were asked for. It fails if a path of one is lost.
+fn print_nodes(info: &TreeInfo, asked: &[Asked], options: &TreeOptions) -> bool {
+    let whole = asked.iter().all(|one| matches!(one, Asked::Node(_)));
+    let printed = if options.json {
+        let mut value = serde_json::to_value(info).expect("plain data");
+        let mut nodes: Vec<serde_json::Value> = asked
+            .iter()
+            .map(|one| match one {
+                Asked::Node(node) => nested(node),
+                Asked::Lost { path, error } => {
+                    let taken = match error {
+                        TreeError::Untaken { taken } => &taken[..],
+                        _ => &[],
+                    };
+                    serde_json::json!({ "path": path, "lost": { "taken": taken } })
+                }
+            })
+            .collect();
+        if nodes.len() == 1 {
+            value["node"] = nodes.remove(0);
+        } else {
+            value["nodes"] = nodes.into();
+        }
+        output(true, &value, String::new)
+    } else {
+        print(&text::tree(info, asked, options.depth))
+    };
+    printed && whole
 }
 
 /// Opens the node of `path`, and `depth - 1` levels of the children shown

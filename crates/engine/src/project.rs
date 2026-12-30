@@ -61,7 +61,7 @@ pub enum Scalar {
 }
 
 /// A whole project.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Project {
     /// Optional display name.
     pub name: Option<String>,
@@ -97,7 +97,7 @@ pub struct Project {
 }
 
 /// The `combos` of `project.yaml`.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Combos {
     /// Where the block is.
     pub origin: Origin,
@@ -113,7 +113,7 @@ pub struct Combos {
 }
 
 /// The `signals` of `project.yaml`. Each field may be left out.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Signals {
     /// An outcome of the start graph.
     pub win: Option<Ref>,
@@ -128,7 +128,7 @@ pub struct Signals {
 }
 
 /// Included file paths, relative to the project folder.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Files {
     /// State files.
     pub state: Vec<String>,
@@ -189,7 +189,7 @@ pub enum VarType {
 }
 
 /// A state variable.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Variable {
     /// Its type.
     pub ty: VarType,
@@ -200,7 +200,7 @@ pub struct Variable {
 }
 
 /// An ordered list of item instances.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Collection {
     /// Whether its items react to events.
     pub active: bool,
@@ -222,14 +222,14 @@ pub enum TableKey {
 }
 
 /// A lookup from a number or text to a number, in file order.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Table {
     /// The entries.
     pub entries: Vec<(TableKey, f64)>,
 }
 
 /// An item.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Item {
     /// Tags.
     pub tags: Vec<String>,
@@ -244,7 +244,7 @@ pub struct Item {
 }
 
 /// What an item does when the player uses it.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Ability {
     /// Where it is defined.
     pub origin: Origin,
@@ -255,7 +255,7 @@ pub struct Ability {
 }
 
 /// A reaction to an event.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Modifier {
     /// The event. It is `None` only in a project with errors.
     pub event: Option<Ref>,
@@ -266,7 +266,7 @@ pub struct Modifier {
 }
 
 /// A change to the state of a run.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum Effect {
     /// Replace a variable.
     Set {
@@ -311,7 +311,7 @@ pub enum Effect {
 }
 
 /// A use of a module.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct ModuleCall {
     /// The module's name.
     pub module: Ref,
@@ -320,7 +320,7 @@ pub struct ModuleCall {
 }
 
 /// An entry of `with`, read without the list of what the module takes.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Setting {
     /// Where it was written.
     pub origin: Origin,
@@ -329,7 +329,7 @@ pub struct Setting {
 }
 
 /// The forms an entry of `with` can take.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum SettingKind {
     /// A single value: a number, a boolean, a formula or a name.
     Value(Value),
@@ -340,7 +340,7 @@ pub enum SettingKind {
 }
 
 /// A status.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Status {
     /// Reactions to events.
     pub modifiers: Vec<Modifier>,
@@ -351,7 +351,7 @@ pub struct Status {
 }
 
 /// When the stacks of a status end.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Expires {
     /// Number of events a stack lasts: a positive whole number or a formula.
     pub after: Value,
@@ -360,7 +360,7 @@ pub struct Expires {
 }
 
 /// A graph of nodes.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Graph {
     /// The file it was read from.
     pub file: Arc<str>,
@@ -371,7 +371,7 @@ pub struct Graph {
 }
 
 /// A node of a graph.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Node {
     /// Where the node is defined.
     pub origin: Origin,
@@ -380,7 +380,7 @@ pub struct Node {
 }
 
 /// The kinds of node.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum NodeKind {
     /// Runs effects.
     Effect {
@@ -461,7 +461,7 @@ pub enum NodeKind {
 }
 
 /// Where a `call` node goes on return.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum CallNext {
     /// One node, whatever the outcome.
     One(Ref),
@@ -477,7 +477,7 @@ pub enum CallNext {
 }
 
 /// One case of a `check` node.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Case {
     /// The condition. It is `None` only in a project with errors.
     pub condition: Option<Value>,
@@ -486,7 +486,7 @@ pub struct Case {
 }
 
 /// One outcome of a `chance` node.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Outcome {
     /// Relative weight. It is `None` on the outcomes of a module and in a project with errors.
     pub weight: Option<Value>,
@@ -497,7 +497,7 @@ pub struct Outcome {
 }
 
 /// One option of a `choice` node.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Choice {
     /// Whether it is available.
     pub condition: Option<Value>,
@@ -508,7 +508,7 @@ pub struct Choice {
 }
 
 /// How choices are made.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum Policy {
     /// Evenly among the available options.
     Random,
@@ -524,7 +524,7 @@ pub enum Policy {
 }
 
 /// The scores for one choice node.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Scores {
     /// Where they were written.
     pub origin: Origin,
@@ -535,7 +535,7 @@ pub struct Scores {
 }
 
 /// A recorded value.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Metric {
     /// What to record. It is `None` only in a project with errors.
     pub value: Option<Value>,
