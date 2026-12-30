@@ -107,8 +107,8 @@ struct Origin {
     /// Whether the runs in that state took different numbers of steps, of which it has the
     /// largest. The chance of each number is not known, so the steps cannot be kept apart.
     uneven: bool,
-    /// The steps from there.
-    path: Vec<StepKey>,
+    /// The steps from there, and whether each is forced.
+    path: Vec<(StepKey, bool)>,
 }
 
 impl Origin {
@@ -118,7 +118,7 @@ impl Origin {
             return Err(UNEVEN.to_string());
         }
         let told = |unsolved| told(&unsolved);
-        let mut spread = match &self.shared {
+        let spread = match &self.shared {
             Some(state) => Spread {
                 states: vec![(Snapshot::clone(state), 1.0)],
                 apart: true,
@@ -128,18 +128,24 @@ impl Origin {
                 .start_spread(rules, self.policy, most, true)
                 .map_err(told)?,
         };
-        for step in &self.path {
+        let mut spread = Arc::new(spread);
+        for (step, forced) in &self.path {
+            if *forced {
+                let found = model.force_spread(rules, &spread, step, most);
+                spread = Arc::new(found.map_err(told)?.0);
+                continue;
+            }
             let found = model.advance(rules, &spread, most).map_err(told)?;
             let mut found = found.steps.into_iter();
             let next = found.find(|(key, _)| key == step);
-            spread = next
-                .and_then(|(_, next)| Arc::into_inner(next))
-                .unwrap_or_else(|| Spread {
+            spread = next.map(|(_, next)| next).unwrap_or_else(|| {
+                Arc::new(Spread {
                     apart: true,
                     ..Spread::default()
-                });
+                })
+            });
         }
-        Ok(Arc::new(spread))
+        Ok(spread)
     }
 }
 
@@ -218,7 +224,7 @@ impl Exact {
         });
         let origin = self.at.as_ref().map(|at| {
             let mut origin = at.origin.clone();
-            origin.path.push(step.clone());
+            origin.path.push((step.clone(), false));
             origin
         });
         Candidate {
@@ -227,6 +233,46 @@ impl Exact {
             shared: self.shared,
             origin: origin.unwrap_or_default(),
         }
+    }
+
+    /// The candidate of the node after `step` is forced: the states here that can take it, each
+    /// taken on to the next stop.
+    pub fn force(
+        &self,
+        model: &Model,
+        rules: &Arc<Rules>,
+        most: usize,
+        step: &StepKey,
+    ) -> Candidate {
+        let mut candidate = Candidate {
+            spread: None,
+            why: self.why.clone(),
+            shared: self.shared,
+            origin: Origin::default(),
+        };
+        let Some(at) = &self.at else {
+            return candidate;
+        };
+        candidate.origin = at.origin.clone();
+        candidate.origin.path.push((step.clone(), true));
+        let found = model.force_spread(rules, &at.spread, step, most);
+        let spread = found
+            .map_err(|unsolved| told(&unsolved))
+            .and_then(|(spread, unfinished)| {
+                // The step limit is in reach, and merged states do not say how near.
+                if unfinished > 0.0 && spread.raised {
+                    candidate.origin.apart(model, rules, most)
+                } else {
+                    Ok(Arc::new(spread))
+                }
+            });
+        match spread {
+            Ok(spread) => candidate.spread = Some(spread),
+            Err(why) => {
+                candidate.why.get_or_insert_with(|| why.into());
+            }
+        }
+        candidate
     }
 
     /// Follows a candidate to its next steps. If that fails, or there is none, a new spread starts

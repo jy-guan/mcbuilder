@@ -39,7 +39,7 @@ pub use self::simulate::{Failure, Observer, Plan, SimulateError};
 pub use self::solve::{End, Solution, Unsolved};
 pub(crate) use self::spread::{Expansion, Position, Spread};
 pub use self::trace::{Counters, Entry, Odds, Step, Trace, Value, What};
-pub(crate) use self::trail::{Named, Rules, StepKey, Walker};
+pub(crate) use self::trail::{NO_WAY, Named, Rules, StepKey, Walker, Way};
 use crate::formula::{Compiled, CompiledCall, Compiler, Expected, ItemId, Registry, Scope, State};
 use crate::project::{Origin, Project, Scalar};
 

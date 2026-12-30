@@ -552,7 +552,75 @@ fn direct(server: &Server) -> Arc<Model> {
 
 fn steps(path: &str) -> Value {
     let path = TreeStep::parse_path(path).unwrap();
-    json!({ "path": path.iter().map(|s| json!({ "node": s.node, "way": s.way })).collect::<Vec<_>>() })
+    let step = |s: &TreeStep| {
+        let mut step = json!({ "node": s.node, "way": s.way });
+        if s.forced {
+            step["forced"] = json!(true);
+        }
+        step
+    };
+    json!({ "path": path.iter().map(step).collect::<Vec<_>>() })
+}
+
+const FORCING: &str = "id: main
+entry: a
+nodes:
+  a: { type: choice, options: { heads: { next: toss }, tails: { next: lost } } }
+  toss:
+    type: chance
+    outcomes:
+      up: { weight: 1, next: won }
+      down: { weight: 1, next: lost }
+  won: { type: end, outcome: win }
+  lost: { type: end, outcome: loss }
+";
+
+#[test]
+fn a_tree_opens_a_forced_path() {
+    let server = start();
+    server.set("main.yaml", FORCING);
+    server.set(
+        "policies.yaml",
+        "bold: { type: weighted, scores: { main.a: { heads: \"1\", tails: \"0\" } } }\n",
+    );
+    let job = server.finished(json!({ "kind": "tree", "runs": 1000 }));
+    assert_eq!(job["state"], "done", "{job}");
+    let id = &job["id"];
+    let untaken = &job["report"]["root"]["untaken"];
+    assert_eq!(untaken[0]["path"][0]["way"], "tails");
+    assert_eq!(untaken[0]["path"][0]["forced"], true);
+    assert_eq!(untaken[0]["policies"], json!([1000]));
+    assert!(untaken[0]["child"].is_null());
+
+    let answer = server.open(id, &steps("force main.a: tails").to_string());
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    let node = answer.json();
+    assert_eq!(node["path"][0]["forced"], true);
+    let what_if = &node["policies"][0]["what_if"];
+    assert_eq!(
+        (&what_if["runs"], &what_if["stood"]),
+        (&json!(1000), &json!(1000))
+    );
+
+    for (path, message) in [
+        (
+            "force main.a: tail",
+            "'main.a' has no way 'tail' (did you mean 'tails'?)",
+        ),
+        (
+            "main.a: heads > force main.toss: up",
+            "'main.toss' is not a choice: only the option or item of a choice can be forced",
+        ),
+    ] {
+        let error = refused(&server.open(id, &steps(path).to_string()), 422);
+        assert_eq!(error["message"], message);
+    }
+    for body in [
+        r#"{"path":[{"node":"main.a","way":"tails","forced":1}]}"#,
+        r#"{"path":[{"node":"main.a","way":"tails","force":true}]}"#,
+    ] {
+        refused(&server.open(id, body), 422);
+    }
 }
 
 #[test]

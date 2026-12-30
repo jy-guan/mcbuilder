@@ -19,8 +19,8 @@ use std::sync::Arc;
 use indexmap::{IndexMap, IndexSet};
 
 use super::run::Snapshot;
-use super::solve::{Unsolved, follow};
-use super::trail::{Rules, StepKey, Trail};
+use super::solve::{Unsolved, follow, forced};
+use super::trail::{Rules, StepKey, Trail, Way};
 use super::{Model, PolicyId};
 
 /// A snapshot as a key. Only its node, calls and state count, with numbers
@@ -118,6 +118,17 @@ pub(crate) struct Expansion {
 }
 
 impl Expansion {
+    /// The spread after the one step of a walk that begins with a step already taken, and the
+    /// chance of no stop within the step limit.
+    fn only(mut self, apart: bool) -> (Spread, f64) {
+        let spread = self.steps.pop().map(|(_, spread)| spread);
+        let spread = spread.and_then(Arc::into_inner).unwrap_or(Spread {
+            apart,
+            ..Spread::default()
+        });
+        (spread, self.unfinished)
+    }
+
     /// About the memory that it takes.
     pub fn size(&self) -> usize {
         let steps = self.steps.iter();
@@ -343,15 +354,38 @@ impl Model {
         // As if a step had been taken, so that it goes on to the stop.
         let mut walk = self.walk(rules, most, apart);
         walk.found.push(IndexMap::new());
-        walk.steps.insert((self.entry, super::trail::Way::End));
+        walk.steps.insert((self.entry, Way::End));
         walk.place(start, 1.0, 1)?;
         walk.run()?;
-        let mut found = walk.end().steps;
-        let spread = found.pop().map(|(_, spread)| spread);
-        Ok(spread.and_then(Arc::into_inner).unwrap_or(Spread {
-            apart,
-            ..Spread::default()
-        }))
+        Ok(walk.end().only(apart).0)
+    }
+
+    /// [`Model::advance`] with the way of `step` forced: each state of the spread that stands at
+    /// its node and can take it does so with its whole chance, and goes on to the next stop. The
+    /// others drop out. It gives the spread there, and the chance of no stop within the step limit.
+    pub(crate) fn force_spread(
+        &self,
+        rules: &Arc<Rules>,
+        from: &Spread,
+        step: &StepKey,
+        most: usize,
+    ) -> Result<(Spread, f64), Unsolved> {
+        let mut walk = self.walk(rules, most, from.apart);
+        walk.raised = from.raised;
+        walk.found.push(IndexMap::new());
+        walk.steps.insert(step.clone());
+        if let (node, Way::Index(way)) = step {
+            for (snapshot, chance) in &from.states {
+                if snapshot.position() != Some(*node) || snapshot.steps >= self.limit {
+                    continue;
+                }
+                if let Some(next) = forced(self, snapshot.clone(), *way)? {
+                    walk.place(next, *chance, 1)?;
+                }
+            }
+        }
+        walk.run()?;
+        Ok(walk.end().only(from.apart))
     }
 
     /// Follows every way from a spread to the next step and on to the stop after it. The

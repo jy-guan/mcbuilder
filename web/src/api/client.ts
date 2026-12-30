@@ -62,7 +62,7 @@ const post = <T>(path: string, body: unknown) =>
 export const startJob = (body: JobRequest) => post<Job>('/api/jobs', body);
 export const openNode = (id: number, path: PathStep[]) =>
   post<Opened>(`/api/jobs/${id}/open`, {
-    path: path.map(({ node, way }) => ({ node, way })),
+    path: path.map(({ node, way, forced }) => (forced ? { node, way, forced } : { node, way })),
   });
 export const searchTree = (id: number, search: SearchRequest) =>
   post<Found>(`/api/jobs/${id}/search`, search);

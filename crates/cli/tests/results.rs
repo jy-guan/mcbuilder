@@ -899,6 +899,80 @@ fn a_line_of_a_tree_can_be_opened() {
 }
 
 #[test]
+fn a_forced_line_of_a_tree_is_listed_and_opened() {
+    let arguments = [
+        "tree",
+        "--runs",
+        "2000",
+        "--depth",
+        "1",
+        "--policy",
+        "big_spender",
+    ];
+    let output = mcb(&arguments, "tower");
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    let found = text(&output.stdout);
+    let note = "A line with 'force' plays the same runs again with that option: give its path \
+                to --open.\n";
+    assert!(found.contains(note), "{found}");
+    let path = "climb.fight: cleared > climb.at_top: between > force climb.between: train";
+    // A sibling of its child, at the same indent.
+    assert!(found.contains(&format!("\n{path}\n")), "{found}");
+    assert!(found.contains(" could: 1,"), "{found}");
+
+    let found = json(&[&arguments[..], &["--json"]].concat(), "tower");
+    let untaken = &found["node"]["untaken"][0];
+    assert_eq!(untaken["child"], 0);
+    assert_eq!(untaken["path"][2]["forced"], true);
+    assert!(untaken["path"][0].get("forced").is_none());
+
+    let opened = json(
+        &[&arguments[..], &["--json", "--open", path]].concat(),
+        "tower",
+    );
+    let held = &opened["node"]["policies"][0];
+    assert_eq!(held["here"]["runs"], untaken["policies"][0]);
+    assert_eq!(held["what_if"]["runs"], untaken["policies"][0]);
+
+    let output = mcb(&[&arguments[..], &["--open", path]].concat(), "tower");
+    let found = text(&output.stdout);
+    for part in [
+        "\nWhat the force changes, for the same runs\nbig_spender: could take it: ",
+        "win points -",
+        "floor_reached",
+    ] {
+        assert!(found.contains(part), "{found}");
+    }
+}
+
+#[test]
+fn a_force_that_cannot_be_is_refused() {
+    let choice = "climb.fight: cleared > climb.at_top: between";
+    for (path, message) in [
+        (
+            "force climb.fight: cleared".to_string(),
+            "'climb.fight' is not a choice: only the option or item of a choice can be forced",
+        ),
+        (
+            format!("{choice} > force climb.between: shp"),
+            "'climb.between' has no way 'shp' (did you mean 'shop'?)",
+        ),
+        // No run fails the first fight and still chooses.
+        (
+            "climb.fight: failed > force climb.between: train".to_string(),
+            "no run takes this path; the longest part of it that runs take is: \
+             climb.fight: failed",
+        ),
+    ] {
+        let output = mcb(&["tree", "--runs", "50", "--open", &path], "tower");
+        assert_eq!(output.status.code(), Some(1), "{path}");
+        assert!(output.stdout.is_empty());
+        let error = text(&output.stderr);
+        assert!(error.contains(message), "{error}");
+    }
+}
+
+#[test]
 fn tree_says_what_is_wrong() {
     for (arguments, message) in [
         (

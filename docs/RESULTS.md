@@ -345,6 +345,66 @@ wide for this. Then the exact chances are on the lines below, in the same column
 have up to 5 significant digits. A line under the heading of the node gives the basis of each
 policy.
 
+### What if
+
+The tree can show what another choice does. At a `choice` node, it lists the options and items that
+a policy did not take. Each one is a **forced step**. A path writes it with the word `force`:
+
+```text
+climb.fight: cleared > climb.at_top: between > force climb.between: train
+```
+
+`--open` takes such a path, and a path can have several forced steps. A forced step can also be in
+the middle of a chain. You can force only the option or item of a `choice` node, or its `pass`. You
+cannot force a chance outcome, a draw, a check or the outcome of a folded call.
+
+**The lines listed.** The tree lists a way at each choice on the way to a child, and at the node. A
+way is on the list if both of these are true:
+
+- At least one run there can take it.
+- At least one policy that can take it there did not take it in any of its runs.
+
+A run cannot take an item that it does not hold, or a way with a false condition. A random policy
+takes every way sooner or later, so it rarely lists one. A weighted policy usually lists every other
+available way. Such a line comes after the line that it branches from and the lines under that line.
+It has the same indent, because its path has only the steps before the choice. Its column for each
+policy says how many runs stood at the choice and can take the way, such as `could: 7,980`. A `-`
+means none.
+
+**The runs of a forced node.** They are the runs of the node before it that meet two conditions.
+Their next step is at that choice, and they can take the way. The tree leaves the other runs out.
+The engine plays these runs again from that point, forces the way once, and lets each policy choose
+after it.
+
+Each visit to a node has its own random numbers. So a run keeps the same luck after the force, as
+far as it takes the same path. The luck does not hide the effect of the choice. A force rolls
+nothing new. A random policy passes over the number that it rolled for the choice before. So if a
+policy takes the forced way anyway, the run is the same as before.
+
+The engine then plays each of these runs to its end. It keeps the end and the `run_end` metrics, and
+uses them for this node and all nodes below it.
+
+**What the force changes.** For each policy with runs at a forced node, the report compares each run
+with the same run without the force. With more than one forced step, it removes only the last one.
+It says `could take it: 7,980 of 8,000`: the runs that can take the way, and the runs that stood at
+the choice. Then it gives the change in `win` and in the `progress` signal, each with a 95%
+interval:
+
+- The two results come from the same runs, so they are not independent.
+- For `win`, it is Newcombe's interval for paired shares, with the correlation of the two results.
+- For `progress`, it is the mean of the difference of each run, with its normal interval.
+- If no run changes, each change is exactly 0, with no width.
+- The interval of `progress` needs two runs, unless no run changes.
+
+**Exact chances** go through a force. Each state that can take the way takes it with its full
+chance, and the states that cannot take it drop out. Then the exact numbers work as for any node.
+With the basis Start, the chance of arrival is the chance of the states that can take the way. A
+forced node can need more states than the limit, as any node can. Raise the limit with `--most`.
+
+A search does not use forced steps. `mcb trace` cannot force a step yet, so it cannot show a forced
+run. In a fold of `balatro`, no choice adds a step, so the tree lists
+no forced step there until you unfold `shop` or `round`.
+
 ### Search the tree
 
 `--search NAME` and `--find FORMULA` find the first step of each run that has something. You can
@@ -415,7 +475,9 @@ that is reached. The command then exits with status 1. With `--json`, `nodes` is
 
 ### The Tree page
 
-The [server](SERVER.md) shows the tree in a browser. It searches by name or by formula, and opens
+The [server](SERVER.md) shows the tree in a browser. A way that a policy did not take is a grey
+line with the mark "what if". A click opens the forced node, and its side panel shows what the force
+changes. It searches by name or by formula, and opens
 the ways to the first paths that it found. For an item, a table has one share for each
 collection, and you choose whose paths it lists. You can pin a line. The address of the page keeps the
 pins, so they survive a reload and a new tree. A pin whose path no longer occurs says so, with the
@@ -425,10 +487,27 @@ shows the panels of all pins.
 ### The JSON of a tree
 
 The JSON has `project`, `seed`, `runs`, `policies`, `unfolded` and `node`. A node has `path`,
-`chain` (at the start only), `policies`, `children`, `others` and `gaps`. `children` has all of
-them, each with `chain`, `leaf`, `shown`, its own `policies` and, if it is open, `node`. `progress`
-names the metric of the `progress` signal. A step of a folded `call` also has `graph`, which is the
-one that `--unfold` would take.
+`chain` (at the start only), `policies`, `children`, `others`, `gaps` and `untaken`. `children` has
+all of them, each with `chain`, `leaf`, `shown`, its own `policies` and, if it is open, `node`.
+`progress` names the metric of the `progress` signal. A step of a folded `call` also has `graph`,
+which is the one that `--unfold` would take. A forced step also has `forced: true`.
+
+`untaken` lists the ways that a policy did not take. A policy of a forced node also has `what_if`:
+
+```yaml
+untaken:                      # of a node
+  - path:                     # from the start, the forced step last
+      - { node: climb.fight, way: cleared, graph: fight }
+      - { node: climb.between, way: train, forced: true }
+    child: 0                  # the child that it branches from, or null at the node itself
+    policies: [7980]          # the runs of each policy that can take it
+policies:                     # of a node
+  - what_if:                  # only where the last step of the path is forced
+      runs: 7980
+      stood: 7980
+      win: { difference: -0.042, low: -0.050, high: -0.034 }     # null without `win`
+      progress: { difference: 0.024, low: 0.002, high: 0.046 }   # null without `progress`
+```
 
 The exact numbers are in these fields:
 

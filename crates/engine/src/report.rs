@@ -32,7 +32,7 @@ pub use self::tree::{
     Chance, Child, ChildPolicy, CollectionHere, Follows, Found, FoundPath, HeldIn, ItemShare,
     Matched, MetricMean, NodePolicy, Opened, OtherPaths, OtherPolicy, Others, Search, Searched,
     Spread, StateHere, StatusHere, TextShare, Tree, TreeError, TreeGap, TreeInfo, TreeSettings,
-    TreeStep, VariableHere,
+    TreeStep, Untaken, VariableHere, WhatIf,
 };
 use crate::error::Error;
 pub use crate::runtime::Value;

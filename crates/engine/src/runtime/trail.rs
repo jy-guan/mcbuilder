@@ -34,7 +34,7 @@ pub(crate) enum Way {
 pub(crate) type StepKey = (NodeId, Way);
 
 /// A way that no run takes, for a name that stands for none.
-const NO_WAY: Way = Way::Index(u32::MAX);
+pub(crate) const NO_WAY: Way = Way::Index(u32::MAX);
 
 /// What of a model decides its steps, for one choice of graphs to unfold.
 pub(crate) struct Rules {
@@ -242,6 +242,39 @@ impl Model {
             _ => position(rules.names[index].iter().position(|name| name == way)),
         };
         Some((NodeId(index), way))
+    }
+
+    /// The names of the ways of a `choice` node, for one that is forced. `None` if it is no
+    /// choice.
+    pub(crate) fn choice_ways(&self, NodeId(node): NodeId) -> Option<Vec<&str>> {
+        match &self.nodes[node].action {
+            Action::Choice { .. } => Some(
+                self.nodes[node]
+                    .options
+                    .iter()
+                    .map(String::as_str)
+                    .collect(),
+            ),
+            Action::Pick(_) => {
+                let items = self.items.iter().map(|item| item.name.as_str());
+                Some(items.chain(["pass"]).collect())
+            }
+            _ => None,
+        }
+    }
+
+    /// The end of a run that carries on from a snapshot, and what it records at `run_end`.
+    pub(crate) fn finish(&self, from: Snapshot) -> Result<(NodeId, Vec<f64>), Error> {
+        // What a finished run records is worked out from its state alone.
+        let finished = from.finished;
+        let mut run = self.resume(from);
+        while run.step()? {}
+        if finished {
+            run.record(&self.end_metrics)?;
+        }
+        let records = &run.records()[run.records().len() - self.end_metrics.len()..];
+        let values = records.iter().map(|record| record.value).collect();
+        Ok((run.snapshot.node, values))
     }
 
     fn by_name(&self, mut items: Vec<u32>) -> Box<[u32]> {
@@ -613,6 +646,36 @@ impl<'g> Walker<'g> {
         let step = self.trail().step.take();
         self.run_to_stop()?;
         Ok(step)
+    }
+
+    /// [`Walker::advance`] with the way of `step` forced, whatever the policy would take. `None`
+    /// if the run's next step is not at its node, or it cannot take that way. The run is then of
+    /// no further use until another is loaded.
+    pub fn force(&mut self, (node, way): &StepKey) -> Result<Option<StepKey>, Error> {
+        let &Way::Index(way) = way else {
+            return Ok(None);
+        };
+        if self.run.snapshot.position() != Some(*node) {
+            return Ok(None);
+        }
+        self.trail().step = None;
+        self.run.enter(*node)?;
+        if !self.run.take_forced(*node, way)? {
+            return Ok(None);
+        }
+        let step = self.trail().step.take();
+        self.run_to_stop()?;
+        Ok(step)
+    }
+
+    /// The `choice` node of the run's next step, with the ways that it could take there put into
+    /// `ways`. `None` if its next step is at no choice.
+    pub fn offered(&mut self, ways: &mut Vec<u32>) -> Result<Option<NodeId>, Error> {
+        ways.clear();
+        let Some(node) = self.run.snapshot.position() else {
+            return Ok(None);
+        };
+        Ok(self.run.ways_open(node, ways)?.then_some(node))
     }
 
     fn run_to_stop(&mut self) -> Result<(), Error> {

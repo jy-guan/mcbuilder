@@ -4,8 +4,7 @@ mcbuilder is a general tool for modelling scenarios that combine chance and choi
 small graph of events. The tool simulates it many times, then shows the results as an explorable
 probability tree and as aggregate statistics.
 
-Status: **milestones 1 and 2 are complete (steps 0 to 15). Work on milestone 3, the tree view,
-continues: steps 16 and 17 of 16 to 20 are complete.**
+Status: **milestones 1 to 3 are complete (steps 0 to 20). The later milestones come next.**
 
 ## Principles
 
@@ -677,7 +676,7 @@ half a second to open a node of `balatro` at 10,000 runs.
 | 17 | The Tree page: outline, numbers, choice of policies, unfold, more runs | It shows the numbers of `mcb tree --json`. When you add or remove a policy, the others keep their colours. A browser test opens three levels and unfolds a subgraph. Light and dark both work |
 | 18 | Exact where the runs share a state | On `tower` and `coinflip`, every chance in the first levels equals a separate Python calculation. What follows equals the result of the solver from the state of each node. A module with dice stays sampled and says so |
 | 19 | Search and pinned paths, in the command and the page | A formula search finds the same share as a metric that records the same thing. A name search finds a planted item at its known chance. Pins survive a reload and an edit, and a lost pin says so |
-| 20 | What if, in the command and the page | On `tower`, take a node with one state. A forced option there gives the numbers of the solver. A force of the policy's own option gives exactly the node's own numbers |
+| 20 | What if, in the command and the page | On `tower`, take a node with exact numbers. A forced option there gives the numbers of the solver. A force of the policy's own option gives exactly the node's own numbers |
 
 **Step 16, measured.** We ran 10,000 runs of every policy. The ends of the tree equal those of
 `mcb run` exactly, for all six policies of `balatro` and all three of `tower`. So does the whole
@@ -765,6 +764,19 @@ before that change, in seconds:
 | `tower`, all three | 0.069 | 0.006 | 0.007 |
 | `balatro`, one policy | 0.075 | 0.055 | 0.041 |
 | `balatro`, all six | 0.665 | 0.479 | 0.224 |
+
+**Step 20, measured.** No node of `tower` at a choice has one state, so the test takes the node
+before the first choice. Its 11 states differ only in what the next fight resets. A separate Python
+calculation gives what follows from there with each option forced, under all three policies. At
+100,000 runs, the 95% intervals of the forced nodes hold it for all 24 shares and means. The paired
+change of `win` and `floor_reached` holds the exact change in all 12 cases. For `big_spender`, a
+forced `train` changes `win` from 14.05% to 9.99%. The change is -4.03 points (-4.28 to -3.78),
+narrower than two intervals that are apart. Over 200 seeds at 2,000 runs, the interval of the forced
+win holds the exact share 193 times. A force of the policy's own option gives the node of that
+option exactly, with every change 0. What follows a forced node of `tower` needs `--most 5000000`,
+as the node of its own option does. The untaken lines cost nothing measurable when you open a node
+of `balatro` (the table of step 16). A forced node of `balatro` with `shop` unfolded opens in 0.01 s
+with one policy and 0.03 s with six.
 
 **Not in milestone 3:** trees of campaigns, groups of runs by a formula, and edit functions.
 

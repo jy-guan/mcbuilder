@@ -392,6 +392,10 @@ pub(crate) struct OpenRequest {
 pub(crate) struct PathStep {
     node: String,
     way: String,
+    /// Whether the way is forced on the runs, whatever their policy takes.
+    #[serde(default)]
+    #[cfg_attr(any(test, feature = "ts"), ts(as = "Option<bool>", optional))]
+    forced: bool,
 }
 
 /// The body of a request to search a tree: a name or a formula.
@@ -456,7 +460,10 @@ async fn with_tree<T: Serialize + Send + 'static>(
     let done = done.map_err(|error| {
         let message = error.to_string();
         match error {
-            TreeError::UnknownNode(_) | TreeError::Search(_) => Refused::mistake(message),
+            TreeError::UnknownNode(_)
+            | TreeError::NotChoice(_)
+            | TreeError::UnknownWay { .. }
+            | TreeError::Search(_) => Refused::mistake(message),
             TreeError::Untaken { taken } => Refused {
                 taken: Some(taken),
                 ..Refused::mistake(message)
@@ -481,6 +488,7 @@ async fn open(
             node: step.node,
             way: step.way,
             graph: None,
+            forced: step.forced,
         })
         .collect();
     with_tree(&app, &job, move |tree| tree.open(&path, |_| {})).await

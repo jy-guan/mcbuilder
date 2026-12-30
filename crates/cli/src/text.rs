@@ -3,8 +3,8 @@
 use mcbuilder_engine::report::{
     Chance, ChildPolicy, ChoiceReport, Combo, CombosPolicy, CombosReport, Difference, ExactBasis,
     ExactReport, ExactSummary, Found, HIGHER_LIMIT, Matched, Measure, MetricReport, NodePolicy,
-    OptionsReport, Quantiles, Report, Searched, Signals, Spread, StateHere, Summary, TestedChoice,
-    TreeInfo, TreeStep, ValueShare, Waits,
+    Opened, OptionsReport, Quantiles, Report, Searched, Signals, Spread, StateHere, Summary,
+    TestedChoice, TreeInfo, TreeStep, ValueShare, Waits,
 };
 use mcbuilder_engine::runtime::{Counters, Odds, Trace, Value, What};
 
@@ -1255,14 +1255,16 @@ fn branches(lines: &mut Vec<Branch>, node: &Node, level: usize, depth: u32) {
         return;
     }
     let indent = "  ".repeat(level);
-    let children = node.opened.children.iter().zip(&node.below);
-    for (child, below) in children.filter(|(child, _)| child.shown) {
+    let children = node.opened.children.iter().zip(&node.below).enumerate();
+    for (index, (child, below)) in children.filter(|(_, (child, _))| child.shown) {
         let cells = child.policies.iter().map(step_cell);
         let label = format!("{indent}{}", TreeStep::path_text(&child.chain));
         lines.push(Branch::Cells(label, cells.collect()));
         if let Some(below) = below {
             branches(lines, below, level + 1, depth - 1);
         }
+        // A sibling of the child, since its path holds only the steps before the choice.
+        untaken(lines, &node.opened, Some(index), level);
     }
     let others = &node.opened.others;
     if others.children > 0 {
@@ -1284,6 +1286,52 @@ fn branches(lines: &mut Vec<Branch>, node: &Node, level: usize, depth: u32) {
             count(others.children as u64),
             shares.join(", ")
         )));
+    }
+    untaken(lines, &node.opened, None, level);
+}
+
+/// The lines of the ways not taken at a child, or with no `child`, at the node itself. Each says
+/// the steps from the node, or from the start for one before it.
+fn untaken(lines: &mut Vec<Branch>, node: &Opened, child: Option<usize>, level: usize) {
+    let indent = "  ".repeat(level);
+    let base = node.path.len() + node.chain.len();
+    for one in node.untaken.iter().filter(|one| one.child == child) {
+        let from = if one.path.len() > base { base } else { 0 };
+        let label = format!("{indent}{}", TreeStep::path_text(&one.path[from..]));
+        let cells = one.policies.iter().map(|&could| match could {
+            0 => "-".to_string(),
+            could => format!("could: {}", count(could)),
+        });
+        lines.push(Branch::Cells(label, cells.collect()));
+    }
+}
+
+/// What a forced step changes, a line for each policy with runs.
+fn what_if(out: &mut String, info: &TreeInfo, policies: &[NodePolicy]) {
+    if policies.iter().all(|held| held.what_if.is_none()) {
+        return;
+    }
+    out.push_str("\nWhat the force changes, for the same runs\n");
+    let progress = info.progress.as_deref().unwrap_or("progress");
+    for (held, name) in policies.iter().zip(&info.policies) {
+        let Some(what) = &held.what_if else { continue };
+        let mut parts = vec![format!(
+            "could take it: {} of {}",
+            count(what.runs),
+            count(what.stood)
+        )];
+        let found = [
+            (&what.win, "win points", 100.0),
+            (&what.progress, progress, 1.0),
+        ];
+        parts.extend(found.into_iter().filter_map(|(change, name, scale)| {
+            Some(format!("{name} {}", difference(change.as_ref()?, scale)))
+        }));
+        let name = name.as_deref().map(|name| format!("{name}: "));
+        prose(
+            out,
+            &format!("{}{}", name.unwrap_or_default(), parts.join(", ")),
+        );
     }
 }
 
@@ -1476,6 +1524,7 @@ fn tree_node(out: &mut String, info: &TreeInfo, node: &Node, depth: u32) {
     table.row(here);
     follows_rows(&mut table, policies);
     table.write(out);
+    what_if(out, info, policies);
     for gap in &opened.gaps {
         let progress = info.progress.as_deref().unwrap_or("progress");
         let found = [
@@ -1520,7 +1569,9 @@ fn tree_node(out: &mut String, info: &TreeInfo, node: &Node, depth: u32) {
     }
     out.push_str(
         "\nThe chance of each step (95% interval) and its runs, and after \"=\" its exact \
-         chance.\nA node's path is its line and those it is indented under, joined with \" > \".\n\n",
+         chance.\nA node's path is its line and those it is indented under, joined with \" > \".\n\
+         A line with 'force' plays the same runs again with that option: give its path to --open.\
+         \n\n",
     );
     let mut lines = vec![Branch::Cells(String::new(), names)];
     branches(&mut lines, node, 0, depth);

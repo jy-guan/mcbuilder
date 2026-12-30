@@ -353,6 +353,21 @@ fn alike(state: &State, from: usize, weights: &[f64]) -> Vec<Copies> {
     pile
 }
 
+/// Takes `way` out of the choice node where a state stands, which has a step left. `None` if it
+/// cannot take it. This is what [`Run::take_forced`] does to a run, without the dice.
+pub(super) fn forced(
+    model: &Model,
+    mut snapshot: Snapshot,
+    way: u32,
+) -> Result<Option<Snapshot>, Unsolved> {
+    let id = snapshot.node;
+    snapshot.steps += 1;
+    let mut run = exact(model, snapshot);
+    let taken = run.take_forced(id, way);
+    let taken = taken.map_err(|error| stopped(&run, error))?;
+    Ok(taken.then_some(run.snapshot))
+}
+
 /// A run that rolls nothing.
 fn exact(model: &Model, snapshot: Snapshot) -> Run<'_> {
     let mut run = model.resume(snapshot);

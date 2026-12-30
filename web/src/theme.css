@@ -871,6 +871,15 @@ table.counts tbody th {
   opacity: 1;
 }
 
+.what-if {
+  margin-left: 0.4rem;
+  padding: 0 0.25rem;
+  border: 1px solid var(--axis);
+  border-radius: 3px;
+  font-size: 0.7rem;
+  white-space: nowrap;
+}
+
 .node-cells {
   display: flex;
   flex-wrap: wrap;

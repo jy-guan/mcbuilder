@@ -8,18 +8,21 @@ import type {
   ExactStep,
   Opened,
   TreeStep,
+  Untaken,
 } from '../api/types.ts';
 import * as format from './format.ts';
 
 export type Path = TreeStep[];
 
-export const stepText = (step: TreeStep) => `${step.node}: ${step.way}`;
+export const stepText = (step: TreeStep) =>
+  `${step.forced ? 'force ' : ''}${step.node}: ${step.way}`;
 
 /** A path as `mcb tree --open` takes it. */
 export const pathText = (path: Path) => path.map(stepText).join(' > ');
 
-/** Steps are the same if their node and way are. */
-const same = (a: TreeStep, b: TreeStep) => a.node === b.node && a.way === b.way;
+/** Steps are the same if their node and way are, and whether they are forced. */
+const same = (a: TreeStep, b: TreeStep) =>
+  a.node === b.node && a.way === b.way && Boolean(a.forced) === Boolean(b.forced);
 
 /** The path that those of a node's children begin with. */
 export const base = (node: Opened): Path => [...node.path, ...node.chain];
@@ -33,7 +36,11 @@ export function parsePath(text: string): Path | null {
   for (const part of text.split(' > ')) {
     const at = part.indexOf(':');
     if (at < 0) return null;
-    steps.push({ node: part.slice(0, at).trim(), way: part.slice(at + 1).trim() });
+    // Node names have no spaces.
+    const node = part.slice(0, at).trim();
+    const forced = node.startsWith('force ');
+    const step = { node: forced ? node.slice(6).trim() : node, way: part.slice(at + 1).trim() };
+    steps.push(forced ? { ...step, forced } : step);
   }
   return steps;
 }
@@ -209,10 +216,26 @@ export async function reopen(
     select: boolean;
   }
 
+  /** Lists the others of `node`, if need be, so that the line of its child is there. */
+  function show(node: Opened, index: number) {
+    if (node.children[index]!.shown) return;
+    const key = pathText(base(node));
+    const place = node.children.slice(0, index).filter((c) => !c.shown).length;
+    others.set(key, Math.max(others.get(key) ?? LISTED, place + 1));
+  }
+
   async function visit(node: Opened, wanted: Wanted[]) {
     const from = base(node);
     const found = new Map<number, Wanted[]>();
+    // Those that go by a way not taken here, by the path of its line.
+    const forced = new Map<string, { line: Untaken; here: Wanted[] }>();
     for (const one of wanted) {
+      const line = node.untaken.find((u) => begins(one.path, u.path));
+      if (line) {
+        const key = pathText(line.path);
+        forced.set(key, { line, here: [...(forced.get(key)?.here ?? []), one] });
+        continue;
+      }
       // It ends among the steps that every run begins with.
       if (!one.open && one.path.length <= from.length && begins(from, one.path)) {
         if (one.select) selected = one.path;
@@ -222,8 +245,11 @@ export async function reopen(
       const index = node.children.findIndex((child) => next && same(child.chain[0]!, next));
       const path = index < 0 ? [] : childPath(node, node.children[index]!);
       const agrees = index >= 0 && path.every((step, i) => !one.path[i] || same(step, one.path[i]));
-      if (!agrees) lost += Number(one.open);
-      else found.set(index, [...(found.get(index) ?? []), one]);
+      if (!agrees) {
+        lost += Number(one.open);
+        // A forced path that has no line, such as one of a way that every policy takes.
+        if (one.select && one.path.some((step) => step.forced)) selected = one.path;
+      } else found.set(index, [...(found.get(index) ?? []), one]);
     }
     for (const [index, here] of found) {
       const child = node.children[index]!;
@@ -232,11 +258,7 @@ export async function reopen(
       const ends = here.filter((one) => one.path.length <= path.length);
       const viewed = ends.find((one) => one.select);
       if (viewed) selected = before.exact ? viewed.path : path;
-      if (!child.shown && (ends.length > 0 || deeper.length > 0)) {
-        const key = pathText(from);
-        const place = node.children.slice(0, index).filter((c) => !c.shown).length;
-        others.set(key, Math.max(others.get(key) ?? LISTED, place + 1));
-      }
+      if (ends.length > 0 || deeper.length > 0) show(node, index);
       if (child.leaf) {
         lost += [...ends, ...deeper].filter((one) => one.open).length;
         continue;
@@ -244,6 +266,16 @@ export async function reopen(
       if (deeper.length === 0 && !ends.some((one) => one.open)) continue;
       open.set(pathText(path), path);
       if (deeper.length > 0) await visit(await opened(path), deeper);
+    }
+    for (const [key, { line, here }] of forced) {
+      if (line.child !== null) show(node, line.child);
+      const deeper = here.filter((one) => one.path.length > line.path.length);
+      if (here.some((one) => one.select)) {
+        selected = here.find((one) => one.select)!.path;
+      }
+      if (deeper.length === 0 && !here.some((one) => one.open)) continue;
+      open.set(key, line.path);
+      if (deeper.length > 0) await visit(await opened(line.path), deeper);
     }
   }
 
@@ -273,6 +305,15 @@ export type Row = { key: string; level: number } & (
       parent: Opened;
       open: boolean;
     }
+  /** A way of a choice that a policy did not take, which is opened by forcing it. */
+  | {
+      type: 'untaken';
+      path: Path;
+      /** The steps from the node, as on the line of a child. */
+      steps: Path;
+      line: Untaken;
+      open: boolean;
+    }
   | { type: 'others'; of: string; parent: Opened; expanded: boolean }
   | { type: 'more'; of: string; hidden: number }
   | { type: 'waiting'; error: string | null }
@@ -296,13 +337,30 @@ export function rows(
     const key = pathText(path);
     const open = view.open.has(key);
     found.push({ type: 'line', key, level, path, child, parent: node, open });
-    if (!open) return;
-    const below = fetched(key);
-    if (below.node) under(below.node, level + 1);
-    else found.push({ type: 'waiting', key: `waiting ${key}`, level: level + 1, error: below.error ?? null });
+    if (open) below(key, level + 1);
+    // A sibling of the child, since its path holds only the steps before the choice.
+    untaken(node, node.children.indexOf(child), level);
+  }
+  function below(key: string, level: number) {
+    const { node, error } = fetched(key);
+    if (node) under(node, level);
+    else found.push({ type: 'waiting', key: `waiting ${key}`, level, error: error ?? null });
+  }
+  /** The lines of the ways not taken at a child of `node`, or with `null`, at the node itself. */
+  function untaken(node: Opened, child: number | null, level: number) {
+    for (const one of node.untaken) {
+      if (one.child !== child) continue;
+      const key = pathText(one.path);
+      const open = view.open.has(key);
+      const from = base(node).length;
+      const steps = one.path.length > from ? one.path.slice(from) : one.path;
+      found.push({ type: 'untaken', key, level, path: one.path, steps, line: one, open });
+      if (open) below(key, level + 1);
+    }
   }
   function under(node: Opened, level: number) {
     for (const child of node.children) if (child.shown) line(node, child, level);
+    untaken(node, null, level);
     const hidden = node.children.filter((child) => !child.shown);
     if (hidden.length === 0) return;
     const of = pathText(base(node));
@@ -334,6 +392,8 @@ export function close(view: Unfolding, path: Path): Unfolding {
  */
 export function holding(root: Opened, lines: Row[], path: Path): string | undefined {
   if (path.length <= root.chain.length && begins(root.chain, path)) return '';
+  const key = pathText(path);
+  if (lines.some((row) => row.type === 'untaken' && row.key === key)) return key;
   const found = lines.find(
     (row) =>
       row.type === 'line' &&

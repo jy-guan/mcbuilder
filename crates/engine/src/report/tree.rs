@@ -26,11 +26,12 @@ use super::exact::{Candidate, Exact, ExactNode, ExactStep, Shared};
 use super::signals::{Difference, newcombe};
 use super::stats::{Clusters, Moments, normal, wilson};
 use super::{EndShare, Layout, Lent, OutcomeShare, PolicyError, ReportError};
+use crate::error::suggestion;
 use crate::formula::{ItemId, State};
 use crate::project::Scalar;
 use crate::runtime::{
-    Failure, Model, Observer, Plan, PolicyId, Position, Rules, SimulateError, Snapshot, StepKey,
-    Value, Walker,
+    Failure, Model, NO_WAY, NodeId, Observer, Plan, PolicyId, Position, Rules, SimulateError,
+    Snapshot, StepKey, Value, Walker, Way,
 };
 
 mod search;
@@ -97,7 +98,7 @@ pub struct TreeInfo {
 
 /// One step of a path: a node and the way a run took out of it.
 ///
-/// Two steps are equal if their node and way are.
+/// Two steps are equal if their node and way are, and whether they are forced.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct TreeStep {
@@ -111,28 +112,39 @@ pub struct TreeStep {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub graph: Option<String>,
+    /// Whether the way is forced on the runs, whatever their policy takes. A path writes it as
+    /// `force graph.node: way`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+    pub forced: bool,
 }
 
 impl PartialEq for TreeStep {
     fn eq(&self, other: &Self) -> bool {
-        self.node == other.node && self.way == other.way
+        self.node == other.node && self.way == other.way && self.forced == other.forced
     }
 }
 
 impl Eq for TreeStep {}
 
 impl TreeStep {
-    /// Reads a path written as `graph.node: way > graph.node: way`. An empty
-    /// text is the empty path.
+    /// Reads a path written as `graph.node: way > force graph.node: way`, where `force` marks a
+    /// forced step. An empty text is the empty path.
     pub fn parse_path(text: &str) -> Result<Vec<TreeStep>, String> {
         if text.trim().is_empty() {
             return Ok(Vec::new());
         }
         let step = |part: &str| {
-            let step = part.split_once(':').map(|(node, way)| Self {
-                node: node.trim().to_string(),
-                way: way.trim().to_string(),
-                graph: None,
+            let step = part.split_once(':').map(|(node, way)| {
+                // Node names have no spaces.
+                let node = node.trim();
+                let forced = node.strip_prefix("force ");
+                Self {
+                    node: forced.unwrap_or(node).trim().to_string(),
+                    way: way.trim().to_string(),
+                    graph: None,
+                    forced: forced.is_some(),
+                }
             });
             step.ok_or_else(|| format!("'{}' is not a step: write 'graph.node: way'", part.trim()))
         };
@@ -148,7 +160,8 @@ impl TreeStep {
 
 impl fmt::Display for TreeStep {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}: {}", self.node, self.way)
+        let force = if self.forced { "force " } else { "" };
+        write!(f, "{force}{}: {}", self.node, self.way)
     }
 }
 
@@ -196,6 +209,38 @@ pub struct Opened {
     pub others: Others,
     /// One for each policy after the first, against the first.
     pub gaps: Vec<TreeGap>,
+    /// The options and items of a choice that a policy did not take, on the way to each child or
+    /// at this node. Each is a node of its own, which a path can open. Those of the children come
+    /// first, in their order, and then those of this node.
+    pub untaken: Vec<Untaken>,
+}
+
+/// A way of a choice that a policy did not take.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct Untaken {
+    /// From the start: the steps to the choice, then the forced step.
+    pub path: Vec<TreeStep>,
+    /// The child whose chain it branches from, by its place in `children`. `None` where it
+    /// branches at this node, or for the root, in the chain before it.
+    pub child: Option<usize>,
+    /// For each policy: the runs that stood at the choice and could take it.
+    pub policies: Vec<u64>,
+}
+
+/// How a forced step changes the runs that took it: each run forced, against the same run as the
+/// ends before the force have it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct WhatIf {
+    /// The runs that could take it, of those that stood there.
+    pub runs: u64,
+    pub stood: u64,
+    /// In the share of won runs. `None` without `win`.
+    pub win: Option<Difference>,
+    /// In the mean of `progress`. `None` without `progress`. It has no bounds with a single run,
+    /// unless no run changed.
+    pub progress: Option<Difference>,
 }
 
 /// How a policy differs from the first at a node: its number minus the
@@ -226,6 +271,10 @@ pub struct NodePolicy {
     pub follows: Option<Follows>,
     pub state: Option<StateHere>,
     pub exact: ExactNode,
+    /// What the force changes, at a node whose last step is forced, for a policy with runs there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub what_if: Option<WhatIf>,
 }
 
 /// How the runs of a node end.
@@ -386,6 +435,13 @@ pub enum TreeError {
     },
     /// A step of a path names a node that the model does not have.
     UnknownNode(TreeStep),
+    /// A forced step is at a node that is not a `choice`.
+    NotChoice(TreeStep),
+    /// A forced step names a way that its node does not have. `hint` suggests one that it has.
+    UnknownWay {
+        step: TreeStep,
+        hint: String,
+    },
     /// No run takes the path, and no spread reaches it. This is the longest start of it that any
     /// run takes or spread reaches.
     Untaken {
@@ -407,6 +463,14 @@ impl fmt::Display for TreeError {
                 write!(f, "no graph called '{graph}'; the project has: {known}")
             }
             Self::UnknownNode(step) => write!(f, "no node called '{}'", step.node),
+            Self::NotChoice(step) => write!(
+                f,
+                "'{}' is not a choice: only the option or item of a choice can be forced",
+                step.node
+            ),
+            Self::UnknownWay { step, hint } => {
+                write!(f, "'{}' has no way '{}'{hint}", step.node, step.way)
+            }
             Self::Untaken { taken } if taken.is_empty() => {
                 f.write_str("no run takes this path, not even its first step")
             }
@@ -426,7 +490,7 @@ impl std::error::Error for TreeError {}
 
 /// How the runs of one policy ended: the position of each one's `end` node,
 /// and its value of each metric recorded at `run_end`.
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Ends {
     ends: Vec<u32>,
     metrics: Vec<f64>,
@@ -445,13 +509,82 @@ type Runs = Vec<Vec<Live>>;
 struct Moved {
     step: Option<StepKey>,
     snapshot: Snapshot,
+    /// The `choice` node of the step, if it is one, and the ways that the run could take there.
+    choice: Option<NodeId>,
+    ways: Vec<u32>,
 }
+
+/// A step of a path, as the tree follows it.
+#[derive(Clone, PartialEq, Eq)]
+struct At {
+    key: StepKey,
+    forced: bool,
+}
+
+impl At {
+    fn natural(key: StepKey) -> Self {
+        Self { key, forced: false }
+    }
+}
+
+/// The ways of the choices at one step of some runs: for each policy, the runs that could take it
+/// and those that did.
+#[derive(Default)]
+struct Choices(HashMap<(NodeId, u32), Vec<(u64, u64)>>);
+
+impl Choices {
+    fn add(&mut self, index: usize, policies: usize, moved: &Moved) {
+        let Some(node) = moved.choice else { return };
+        let taken = match &moved.step {
+            Some((at, Way::Index(way))) if *at == node => Some(*way),
+            _ => None,
+        };
+        for &way in &moved.ways {
+            let each = self
+                .0
+                .entry((node, way))
+                .or_insert_with(|| vec![(0, 0); policies]);
+            each[index].0 += 1;
+            each[index].1 += u64::from(taken == Some(way));
+        }
+    }
+
+    /// Adds those that some policy could take and never did, as ways after `after` steps.
+    fn untaken(self, after: usize, found: &mut Vec<Left>) {
+        for ((node, way), each) in self.0 {
+            if each.iter().any(|&(could, took)| could > 0 && took == 0) {
+                found.push(Left {
+                    after,
+                    short: 0,
+                    step: (node, Way::Index(way)),
+                    could: each.iter().map(|&(could, _)| could).collect(),
+                });
+            }
+        }
+    }
+}
+
+/// An [`Untaken`] to be. It branches off `short` steps before the end of the node's path and
+/// chain, or `after` steps along the chain of a child.
+#[derive(Clone)]
+struct Left {
+    after: usize,
+    short: usize,
+    step: StepKey,
+    could: Vec<u64>,
+}
+
+/// A child, the steps of its chain, and the ways not taken on it.
+type Branched = (Child, Vec<StepKey>, Vec<Left>);
 
 /// The runs at an opened node, and the exact numbers of each policy there.
 #[derive(Clone)]
 struct Kept {
     runs: Arc<Runs>,
     exact: Arc<Vec<Exact>>,
+    /// The ends of the runs, for each policy, where a forced step on the way changes them. Else
+    /// they are those of the tree.
+    ends: Option<Arc<Vec<Ends>>>,
 }
 
 impl Kept {
@@ -461,7 +594,11 @@ impl Kept {
         let runs: usize = runs
             .map(|live| size_of::<u64>() + live.snapshot.size())
             .sum();
-        runs + self.exact.iter().map(Exact::size).sum::<usize>()
+        let ends = self.ends.iter().flat_map(|ends| ends.iter());
+        let ends: usize = ends
+            .map(|held| size_of::<u32>() * held.ends.len() + size_of::<f64>() * held.metrics.len())
+            .sum();
+        runs + ends + self.exact.iter().map(Exact::size).sum::<usize>()
     }
 }
 
@@ -559,7 +696,7 @@ struct Branch {
 
 /// The runs and exact numbers of an opened node, kept.
 struct Entry {
-    at: Vec<StepKey>,
+    at: Vec<At>,
     held: Kept,
     bytes: usize,
     used: u64,
@@ -570,13 +707,14 @@ struct Cache {
     entries: Vec<Entry>,
     bytes: usize,
     tick: u64,
-    root: Option<Vec<StepKey>>,
+    /// The chain of the root, and the ways not taken on it.
+    root: Option<(Vec<At>, Arc<Vec<Left>>)>,
 }
 
 impl Cache {
     /// The runs of the longest node kept that is on the way to `path`, and how
     /// long it is.
-    fn on_the_way(&mut self, path: &[StepKey]) -> Option<(usize, Kept)> {
+    fn on_the_way(&mut self, path: &[At]) -> Option<(usize, Kept)> {
         self.tick += 1;
         let entry = self
             .entries
@@ -589,7 +727,7 @@ impl Cache {
 
     /// Keeps the runs of a node, if they fit, and drops those least recently
     /// used until all fit.
-    fn keep(&mut self, at: Vec<StepKey>, held: &Kept, limit: usize) {
+    fn keep(&mut self, at: Vec<At>, held: &Kept, limit: usize) {
         if self.entries.iter().any(|entry| entry.at == at) {
             return;
         }
@@ -737,25 +875,69 @@ impl Tree {
     /// path is the root. The observer is told of the runs replayed, each once
     /// for every step it is taken, and can stop it.
     pub fn open(&self, path: &[TreeStep], observer: impl Observer) -> Result<Opened, TreeError> {
-        let key = |step: &TreeStep| {
-            let found = self.model.step_key(&self.rules, &step.node, &step.way);
-            found.ok_or_else(|| TreeError::UnknownNode(step.clone()))
+        let keys: Vec<At> = path
+            .iter()
+            .map(|step| self.at(step))
+            .collect::<Result<_, _>>()?;
+        // The node before a forced last step, which the force is compared with.
+        let parent = match keys.split_last() {
+            Some((last, before)) if last.forced => Some(self.node(before, &observer)?),
+            _ => None,
         };
-        let keys: Vec<StepKey> = path.iter().map(key).collect::<Result<_, _>>()?;
-        let (held, chain) = if keys.is_empty() {
+        let (held, chain, chain_left) = if keys.is_empty() {
             self.root(&observer)?
         } else {
-            (self.node(&keys, &observer)?, Vec::new())
+            (self.node(&keys, &observer)?, Vec::new(), Arc::default())
         };
-        let steps =
-            |keys: &[StepKey]| -> Vec<TreeStep> { keys.iter().map(|key| self.step(key)).collect() };
-        let at: Vec<StepKey> = keys.iter().chain(&chain).cloned().collect();
-        let (children, others) = self.children(&held, at.len(), &observer)?;
-        let policies = self.numbers(&held, &steps(&at));
-        let gaps = self.gaps(&held.runs, &policies);
+        let steps = |keys: &[At]| -> Vec<TreeStep> {
+            keys.iter()
+                .map(|at| self.step_at(&at.key, at.forced))
+                .collect()
+        };
+        let at: Vec<At> = keys.iter().chain(&chain).cloned().collect();
+        let (children, others, below) = self.children(&held, at.len(), &observer)?;
+        let mut policies = self.numbers(&held, &steps(&at));
+        if let (Some(parent), Some(last)) = (&parent, keys.last()) {
+            let each = policies.iter_mut().enumerate();
+            for (index, numbers) in each.filter(|(_, numbers)| numbers.here.runs > 0) {
+                let stood = parent.runs[index]
+                    .iter()
+                    .filter(|live| live.snapshot.position() == Some(last.key.0))
+                    .count() as u64;
+                let before = &self.ends_of(parent)[index];
+                let after = &self.ends_of(&held)[index];
+                numbers.what_if = Some(self.what_if(stood, &held.runs[index], before, after));
+            }
+        }
+        let gaps = self.gaps(&held, &policies);
         if observer.stopped() {
             return Err(TreeError::Stopped);
         }
+        let untaken_at = |before: &[StepKey], left: &Left, child: Option<usize>| {
+            let mut path = steps(&at);
+            path.truncate(path.len() - left.short);
+            path.extend(before.iter().map(|key| self.step(key)));
+            path.push(self.step_at(&left.step, true));
+            Untaken {
+                path,
+                child,
+                policies: left.could.clone(),
+            }
+        };
+        let mut untaken = Vec::new();
+        for (index, (_, chain, left)) in children.iter().enumerate() {
+            let first = untaken.len();
+            let each = left
+                .iter()
+                .map(|one| untaken_at(&chain[..one.after], one, Some(index)));
+            untaken.extend(each);
+            untaken[first..].sort_by_cached_key(|one| TreeStep::path_text(&one.path));
+        }
+        let each = chain_left.iter().chain(&below);
+        let mut here: Vec<Untaken> = each.map(|one| untaken_at(&[], one, None)).collect();
+        here.sort_by_cached_key(|one| TreeStep::path_text(&one.path));
+        untaken.append(&mut here);
+        let children = children.into_iter().map(|(child, ..)| child).collect();
         Ok(Opened {
             path: steps(&keys),
             chain: steps(&chain),
@@ -763,13 +945,47 @@ impl Tree {
             children,
             others,
             gaps,
+            untaken,
+        })
+    }
+
+    /// A step of a path as the tree follows it.
+    fn at(&self, step: &TreeStep) -> Result<At, TreeError> {
+        let found = self.model.step_key(&self.rules, &step.node, &step.way);
+        let key = found.ok_or_else(|| TreeError::UnknownNode(step.clone()))?;
+        if step.forced {
+            let ways = self.model.choice_ways(key.0);
+            let ways = ways.ok_or_else(|| TreeError::NotChoice(step.clone()))?;
+            if key.1 == NO_WAY {
+                return Err(TreeError::UnknownWay {
+                    step: step.clone(),
+                    hint: suggestion(&step.way, ways),
+                });
+            }
+        }
+        Ok(At {
+            key,
+            forced: step.forced,
         })
     }
 
     fn step(&self, key: &StepKey) -> TreeStep {
+        self.step_at(key, false)
+    }
+
+    fn step_at(&self, key: &StepKey, forced: bool) -> TreeStep {
         let (node, way) = self.model.step_names(&self.rules, key);
         let graph = self.model.step_graph(&self.rules, key);
-        TreeStep { node, way, graph }
+        TreeStep {
+            node,
+            way,
+            graph,
+            forced,
+        }
+    }
+
+    fn ends_of<'a>(&'a self, held: &'a Kept) -> &'a [Ends] {
+        held.ends.as_deref().unwrap_or(&self.ends)
     }
 
     /// The exact numbers of policy `index` at the start of a run.
@@ -797,15 +1013,17 @@ impl Tree {
         settled.collect()
     }
 
-    /// The node after the steps that every run begins with, and those steps.
-    fn root(&self, observer: &impl Observer) -> Result<(Kept, Vec<StepKey>), TreeError> {
+    /// The node after the steps that every run begins with, those steps, and the ways not taken
+    /// on them.
+    #[allow(clippy::type_complexity)]
+    fn root(&self, observer: &impl Observer) -> Result<(Kept, Vec<At>, Arc<Vec<Left>>), TreeError> {
         {
             let mut cache = lock(&self.cache);
-            if let Some(chain) = cache.root.clone()
+            if let Some((chain, left)) = cache.root.clone()
                 && let Some((length, held)) = cache.on_the_way(&chain)
                 && length == chain.len()
             {
-                return Ok((held, chain));
+                return Ok((held, chain, left));
             }
         }
         let (mut runs, alike) = self.replay(&[], 0, None, observer)?;
@@ -814,20 +1032,36 @@ impl Tree {
             .map(|(index, alike)| Stage::Settled(self.start_exact(index, alike[0].shared())))
             .collect();
         let mut chain = Vec::new();
-        let states = self.extend(&mut runs, &mut chain, 0, states, &mut Vec::new(), observer)?;
+        let mut left = Vec::new();
+        let states = self.extend(
+            &mut runs,
+            &mut chain,
+            0,
+            states,
+            &mut Vec::new(),
+            &mut left,
+            observer,
+        )?;
         let exact = self.settle(states, &runs, chain.len());
+        // The ways on the root's chain branch off before its end.
+        for one in &mut left {
+            one.short = chain.len() - one.after;
+        }
+        let chain: Vec<At> = chain.into_iter().map(At::natural).collect();
+        let left = Arc::new(left);
         let held = Kept {
             runs: Arc::new(runs),
             exact: Arc::new(exact),
+            ends: None,
         };
         let mut cache = lock(&self.cache);
         cache.keep(chain.clone(), &held, self.settings.memory);
-        cache.root = Some(chain.clone());
-        Ok((held, chain))
+        cache.root = Some((chain.clone(), Arc::clone(&left)));
+        Ok((held, chain, left))
     }
 
     /// The node of a path.
-    fn node(&self, path: &[StepKey], observer: &impl Observer) -> Result<Kept, TreeError> {
+    fn node(&self, path: &[At], observer: &impl Observer) -> Result<Kept, TreeError> {
         let kept = lock(&self.cache).on_the_way(path);
         let (done, from) = match kept {
             Some((length, held)) if length == path.len() => return Ok(held),
@@ -842,21 +1076,30 @@ impl Tree {
                 .map(|index| self.start_exact(index, alike[index][0].shared()))
                 .collect(),
         };
+        let (model, rules, most) = (&self.model, &self.rules, self.settings.states);
         // The length of the longest start of the path that a spread reaches.
         let mut reached = done;
-        for (taken, step) in path.iter().enumerate().skip(done) {
+        for (taken, at) in path.iter().enumerate().skip(done) {
             for (exact, alike) in exact.iter_mut().zip(&alike) {
-                if exact.child(step).is_some_and(|chance| chance.step > 0.0) {
+                let candidate = if at.forced {
+                    exact.force(model, rules, most, &at.key)
+                } else {
+                    exact.step(&at.key)
+                };
+                let reaches = if at.forced {
+                    candidate
+                        .spread
+                        .as_ref()
+                        .is_some_and(|spread| spread.total() > 0.0)
+                } else {
+                    exact.child(&at.key).is_some_and(|chance| chance.step > 0.0)
+                };
+                if reaches {
                     reached = taken + 1;
                 }
-                *exact = Exact::settle(
-                    &self.model,
-                    &self.rules,
-                    self.settings.states,
-                    &exact.step(step),
-                    taken + 1,
-                    || alike[taken + 1].shared(),
-                );
+                *exact = Exact::settle(model, rules, most, &candidate, taken + 1, || {
+                    alike[taken + 1].shared()
+                });
             }
             if observer.stopped() {
                 return Err(TreeError::Stopped);
@@ -870,15 +1113,60 @@ impl Tree {
             };
             let taken = (done + 1..=path.len()).rev().find(seen).unwrap_or(done);
             let taken = &path[..taken.max(reached)];
-            let taken = taken.iter().map(|key| self.step(key)).collect();
+            let taken = taken
+                .iter()
+                .map(|at| self.step_at(&at.key, at.forced))
+                .collect();
             return Err(TreeError::Untaken { taken });
+        }
+        let mut ends = from.as_ref().and_then(|held| held.ends.clone());
+        // The ends of the runs change with a force, and are played again.
+        if path[done..].iter().any(|at| at.forced) {
+            let before = ends.as_deref().unwrap_or(&self.ends);
+            ends = Some(Arc::new(self.play_on(&runs, before, observer)?));
         }
         let held = Kept {
             runs: Arc::new(runs),
             exact: Arc::new(exact),
+            ends,
         };
         lock(&self.cache).keep(path.to_vec(), &held, self.settings.memory);
         Ok(held)
+    }
+
+    /// The ends `before`, with those of `runs` played on from where each stands.
+    fn play_on(
+        &self,
+        runs: &Runs,
+        before: &[Ends],
+        observer: &impl Observer,
+    ) -> Result<Vec<Ends>, TreeError> {
+        let width = self.model.end_metrics.len();
+        let mut after = before.to_vec();
+        for ((held, ends), &policy) in runs.iter().zip(&mut after).zip(&self.settings.policies) {
+            let mut found: Vec<Option<(NodeId, Vec<f64>)>> =
+                (0..held.len()).map(|_| None).collect();
+            self.each(&mut found, observer, |_, place, found| {
+                let live = &held[place];
+                let end = self.model.finish(live.snapshot.clone());
+                let failed = |error| {
+                    let failure = Failure {
+                        run: live.run,
+                        error,
+                    };
+                    self.model.tree_failed(policy, failure)
+                };
+                *found = Some(end.map_err(failed)?);
+                Ok(())
+            })?;
+            for (live, found) in held.iter().zip(found) {
+                let (end, values) = found.expect("every run was played");
+                let run = live.run as usize;
+                ends.ends[run] = self.layout.end_at[end.0] as u32;
+                ends.metrics[run * width..(run + 1) * width].copy_from_slice(&values);
+            }
+        }
+        Ok(after)
     }
 
     /// Takes runs along `path`, of which `done` steps are behind those `from`, or else from their
@@ -886,7 +1174,7 @@ impl Tree {
     /// seen in after each number of steps.
     fn replay(
         &self,
-        path: &[StepKey],
+        path: &[At],
         done: usize,
         from: Option<&Runs>,
         observer: &impl Observer,
@@ -911,8 +1199,12 @@ impl Tree {
                     }
                 }
                 for (taken, expected) in path.iter().enumerate().skip(done) {
-                    let step = walker.advance().map_err(failed)?;
-                    if step.as_ref() != Some(expected) {
+                    let step = if expected.forced {
+                        walker.force(&expected.key)
+                    } else {
+                        walker.advance()
+                    };
+                    if step.map_err(failed)?.as_ref() != Some(&expected.key) {
                         return Ok(());
                     }
                     alike[taken + 1].see(walker.snapshot());
@@ -987,7 +1279,8 @@ impl Tree {
     /// While every one of `runs`, and the whole spread of every policy with one, take the same
     /// next step, takes it and adds it to `chain`. A spread with no runs behind it takes it too.
     /// The node of `chain` is `base` steps down, plus the chain. `spare` is room for the runs a step
-    /// on.
+    /// on. Ways of a choice on the chain that are never taken go into `left`.
+    #[allow(clippy::too_many_arguments)]
     fn extend(
         &self,
         runs: &mut Runs,
@@ -995,6 +1288,7 @@ impl Tree {
         base: usize,
         mut states: Vec<Stage>,
         spare: &mut Vec<Option<Moved>>,
+        left: &mut Vec<Left>,
         observer: &impl Observer,
     ) -> Result<Vec<Stage>, TreeError> {
         let total: usize = runs.iter().map(Vec::len).sum();
@@ -1053,6 +1347,15 @@ impl Tree {
                 return Ok(exact.into_iter().map(Stage::Settled).collect());
             };
             if total > 0 {
+                let mut choices = Choices::default();
+                let mut moved = spare.iter();
+                for (index, held) in runs.iter().enumerate() {
+                    for moved in moved.by_ref().take(held.len()) {
+                        let moved = moved.as_ref().expect("every run was moved");
+                        choices.add(index, runs.len(), moved);
+                    }
+                }
+                choices.untaken(chain.len(), left);
                 for (live, moved) in runs.iter_mut().flatten().zip(spare.iter_mut()) {
                     let moved = moved.as_mut().expect("every run was moved");
                     std::mem::swap(&mut live.snapshot, &mut moved.snapshot);
@@ -1066,7 +1369,7 @@ impl Tree {
         }
     }
 
-    /// Puts into `slot` what `live` is a step on.
+    /// Puts into `slot` what `live` is a step on, and what it could take in that step.
     fn move_on(
         &self,
         walker: &mut Walker<'_>,
@@ -1074,35 +1377,34 @@ impl Tree {
         slot: &mut Option<Moved>,
     ) -> Result<(), TreeError> {
         walker.load(&live.snapshot);
-        let step = walker.advance().map_err(|error| {
+        let failed = |error| {
             let failure = Failure {
                 run: live.run,
                 error,
             };
             self.model.tree_failed(live.snapshot.policy(), failure)
-        })?;
-        match slot {
-            Some(moved) => {
-                moved.step = step;
-                moved.snapshot.copy_from(walker.snapshot());
-            }
-            None => {
-                *slot = Some(Moved {
-                    step,
-                    snapshot: walker.snapshot().clone(),
-                });
-            }
-        }
+        };
+        let moved = slot.get_or_insert_with(|| Moved {
+            step: None,
+            snapshot: live.snapshot.clone(),
+            choice: None,
+            ways: Vec::new(),
+        });
+        moved.choice = walker.offered(&mut moved.ways).map_err(failed)?;
+        moved.step = walker.advance().map_err(failed)?;
+        moved.snapshot.copy_from(walker.snapshot());
         Ok(())
     }
 
-    /// The children of a node `depth` steps down, and those not shown.
+    /// The children of a node `depth` steps down, each with its steps and the ways not taken
+    /// on its chain, those not shown, and the ways not taken at the node itself.
+    #[allow(clippy::type_complexity)]
     fn children(
         &self,
         node: &Kept,
         depth: usize,
         observer: &impl Observer,
-    ) -> Result<(Vec<Child>, Others), TreeError> {
+    ) -> Result<(Vec<Branched>, Others, Vec<Left>), TreeError> {
         let policies = node.runs.len();
         let mut groups: Vec<Branch> = Vec::new();
         let mut found: HashMap<StepKey, usize> = HashMap::new();
@@ -1115,13 +1417,16 @@ impl Tree {
                 groups.len() - 1
             })
         };
+        let mut choices = Choices::default();
         for (index, held) in node.runs.iter().enumerate() {
             let mut moved: Vec<Option<Moved>> = (0..held.len()).map(|_| None).collect();
             self.each(&mut moved, observer, |walker, place, slot| {
                 self.move_on(walker, &held[place], slot)
             })?;
             for (live, moved) in held.iter().zip(moved) {
-                let Moved { step, snapshot } = moved.expect("every run was moved");
+                let moved = moved.expect("every run was moved");
+                choices.add(index, policies, &moved);
+                let Moved { step, snapshot, .. } = moved;
                 let Some(step) = step else { continue };
                 let at = group(step, &mut groups);
                 groups[at].runs[index].push(Live {
@@ -1148,7 +1453,10 @@ impl Tree {
             let exact: Vec<Option<ExactStep>> =
                 node.exact.iter().map(|exact| exact.child(&step)).collect();
             let mut chain = vec![step];
-            let states = self.extend(&mut runs, &mut chain, depth, states, &mut spare, observer)?;
+            let mut left = Vec::new();
+            let states = self.extend(
+                &mut runs, &mut chain, depth, states, &mut spare, &mut left, observer,
+            )?;
             let leaf = match runs.iter().flatten().next() {
                 Some(first) => first.snapshot.end().is_some(),
                 None => {
@@ -1168,19 +1476,20 @@ impl Tree {
                         exact,
                     }
                 });
-            children.push(Child {
+            let child = Child {
                 chain: chain.iter().map(|key| self.step(key)).collect(),
                 leaf,
                 shown: false,
                 policies: numbers.collect(),
-            });
+            };
+            children.push((child, chain, left));
         }
         let sampled = |policy: &ChildPolicy| policy.step.map_or(0.0, |step| step.share);
         let highest = |child: &Child, of: &dyn Fn(&ChildPolicy) -> f64| {
             let shares = child.policies.iter().map(of);
             shares.fold(0.0, f64::max)
         };
-        children.sort_by_cached_key(|child| {
+        children.sort_by_cached_key(|(child, ..)| {
             let chance = highest(child, &|p| p.exact.map_or_else(|| sampled(p), |e| e.step));
             // Chances that differ only by rounding are alike, and then the runs decide.
             let chance = (chance * 1e12).round() as i64;
@@ -1194,7 +1503,7 @@ impl Tree {
             let mut each = held.iter().zip(&whole);
             each.all(|(&held, &whole)| held as f64 >= self.settings.cover * whole as f64 - 1e-9)
         };
-        for child in &mut children {
+        for (child, ..) in &mut children {
             if shown > 0 && (shown >= self.settings.most || covered(&held)) {
                 break;
             }
@@ -1206,14 +1515,17 @@ impl Tree {
         }
         // A line of "1 other" would take as much room as the child itself.
         if children.len() == shown + 1 {
-            children[shown].shown = true;
+            children[shown].0.shown = true;
             shown += 1;
         }
         let others = Others {
             children: children.len() - shown,
             policies: (0..policies)
                 .map(|index| {
-                    let hidden = || children.iter().filter(|child| !child.shown);
+                    let hidden = || {
+                        let each = children.iter().map(|(child, ..)| child);
+                        each.filter(|child| !child.shown)
+                    };
                     let runs = hidden().map(|child| child.policies[index].here.runs).sum();
                     let spread = node.exact[index].at.as_ref();
                     let exact = spread.filter(|at| at.spread.total() > 0.0).map(|_| {
@@ -1228,7 +1540,9 @@ impl Tree {
                 })
                 .collect(),
         };
-        Ok((children, others))
+        let mut here = Vec::new();
+        choices.untaken(0, &mut here);
+        Ok((children, others, here))
     }
 
     /// The numbers of a node with this path, for each policy.
@@ -1261,7 +1575,7 @@ impl Tree {
         } else {
             (0..count).map(exact).collect()
         };
-        let each = node.runs.iter().zip(&self.ends).zip(info.policies);
+        let each = node.runs.iter().zip(self.ends_of(node)).zip(info.policies);
         each.zip(exact)
             .map(|(((held, ends), policy), exact)| {
                 let count = held.len() as u64;
@@ -1271,6 +1585,7 @@ impl Tree {
                     follows: (count > 0).then(|| self.follows(held, ends)),
                     state: (count > 0).then(|| self.state(held)),
                     exact,
+                    what_if: None,
                 }
             })
             .collect()
@@ -1348,9 +1663,9 @@ impl Tree {
         }
     }
 
-    /// How each policy after the first differs from it at a node with these
-    /// runs and numbers.
-    fn gaps(&self, runs: &Runs, numbers: &[NodePolicy]) -> Vec<TreeGap> {
+    /// The position of `win` among the outcomes, and that of `progress` among the metrics of
+    /// `run_end`, if the project names them.
+    fn signal_places(&self) -> (Option<usize>, Option<usize>) {
         let signals = self.model.signals.as_ref();
         let win = signals.and_then(|signals| Some(signals.win.as_ref()?.0));
         let progress = signals.and_then(|signals| {
@@ -1358,6 +1673,77 @@ impl Tree {
             let metrics = &self.model.end_metrics;
             metrics.iter().position(|&metric| metric == wanted)
         });
+        (win, progress)
+    }
+
+    /// What a force changes for the runs `held` that took it, of the `stood` at its node, with
+    /// the ends before it and after it.
+    fn what_if(&self, stood: u64, held: &[Live], before: &Ends, after: &Ends) -> WhatIf {
+        let (win, progress) = self.signal_places();
+        let runs = held.len() as u64;
+        let exactly_alike = || Difference {
+            difference: 0.0,
+            low: Some(0.0),
+            high: Some(0.0),
+        };
+        let win = win.map(|win| {
+            let won = |ends: &Ends, live: &Live| {
+                self.layout.outcome_of[ends.ends[live.run as usize] as usize] == win
+            };
+            let (mut forced, mut natural, mut both, mut changed) = (0u64, 0u64, 0u64, false);
+            for live in held {
+                let (now, then) = (won(after, live), won(before, live));
+                forced += u64::from(now);
+                natural += u64::from(then);
+                both += u64::from(now && then);
+                changed |= now != then;
+            }
+            if !changed {
+                return exactly_alike();
+            }
+            let share = |count: u64| {
+                let chance = Chance::of(count, runs).expect("some run changed");
+                (chance.share, chance.low, chance.high)
+            };
+            let phi = correlation(both, forced, natural, runs);
+            newcombe(phi, share(forced), share(natural))
+        });
+        let progress = progress.map(|at| {
+            let width = self.model.end_metrics.len();
+            let (mut moments, mut clusters) = (Moments::default(), Clusters::default());
+            let mut changed = false;
+            for live in held {
+                let place = live.run as usize * width + at;
+                let difference = after.metrics[place] - before.metrics[place];
+                changed |= difference != 0.0;
+                moments.push(difference, 1.0);
+                clusters.push(difference, 1.0);
+            }
+            if !changed {
+                return exactly_alike();
+            }
+            let variance = clusters.variance(runs as f64);
+            let bounds = variance.map(|variance| normal(moments.mean, variance));
+            Difference {
+                difference: moments.mean,
+                low: bounds.map(|b| b.0),
+                high: bounds.map(|b| b.1),
+            }
+        });
+        WhatIf {
+            runs,
+            stood,
+            win,
+            progress,
+        }
+    }
+
+    /// How each policy after the first differs from it at a node with these
+    /// runs and numbers.
+    fn gaps(&self, node: &Kept, numbers: &[NodePolicy]) -> Vec<TreeGap> {
+        let runs = &node.runs;
+        let ends = self.ends_of(node);
+        let (win, progress) = self.signal_places();
         let Some(first) = numbers.first() else {
             return Vec::new();
         };
@@ -1387,8 +1773,8 @@ impl Tree {
                     newcombe(0.0, share(own), share(first))
                 });
                 let progress = progress.zip(follows).map(|(at, _)| {
-                    let (mean, variance) = self.metric_mean(&runs[index], &self.ends[index], at);
-                    let (other, its) = self.metric_mean(&runs[0], &self.ends[0], at);
+                    let (mean, variance) = self.metric_mean(&runs[index], &ends[index], at);
+                    let (other, its) = self.metric_mean(&runs[0], &ends[0], at);
                     let difference = mean - other;
                     let bounds = variance.zip(its).map(|(a, b)| normal(difference, a + b));
                     Difference {
@@ -1537,19 +1923,29 @@ fn phi(a: &[Live], b: &[Live], whole: u64) -> Option<f64> {
     if both == a.len() && both == b.len() {
         return None;
     }
+    Some(correlation(
+        both as u64,
+        a.len() as u64,
+        b.len() as u64,
+        whole,
+    ))
+}
+
+/// The correlation, over `whole` pairs, of two yes-or-no values: `a` of the first are yes, `b` of
+/// the second, and `both` of both. It is 0 where one of them never changes.
+fn correlation(both: u64, a: u64, b: u64, whole: u64) -> f64 {
     let (both, a, b, whole) = (
-        both as i128,
-        a.len() as i128,
-        b.len() as i128,
+        i128::from(both),
+        i128::from(a),
+        i128::from(b),
         i128::from(whole),
     );
     let scale = ((a * (whole - a)) as f64 * (b * (whole - b)) as f64).sqrt();
-    let phi = if scale > 0.0 {
+    if scale > 0.0 {
         ((both * whole - a * b) as f64 / scale).clamp(-1.0, 1.0)
     } else {
         0.0
-    };
-    Some(phi)
+    }
 }
 
 /// Tests that need the spreads themselves. Those of the public numbers are in `tests/tree.rs`.
@@ -1558,7 +1954,7 @@ mod tests {
     use std::path::Path;
 
     use super::*;
-    use crate::report::{ExactBasis, ExactFollows};
+    use crate::report::{ExactBasis, ExactFollows, Totals};
     use crate::{Registry, load};
 
     fn example(name: &str) -> Arc<Model> {
@@ -1587,10 +1983,7 @@ mod tests {
 
     /// The node of a path, with the spreads there.
     fn held(tree: &Tree, path: &[TreeStep]) -> Kept {
-        let keys: Vec<StepKey> = path
-            .iter()
-            .map(|s| tree.model.step_key(&tree.rules, &s.node, &s.way).unwrap())
-            .collect();
+        let keys: Vec<At> = path.iter().map(|s| tree.at(s).unwrap()).collect();
         match keys.is_empty() {
             true => tree.root(&|_| {}).unwrap().0,
             false => tree.node(&keys, &|_| {}).unwrap(),
@@ -1716,5 +2109,203 @@ mod tests {
             }
         }
         assert!(alone > 0 && several > 0, "{alone} {several}");
+    }
+
+    const CHOICE: &str = "climb.fight: cleared > climb.at_top: between";
+    const BETWEEN: &str = "climb.between";
+
+    fn parsed(text: &str) -> Vec<TreeStep> {
+        TreeStep::parse_path(text).unwrap()
+    }
+
+    fn big_spender(model: &Arc<Model>, runs: u64) -> Tree {
+        let settings = TreeSettings {
+            runs: NonZeroU64::new(runs).unwrap(),
+            threads: NonZeroUsize::new(4).unwrap(),
+            // What follows a forced option needs more states than the usual limit.
+            states: 5_000_000,
+            ..TreeSettings::new(vec![model.policy("big_spender")])
+        };
+        model.tree(settings, |_| {}).unwrap()
+    }
+
+    #[test]
+    fn what_follows_a_forced_option_is_what_the_solver_says_of_it_taken_by_hand() {
+        let model = example("tower");
+        let tree = big_spender(&model, 10_000);
+        let before = held(&tree, &parsed(CHOICE));
+        let states = &before.exact[0].at.as_ref().unwrap().spread.states;
+        // The second option of `climb.between` is `train`.
+        let by_hand: Vec<(Snapshot, f64)> = states
+            .iter()
+            .map(|(state, chance)| (model.taken_by_hand(state.clone(), 1), *chance))
+            .collect();
+        let solved = model.solve_spread(&by_hand, 5_000_000).unwrap();
+        let layout = Layout::new(&model);
+        let totals = Totals::new(&model, &layout, &solved.ends).unwrap();
+        let total: f64 = by_hand.iter().map(|(_, chance)| chance).sum();
+
+        let path = parsed(&format!("{CHOICE} > force {BETWEEN}: train"));
+        let node = tree.open(&path, |_| {}).unwrap();
+        let found = &node.policies[0];
+        let follows = found.exact.follows.as_ref().unwrap();
+        println!("{} states", states.len());
+        for (at, outcome) in follows.outcomes.iter().enumerate() {
+            close(outcome.share, totals.outcomes[at] / total);
+        }
+        for (metric, (index, recorded)) in follows.metrics.iter().zip(&totals.metrics) {
+            assert_eq!(metric.metric, model.metrics[*index].name);
+            close(metric.mean.unwrap(), recorded.cells[0].moments.mean);
+        }
+        let sampled = found.follows.as_ref().unwrap();
+        for (sampled, exact) in sampled.outcomes.iter().zip(&follows.outcomes) {
+            assert!(sampled.low <= exact.share && exact.share <= sampled.high);
+            println!(
+                "{:?}: exact {} sampled {} ({}, {})",
+                exact.outcome, exact.share, sampled.share, sampled.low, sampled.high
+            );
+        }
+        for (sampled, exact) in sampled.metrics.iter().zip(&follows.metrics) {
+            let mean = exact.mean.unwrap();
+            println!(
+                "{}: exact {mean} sampled {} ({:?}, {:?})",
+                exact.metric, sampled.mean, sampled.low, sampled.high
+            );
+            assert!(sampled.low.unwrap() <= mean && mean <= sampled.high.unwrap());
+        }
+        println!("{:?}", found.what_if);
+    }
+
+    #[test]
+    fn forced_interval_holds_the_exact_share_about_as_often_as_it_should() {
+        let model = example("tower");
+        let path = parsed(&format!("{CHOICE} > force {BETWEEN}: train"));
+        let won = |outcome: &Option<String>| outcome.as_deref() == Some("win");
+        let node = big_spender(&model, 1000).open(&path, |_| {}).unwrap();
+        let follows = node.policies[0].exact.follows.clone().unwrap();
+        let exact = follows.outcomes.iter().find(|o| won(&o.outcome)).unwrap();
+        let mut held = 0;
+        for seed in 0..200 {
+            let settings = TreeSettings {
+                seed,
+                runs: NonZeroU64::new(2000).unwrap(),
+                threads: NonZeroUsize::new(4).unwrap(),
+                // The exact numbers are not looked at.
+                states: 1000,
+                ..TreeSettings::new(vec![model.policy("big_spender")])
+            };
+            let tree = model.tree(settings, |_| {}).unwrap();
+            let node = tree.open(&path, |_| {}).unwrap();
+            let follows = node.policies[0].follows.as_ref().unwrap();
+            let found = follows.outcomes.iter().find(|o| won(&o.outcome)).unwrap();
+            held += u32::from(found.low <= exact.share && exact.share <= found.high);
+        }
+        println!("held {held} of 200, exact {}", exact.share);
+        assert!((185..=200).contains(&held), "{held}");
+    }
+
+    #[test]
+    fn a_policy_forced_to_its_own_way_makes_the_same_run() {
+        let model = example("tower");
+        for name in ["big_spender", "random"] {
+            let policy = model.policy(name);
+            let rules = Arc::new(Rules::new(&model, &["shop".to_string()]).unwrap());
+            let mut walker = Walker::new(&model, &rules);
+            let mut forced_steps = 0;
+            for run in 0..300 {
+                walker.start(policy, 1, run).unwrap();
+                let plain = walker.snapshot().clone();
+                let mut natural = Walker::new(&model, &rules);
+                natural.load(&plain);
+                loop {
+                    let mut ways = Vec::new();
+                    let choice = natural.offered(&mut ways).unwrap();
+                    let before = natural.snapshot().clone();
+                    let Some(step) = natural.advance().unwrap() else {
+                        break;
+                    };
+                    if choice.is_some() {
+                        walker.load(&before);
+                        assert_eq!(walker.force(&step).unwrap(), Some(step));
+                        assert_eq!(walker.snapshot(), natural.snapshot(), "{name}, run {run}");
+                        forced_steps += 1;
+                    }
+                }
+                let mut whole = model.start(policy, 1, run);
+                whole.finish().unwrap();
+                let (end, metrics) = model.finish(plain).unwrap();
+                assert_eq!(Some(end), whole.snapshot().end());
+                let records = whole.records();
+                let records = &records[records.len() - metrics.len()..];
+                assert!(records.iter().map(|r| r.value).eq(metrics));
+            }
+            assert!(forced_steps > 300);
+        }
+    }
+
+    #[test]
+    fn two_forces_give_the_numbers_of_both_taken_by_hand() {
+        let model = example("tower");
+        let runs = 2000;
+        let tree = big_spender(&model, runs);
+        let train = format!("{CHOICE} > force {BETWEEN}: train");
+        let path = parsed(&format!("{train} > {train}"));
+        let node = tree.open(&path, |_| {}).unwrap();
+        let found = &node.policies[0];
+
+        let between = |snapshot: &Snapshot| {
+            let node = snapshot.position();
+            node.is_some_and(|node| model.name(node).1 == "between")
+        };
+        let policy = model.policy("big_spender");
+        let (mut arrived, mut won, mut floors) = (0u64, 0u64, 0.0);
+        for number in 0..runs {
+            let mut snapshot = model.start(policy, 1, number).into_snapshot();
+            let mut forced = 0;
+            loop {
+                if forced < 2 && between(&snapshot) {
+                    snapshot = model.taken_by_hand(snapshot, 1);
+                    forced += 1;
+                    continue;
+                }
+                let mut run = model.resume(snapshot);
+                if !run.step().unwrap() {
+                    snapshot = run.into_snapshot();
+                    break;
+                }
+                snapshot = run.into_snapshot();
+                if snapshot.end().is_some() {
+                    break;
+                }
+            }
+            if forced < 2 {
+                continue;
+            }
+            arrived += 1;
+            let end = snapshot.end().unwrap();
+            won += u64::from(model.outcome(end) == Some("win"));
+            let (_, values) = model.finish(snapshot.clone()).unwrap();
+            let at = model.end_metrics.iter().position(|&m| {
+                let metric = &model.metrics[m];
+                metric.name == "floor_reached"
+            });
+            floors += values[at.unwrap()];
+        }
+        assert_eq!(found.here.runs, arrived);
+        let follows = found.follows.as_ref().unwrap();
+        let wins = follows.outcomes.iter();
+        let mut wins = wins.filter(|o| o.outcome.as_deref() == Some("win"));
+        assert_eq!(wins.next().unwrap().runs, won);
+        let mean = follows.metrics.iter().find(|m| m.metric == "floor_reached");
+        close(mean.unwrap().mean, floors / arrived as f64);
+
+        // A forced and a natural path are kept apart.
+        let natural = parsed(&format!("{CHOICE} > {BETWEEN}: shop"));
+        let forced = parsed(&format!("{CHOICE} > force {BETWEEN}: shop"));
+        tree.open(&forced, |_| {}).unwrap();
+        let after = tree.open(&natural, |_| {}).unwrap();
+        let fresh = big_spender(&model, runs).open(&natural, |_| {}).unwrap();
+        assert_eq!(after, fresh);
+        assert!(after.policies[0].what_if.is_none());
     }
 }

@@ -58,8 +58,9 @@ async function toggle(page: Page, setting: 'Policies' | 'Unfold', name: string) 
   await page.keyboard.press('Escape');
 }
 
+/** The lines of a level, without those of ways not taken. */
 const items = (page: Page, level: number) =>
-  page.locator(`[role="treeitem"][aria-level="${level}"]`);
+  page.locator(`[role="treeitem"][aria-level="${level}"]:not(.untaken)`);
 
 /** Chooses a line by its first step, away from its buttons, which can lie under its middle. */
 const select = (line: Locator) => line.locator('.chain .step').first().click();
@@ -567,5 +568,75 @@ nodes:
     await server?.stop();
     server = null;
     rmSync(project, { recursive: true, force: true });
+  }
+});
+
+test('plays the runs of a way not taken again, with that way forced', async ({ page }) => {
+  const settings = { seed: 1, runs: 2000, policies: ['big_spender'] };
+  await open(page, example('tower'), MCB, '#/tree?policy=big_spender');
+  await make(page, settings.runs);
+  const root = printedTree(example('tower'), settings).node;
+  const force = root.untaken.find((one) => one.path.at(-1)!.way === 'train')!;
+  const path = pathText(force.path);
+  expect(path).toBe('climb.fight: cleared > climb.at_top: between > force climb.between: train');
+
+  // The way that was not taken is in grey, right after the line that it branches from, at the
+  // same level, since its path holds only the steps before the choice.
+  const line = page.locator('[role="treeitem"]').filter({ hasText: 'train' });
+  const could = `could ${format.count(force.policies[0]!)}`;
+  await expect(line).toHaveAttribute('aria-label', `${path}, what if; big_spender: ${could}`);
+  await expect(line).toHaveAttribute('aria-level', '1');
+  await expect(line.locator('.node-cell')).toHaveText(could);
+  await select(line);
+  await expect(line).toHaveAttribute('aria-selected', 'true');
+
+  const node = printedTree(example('tower'), { ...settings, open: path }).node;
+  const held = node.policies[0]!;
+  await expect(page.getByLabel('Path', { exact: true })).toHaveText(path);
+  await expect(rowsOf(page, 'How likely')).toContainText([
+    `${interval(held.here)}${format.count(held.here.runs)} of ${format.count(settings.runs)}`,
+  ]);
+  for (const outcome of held.follows!.outcomes) {
+    await expect(
+      rowsOf(page, 'Outcomes').filter({ hasText: format.outcomeName(outcome.outcome) }),
+    ).toContainText(format.share(outcome.share, outcome.low, outcome.high));
+  }
+  const what = held.what_if!;
+  await expect(rowsOf(page, 'What the force changes')).toHaveText([
+    'big_spender',
+    `Could take it${format.count(what.runs)} of ${format.count(what.stood)}`,
+    `Win, points${format.difference(what.win!, 100)}`,
+    `floor_reached${format.difference(what.progress!, 1)}`,
+  ]);
+  // Its lines are under it.
+  const shown = node.children.filter((child) => child.shown);
+  for (const child of shown) {
+    const name = described(
+      'big_spender',
+      child.policies[0]!.step,
+      child.policies[0]!.here,
+      held.here.runs,
+      child.policies[0]!.exact,
+    );
+    await expect(
+      page.locator(`[role="treeitem"][aria-label="${pathText(child.chain)}; ${name}"]`),
+    ).toHaveCount(1);
+  }
+  await fits(page);
+  const shots = process.env['SHOTS'];
+  if (shots) {
+    for (const [width, scheme] of [
+      [1280, 'Light'],
+      [1280, 'Dark'],
+      [380, 'Light'],
+      [380, 'Dark'],
+    ] as const) {
+      await page.setViewportSize({ width: 1280, height: 900 });
+      await page.getByRole('radiogroup', { name: 'Colours' }).getByText(scheme).click();
+      await page.setViewportSize({ width, height: 900 });
+      await page.screenshot({ path: `${shots}/${width}-${scheme}.png`, fullPage: true });
+    }
+    await page.setViewportSize({ width: 380, height: 900 });
+    await fits(page);
   }
 });

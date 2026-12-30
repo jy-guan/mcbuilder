@@ -99,6 +99,7 @@ function Step({ step }: { step: TreeStep }) {
   const at = step.node.indexOf('.') + 1;
   return (
     <span className="step">
+      {step.forced && <span className="quiet">force </span>}
       <span className="quiet">{step.node.slice(0, at)}</span>
       {step.node.slice(at)}: {step.way}
     </span>
@@ -139,11 +140,12 @@ export function Outline(props: Props) {
 
   const expanded = (row: Item): boolean | undefined => {
     if (row.type === 'line') return row.child.leaf ? undefined : row.open;
+    if (row.type === 'untaken') return row.open;
     return row.type === 'others' ? row.expanded : undefined;
   };
 
   const toggle = (row: Item) => {
-    if (row.type === 'line' && !row.child.leaf) {
+    if ((row.type === 'line' && !row.child.leaf) || row.type === 'untaken') {
       if (row.open) return onChange(close(view, row.path));
       onChange({ ...view, open: new Map(view.open).set(row.key, row.path) });
     } else if (row.type === 'others') {
@@ -157,6 +159,11 @@ export function Outline(props: Props) {
   const choose = (row: Item) => {
     if (row.type === 'start') onChange({ ...view, selected: [], exact: false });
     else if (row.type === 'line') onChange({ ...view, selected: row.path, exact: false });
+    else if (row.type === 'untaken') {
+      // The forced node is opened too, to show what follows it.
+      const open = new Map(view.open).set(row.key, row.path);
+      onChange({ ...view, open, selected: row.path, exact: false });
+    }
     else if (row.type === 'others') toggle(row);
     else if (row.type === 'more') {
       const listed = view.others.get(row.of) ?? 0;
@@ -217,7 +224,8 @@ export function Outline(props: Props) {
     role: 'treeitem',
     'aria-level': row.level,
     'aria-expanded': expanded(row),
-    'aria-selected': (row.type === 'start' || row.type === 'line') && row.key === selected,
+    'aria-selected':
+      (row.type === 'start' || row.type === 'line' || row.type === 'untaken') && row.key === selected,
     'aria-label': label,
     tabIndex: row.key === current ? 0 : -1,
     style: { '--level': row.level - 1 } as CSSProperties,
@@ -241,6 +249,18 @@ export function Outline(props: Props) {
       </button>
     );
   };
+
+  const pinButton = (row: { key: string; path: Path }, tab: number) => (
+    <button
+      type="button"
+      className={pins.includes(row.key) ? 'small pin pinned' : 'small pin'}
+      tabIndex={tab}
+      aria-label={pins.includes(row.key) ? 'Unpin' : 'Pin'}
+      onClick={only(() => onPin(row.path))}
+    >
+      {pins.includes(row.key) ? 'pinned' : 'pin'}
+    </button>
+  );
 
   return (
     <div
@@ -318,6 +338,38 @@ export function Outline(props: Props) {
             </div>
           );
         }
+        if (row.type === 'untaken') {
+          const could = (index: number) => {
+            const runs = row.line.policies[index]!;
+            return runs > 0 ? `could ${format.count(runs)}` : '-';
+          };
+          const label = [
+            `${pathText(row.steps)}, what if`,
+            ...shown.map((one) => {
+              const about = one.policy === null ? '' : `${one.policy}: `;
+              return `${about}${could(one.index)}`;
+            }),
+          ].join('; ');
+          return (
+            <div key={row.key} className="node-row untaken" {...item(row, label)}>
+              <span className="node-label quiet">
+                {chevron(row)}
+                <span className="chain">
+                  <Steps steps={row.steps} />
+                  <span className="what-if">what if</span>
+                  {pinButton(row, row.key === current ? 0 : -1)}
+                </span>
+              </span>
+              <span className="node-cells">
+                {shown.map((one) => (
+                  <span key={one.index} className="node-cell quiet">
+                    {could(one.index)}
+                  </span>
+                ))}
+              </span>
+            </div>
+          );
+        }
         const chain = row.child.chain;
         const cells = shown.map((one) => {
           const numbers = row.child.policies[one.index]!;
@@ -369,15 +421,7 @@ export function Outline(props: Props) {
                     unfold{graphs.length > 1 ? ` ${graph}` : ''}
                   </button>
                 ))}
-                <button
-                  type="button"
-                  className={pins.includes(row.key) ? 'small pin pinned' : 'small pin'}
-                  tabIndex={tab}
-                  aria-label={pins.includes(row.key) ? 'Unpin' : 'Pin'}
-                  onClick={only(() => onPin(row.path))}
-                >
-                  {pins.includes(row.key) ? 'pinned' : 'pin'}
-                </button>
+                {pinButton(row, tab)}
               </span>
             </span>
             <span className="node-cells">

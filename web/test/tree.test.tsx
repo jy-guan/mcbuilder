@@ -86,6 +86,7 @@ function opened(
       }),
     },
     gaps: [],
+    untaken: [],
   };
 }
 
@@ -286,6 +287,34 @@ describe('lines opened again', () => {
     const found = await reopen(root, { ...CLOSED, selected: [a!], exact: true }, fetch, [[a!]]);
     expect(found.view.selected).toEqual([a!]);
     expect(holding(root, rows(root, found.view, () => ({})), [a!])).toBe('');
+  });
+
+  it('reads and writes a forced step', () => {
+    const path = [step('x'), { ...step('y'), forced: true }];
+    expect(pathText(path)).toBe('main.a: x > force main.a: y');
+    expect(parsePath(pathText(path))).toEqual(path);
+  });
+
+  it('opens the way not taken that a forced path goes by', async () => {
+    const forced = { ...step('y'), forced: true };
+    const way = [a!, forced];
+    const root = node([], [{ chain: [a!, b!], runs: [100], shown: false }]);
+    root.untaken = [{ path: way, child: 0, policies: [100] }];
+    node(way, [{ chain: [c!], runs: [100], leaf: true }]);
+    const found = await reopen(root, { ...CLOSED, selected: way, exact: true }, fetch, [
+      [...way, c!],
+    ]);
+    expect([...found.view.open.keys()]).toEqual([pathText(way)]);
+    expect(found.view.selected).toEqual(way);
+    expect(found.view.others.get('')).toBe(200);
+    expect(found.lost).toBe(0);
+    const lines = rows(root, found.view, (key) => ({ node: nodes.get(key) }));
+    expect(holding(root, lines, way)).toBe(pathText(way));
+    expect(lines.map((row) => row.type)).toEqual(['start', 'others', 'line', 'untaken', 'line']);
+    // A way that is gone is lost.
+    const gone = node([], [{ chain: [a!], runs: [100] }]);
+    const lost = await reopen(gone, { ...CLOSED, open: open(way) }, fetch);
+    expect(lost.lost).toBe(1);
   });
 
   it('reads a path as it writes it', () => {
@@ -594,6 +623,58 @@ describe('the page', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'hand' }));
     expect(listed()).toContain('main.a: z');
     expect(listed()).toContain('25%');
+  });
+
+  it('shows a way not taken in grey, opens it, says what it changes, and pins it', async () => {
+    const forced = { ...step('y'), forced: true };
+    const root = opened(['a'], [], [{ chain: [step('x')], runs: [100] }]);
+    root.untaken = [{ path: [forced], child: null, policies: [7980] }];
+    const node = opened(['a'], [forced], [{ chain: [step('z')], runs: [100], leaf: true }]);
+    node.policies[0]!.what_if = {
+      runs: 100,
+      stood: 100,
+      win: { difference: -0.05, low: -0.06, high: -0.04 },
+      progress: null,
+    };
+    jobs = [made(['a'], root)];
+    const paths: TreeStep[][] = [];
+    answer = (_, body) => {
+      paths.push((JSON.parse(body) as { path: TreeStep[] }).path);
+      return [200, node];
+    };
+    show();
+    const line = await screen.findByRole('treeitem', { name: /what if/ });
+    expect(line.getAttribute('aria-label')).toBe('force main.a: y, what if; a: could 7,980');
+    expect(line.querySelector('.node-cells')!.textContent).toBe('could 7,980');
+    expect(line.querySelector('.node-bar')).toBeNull();
+    expect(line.querySelector('.node-label')!.className).toContain('quiet');
+    fireEvent.click(line);
+    await waitFor(() => expect(lines()).toHaveLength(4));
+    expect(paths[0]).toEqual([{ node: 'main.a', way: 'y', forced: true }]);
+    const panel = screen.getByRole('complementary', { name: 'The line looked at' });
+    await within(panel).findByRole('table', { name: 'What the force changes' });
+    expect(rowsOf('What the force changes')).toEqual([
+      ['a'],
+      ['Could take it', '100 of 100'],
+      ['Win, points', expect.stringContaining('-5')],
+    ]);
+    fireEvent.click(within(panel).getByRole('button', { name: 'Pin' }));
+    expect(parseHash(window.location.hash).pins).toEqual(['force main.a: y']);
+    // A reload with the pin in the address.
+    cleanup();
+    show();
+    const pins = await screen.findByRole('region', { name: 'Pins' });
+    await waitFor(() => expect(paths.length).toBeGreaterThan(1));
+    expect(within(pins).getByRole('button', { name: 'force main.a: y' })).toBeDefined();
+    // The line is pinned, and the pin opens it again.
+    expect(await screen.findByRole('button', { name: 'Unpin' })).toBeDefined();
+    expect(within(pins).queryByText(/no longer occurs/)).toBeNull();
+    fireEvent.click(within(pins).getByRole('button', { name: 'force main.a: y' }));
+    await waitFor(() =>
+      expect(screen.getByRole('treeitem', { name: /what if/ }).getAttribute('aria-selected')).toBe(
+        'true',
+      ),
+    );
   });
 
   it('opens a line by its path, once', async () => {

@@ -330,40 +330,85 @@ function State({ node, shown }: { node: Opened; shown: Shown[] }) {
   );
 }
 
-/** Each policy after the first, less the first. */
-function Gaps({ node, info }: { node: Opened; info: TreeInfo }) {
-  const points = (found: Difference) => <TwoLines text={format.difference(found, 100)} />;
+/** A table of named groups of changes, each row a name and its value. */
+function Grouped({
+  label,
+  groups,
+}: {
+  label: string;
+  groups: { title: ReactNode; rows: [string, ReactNode][] }[];
+}) {
   return (
-    <Table className="numbers" aria-label="Gaps between policies" horizontalSpacing="xs">
+    <Table className="numbers" aria-label={label} horizontalSpacing="xs">
       <colgroup>
         <col className="first" />
         <col />
       </colgroup>
-      {node.gaps.map((gap, i) => {
-        const rows: [string, ReactNode][] = [];
-        if (gap.here) rows.push(['Getting here, points', points(gap.here)]);
-        if (gap.win) rows.push(['Win, points', points(gap.win)]);
-        if (gap.progress) {
-          const text = format.difference(gap.progress, 1);
-          rows.push([info.progress!, <TwoLines text={text} />]);
-        }
-        return (
-          <Table.Tbody key={i}>
+      {groups.map(({ title, rows }, i) => (
+        <Table.Tbody key={i}>
+          {title !== null && (
             <Table.Tr className="group">
               <Table.Th scope="rowgroup" colSpan={2}>
-                {gap.policy} less {gap.other}
+                {title}
               </Table.Th>
             </Table.Tr>
-            {rows.map(([name, value]) => (
-              <Table.Tr key={name}>
-                <Table.Th scope="row">{name}</Table.Th>
-                <Table.Td>{value}</Table.Td>
-              </Table.Tr>
-            ))}
-          </Table.Tbody>
-        );
-      })}
+          )}
+          {rows.map(([name, value]) => (
+            <Table.Tr key={name}>
+              <Table.Th scope="row">{name}</Table.Th>
+              <Table.Td>{value}</Table.Td>
+            </Table.Tr>
+          ))}
+        </Table.Tbody>
+      ))}
     </Table>
+  );
+}
+
+/** The rows of the changes in win and in `progress`. */
+function changes(
+  info: TreeInfo,
+  win: Difference | null,
+  progress: Difference | null,
+): [string, ReactNode][] {
+  const rows: [string, ReactNode][] = [];
+  if (win) rows.push(['Win, points', <TwoLines text={format.difference(win, 100)} />]);
+  if (progress) {
+    rows.push([info.progress!, <TwoLines text={format.difference(progress, 1)} />]);
+  }
+  return rows;
+}
+
+/** Each policy after the first, less the first. */
+function Gaps({ node, info }: { node: Opened; info: TreeInfo }) {
+  const points = (found: Difference) => <TwoLines text={format.difference(found, 100)} />;
+  return (
+    <Grouped
+      label="Gaps between policies"
+      groups={node.gaps.map((gap) => {
+        const rows: [string, ReactNode][] = [];
+        if (gap.here) rows.push(['Getting here, points', points(gap.here)]);
+        rows.push(...changes(info, gap.win, gap.progress));
+        return { title: `${gap.policy} less ${gap.other}`, rows };
+      })}
+    />
+  );
+}
+
+/** What the force of a forced node changes, for each policy with runs there. */
+function WhatIf({ node, shown, info }: { node: Opened; shown: Shown[]; info: TreeInfo }) {
+  return (
+    <Grouped
+      label="What the force changes"
+      groups={shown.flatMap((one) => {
+        const what = node.policies[one.index]!.what_if;
+        if (!what) return [];
+        const took = `${format.count(what.runs)} of ${format.count(what.stood)}`;
+        const rows: [string, ReactNode][] = [['Could take it', took]];
+        rows.push(...changes(info, what.win, what.progress));
+        return [{ title: one.policy === null ? null : <Name one={one} />, rows }];
+      })}
+    />
   );
 }
 
@@ -439,6 +484,12 @@ export function NodePanel({ info, shown, path, node, error, line, pins, onPin, t
       )}
       {error !== undefined && <p role="alert">{error}</p>}
       {!node && error === undefined && <Loader size="sm" aria-label="Opening" />}
+      {node?.policies.some((p) => p.what_if) && (
+        <Part title="What if">
+          <p className="quiet">The same runs with this choice forced, less the runs without it.</p>
+          <WhatIf node={node} shown={shown} info={info} />
+        </Part>
+      )}
       {node && <Basis node={node} shown={shown} />}
       {(node || row) && (
         <Part title="How likely">

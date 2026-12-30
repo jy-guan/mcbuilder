@@ -3,8 +3,9 @@
 //! A random policy leaves the choice open, to be rolled or followed like a chance. A weighted one
 //! takes it here, and rolls nothing.
 
+use super::random::{Dice, Stream};
 use super::run::{Open, Place, Run, problem};
-use super::{Formula, Model, NodeId, Outcome, Pick, Policy, Scores, Spot};
+use super::{Action, Formula, Model, NodeId, Outcome, Pick, Policy, Scores, Spot};
 use crate::error::Error;
 use crate::formula::ItemId;
 use crate::project::Origin;
@@ -41,6 +42,102 @@ impl<'g> Run<'g> {
         }
         self.take(&options[index])?;
         Ok(Open::Nothing)
+    }
+
+    /// The ways of choice node `node` that the run could take now, by the numbers that its steps
+    /// have. Each item of a pick is there once, and so is the pass. `false` if it is no choice.
+    pub(super) fn ways_open(&mut self, node: NodeId, ways: &mut Vec<u32>) -> Result<bool, Error> {
+        let model: &'g Model = self.model;
+        match &model.nodes[node.0].action {
+            Action::Choice { conditions, .. } => {
+                self.offer_options(node, conditions)?;
+                let available = self.weights.iter().enumerate();
+                let available = available.filter(|&(_, &weight)| weight != 0.0);
+                ways.extend(available.map(|(index, _)| index as u32));
+            }
+            Action::Pick(choice) => {
+                self.offer_items(choice)?;
+                let held = &self.snapshot.state.collections[choice.from];
+                for (&item, &weight) in held.iter().zip(&self.weights) {
+                    if weight != 0.0 && !ways.contains(&(item.0 as u32)) {
+                        ways.push(item.0 as u32);
+                    }
+                }
+                ways.push(model.items.len() as u32);
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+
+    /// Takes `way` out of choice node `node`, where the run is, whatever its policy would take.
+    /// The way is that of a step: an option, an item, of which the first available copy is taken,
+    /// or the pass. `false` if the run cannot take it, and then nothing is taken.
+    ///
+    /// The caller counts the step.
+    pub(super) fn take_forced(&mut self, node: NodeId, way: u32) -> Result<bool, Error> {
+        let model: &'g Model = self.model;
+        let policy = self.policy(node)?;
+        match &model.nodes[node.0].action {
+            Action::Choice {
+                conditions,
+                options,
+            } => {
+                let total = self.offer_options(node, conditions)?;
+                let index = way as usize;
+                if self.weights.get(index).is_none_or(|&weight| weight == 0.0) {
+                    return Ok(false);
+                }
+                if self.recording {
+                    self.note_options(node, total);
+                    self.note_taken(node, index);
+                }
+                if self.trail.is_some() {
+                    self.trail_way(node, index);
+                }
+                self.pass_over_the_roll(node, policy);
+                self.take(&options[index])?;
+            }
+            Action::Pick(choice) => {
+                let total = self.offer_items(choice)?;
+                let held = &self.snapshot.state.collections[choice.from];
+                let offered = |(index, &item): (usize, &ItemId)| {
+                    (item.0 == way as usize && self.weights[index] != 0.0).then_some(index)
+                };
+                let index = if way as usize == model.items.len() {
+                    held.len()
+                } else {
+                    match held.iter().enumerate().find_map(offered) {
+                        Some(index) => index,
+                        None => return Ok(false),
+                    }
+                };
+                if self.recording {
+                    self.note_items(node, choice, total);
+                    self.note_picked(node, choice, index);
+                }
+                if self.trail.is_some() {
+                    self.trail_picked(node, choice.from, index);
+                }
+                self.pass_over_the_roll(node, policy);
+                self.take_pick(choice, index)?;
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+
+    /// A random policy rolls for its choice. A forced one passes over that number, so that what
+    /// rolls later in the same visit gets the numbers that it got before.
+    fn pass_over_the_roll(&mut self, node: NodeId, policy: &Policy) {
+        if matches!(policy, Policy::Random) && matches!(self.dice, Dice::Unused) {
+            let snapshot = &self.snapshot;
+            let visit = snapshot.visits[node.0] - 1;
+            let identity = self.model.nodes[node.0].identity;
+            let mut stream = Stream::new(snapshot.seed, snapshot.run, identity, visit);
+            stream.next_f64();
+            self.dice = Dice::Seeded(stream);
+        }
     }
 
     /// Fills `weights` with 1 for each available option and 0 for the others,
@@ -417,5 +514,26 @@ impl<'g> Run<'g> {
             }
             _ => Ok(()),
         }
+    }
+}
+
+#[cfg(test)]
+impl Model {
+    /// For tests of the tree: takes option `index` of the choice where a run stands as a plain run
+    /// takes it, without the code of a forced step. The policy stays as it was.
+    pub(crate) fn taken_by_hand(&self, from: super::Snapshot, index: usize) -> super::Snapshot {
+        let policy = from.policy;
+        let mut run = self.resume(from.with_policy(self.policy("random")));
+        let node = run.snapshot.node;
+        if run.snapshot.visits.is_empty() {
+            run.snapshot.steps += 1;
+        } else {
+            run.enter(node).unwrap();
+        }
+        let Ok(Open::Choice(options, _)) = run.act(node) else {
+            panic!("no choice here");
+        };
+        run.take(&options[index]).unwrap();
+        run.into_snapshot().with_policy(policy)
     }
 }

@@ -614,7 +614,11 @@ here: Chance,
 /**
  * `None` if no run of this policy gets here, as is `state`.
  */
-follows: Follows | null, state: StateHere | null, exact: ExactNode, };
+follows: Follows | null, state: StateHere | null, exact: ExactNode, 
+/**
+ * What the force changes, at a node whose last step is forced, for a policy with runs there.
+ */
+what_if?: WhatIf, };
 
 /**
  * The body of a request to open a node.
@@ -653,7 +657,13 @@ others: Others,
 /**
  * One for each policy after the first, against the first.
  */
-gaps: Array<TreeGap>, };
+gaps: Array<TreeGap>, 
+/**
+ * The options and items of a choice that a policy did not take, on the way to each child or
+ * at this node. Each is a node of its own, which a path can open. Those of the children come
+ * first, in their order, and then those of this node.
+ */
+untaken: Array<Untaken>, };
 
 /**
  * One option of a `choice` node.
@@ -741,7 +751,11 @@ outcome: string | null, runs: number, share: number,
  */
 low: number, high: number, };
 
-export type PathStep = { node: string, way: string, };
+export type PathStep = { node: string, way: string, 
+/**
+ * Whether the way is forced on the runs, whatever their policy takes.
+ */
+forced?: boolean, };
 
 /**
  * What one policy did.
@@ -1003,7 +1017,7 @@ export type TreeReport = { info: TreeInfo, root: Opened, };
 /**
  * One step of a path: a node and the way a run took out of it.
  *
- * Two steps are equal if their node and way are.
+ * Two steps are equal if their node and way are, and whether they are forced.
  */
 export type TreeStep = { 
 /**
@@ -1019,7 +1033,30 @@ way: string,
  * The graph that a folded `call` step calls, which can be unfolded.
  * [`TreeStep::parse_path`] leaves it out.
  */
-graph?: string, };
+graph?: string, 
+/**
+ * Whether the way is forced on the runs, whatever their policy takes. A path writes it as
+ * `force graph.node: way`.
+ */
+forced?: boolean, };
+
+/**
+ * A way of a choice that a policy did not take.
+ */
+export type Untaken = { 
+/**
+ * From the start: the steps to the choice, then the forced step.
+ */
+path: Array<TreeStep>, 
+/**
+ * The child whose chain it branches from, by its place in `children`. `None` where it
+ * branches at this node, or for the root, in the chain before it.
+ */
+child: number | null, 
+/**
+ * For each policy: the runs that stood at the choice and could take it.
+ */
+policies: Array<number>, };
 
 /**
  * How often a value was recorded.
@@ -1073,3 +1110,22 @@ stopped: number,
  * `stopped` of `reached`. It is `None`, as are `low` and `high`, if no run reached it.
  */
 share: number | null, low: number | null, high: number | null, };
+
+/**
+ * How a forced step changes the runs that took it: each run forced, against the same run as the
+ * ends before the force have it.
+ */
+export type WhatIf = { 
+/**
+ * The runs that could take it, of those that stood there.
+ */
+runs: number, stood: number, 
+/**
+ * In the share of won runs. `None` without `win`.
+ */
+win: Difference | null, 
+/**
+ * In the mean of `progress`. `None` without `progress`. It has no bounds with a single run,
+ * unless no run changed.
+ */
+progress: Difference | null, };
