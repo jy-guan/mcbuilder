@@ -7,11 +7,11 @@ use super::stats::{Dist, Moments};
 /// The most bins that hold the middle 99% of the recordings.
 const MIDDLE: i128 = 40;
 
-/// The most bins, when they then hold every recording.
+/// The maximum number of bins, when they then hold every record.
 const ALL: i128 = 50;
 
-/// The shares of the recordings in bins of equal width. A bin holds the values
-/// from its lower edge up to, but not including, its upper edge.
+/// The shares of the records in bins of equal width. A bin holds the values from its lower edge to,
+/// but not at, its upper edge.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Bins {
@@ -174,9 +174,8 @@ fn fill(edges: &[f64], dist: &Dist, moments: &Moments) -> Bins {
     }
 }
 
-/// The bins of each policy, given the recordings of each: none for any if all
-/// of them have at most `values` different values, and none for those that
-/// recorded nothing.
+/// The bins of each policy, given the records of each. There are none for any policy if all of them
+/// have at most `values` different values. There are also none for a policy without records.
 pub(super) fn choose(parts: &[(&Dist, &Moments)], values: usize) -> Vec<Option<Bins>> {
     let edges = edges(parts, values);
     let filled = parts.iter().map(|&(dist, moments)| {
@@ -326,7 +325,7 @@ mod tests {
         assert!(found.above > 0.0);
     }
 
-    /// The bins of values that are grouped, against counting them.
+    /// The bins of grouped values, against a count of the values.
     fn against_count(values: Vec<f64>, within: f64) {
         let found = one(&held(values.iter().copied()));
         assert!(held(values.iter().copied()).0.values(usize::MAX).is_none());
@@ -349,7 +348,7 @@ mod tests {
 
     #[test]
     fn grouped_values_leave_no_comb() {
-        // Each number once, so sharing out a range in proportion is exact.
+        // Each number once, so a share of a range in proportion is exact.
         against_count(whole(0, 100_000).collect(), 1e-12);
         against_count(whole(-5000, 3000).collect(), 1e-12);
         against_count(whole(0, 50_000).map(|v| v / 7.0).collect(), 1e-4);

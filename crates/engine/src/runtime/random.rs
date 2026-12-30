@@ -27,7 +27,7 @@ pub(super) fn identity(graph: &str, node: &str) -> u64 {
     hash(format!("{graph}.{node}").as_bytes())
 }
 
-/// What keys a stream of a node that is for something other than running it.
+/// The key of a stream of a node for a purpose other than its run.
 pub(super) fn keyed(identity: u64, purpose: &str) -> u64 {
     identity ^ hash(purpose.as_bytes())
 }
@@ -40,7 +40,7 @@ pub(crate) enum Dice {
     Seeded(Stream),
     /// Every outcome is being followed, so there is nothing to roll.
     Exact,
-    /// A number was asked for while following every outcome.
+    /// A request for a number while the solver follows every outcome.
     Refused(Stream),
 }
 
@@ -55,8 +55,7 @@ impl Dice {
                 *self = Dice::Seeded(stream);
                 number
             }
-            // Numbers still vary, so that a module waiting for one in some
-            // range ends.
+            // Numbers still vary, so that a module that waits for one in some range ends.
             Dice::Exact => {
                 let mut stream = Stream(0);
                 let number = stream.next_f64();
@@ -71,7 +70,7 @@ impl Dice {
 pub(crate) struct Stream(u64);
 
 impl Stream {
-    /// The stream of one visit to a node; `visit` counts from 0.
+    /// The stream of one visit to a node. `visit` counts from 0.
     pub fn new(seed: u64, run: u64, node: u64, visit: u32) -> Self {
         let key = [seed, run, node, u64::from(visit)]
             .into_iter()
@@ -84,7 +83,7 @@ impl Stream {
         mix(self.0)
     }
 
-    /// A number from 0 up to, but not including, 1.
+    /// A number from 0 up to, but not at, 1.
     pub fn next_f64(&mut self) -> f64 {
         const SCALE: f64 = 1.0 / (1u64 << 53) as f64;
         (self.next_u64() >> 11) as f64 * SCALE

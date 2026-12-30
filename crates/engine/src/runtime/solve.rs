@@ -22,7 +22,7 @@ use crate::formula::{ItemId, State};
 pub struct Solution {
     /// Each different way to end, in an order that is always the same.
     pub ends: Vec<End>,
-    /// The chance of not having finished within the step limit.
+    /// The chance of no finish within the step limit.
     pub unfinished: f64,
     /// States visited: how often a node was run.
     pub states: usize,
@@ -44,7 +44,7 @@ pub struct End {
     pub node: NodeId,
     /// The variables, collections and stacks.
     pub state: State,
-    /// The chance of ending at this node in this state.
+    /// The chance of an end at this node in this state.
     pub chance: f64,
 }
 
@@ -130,7 +130,7 @@ impl Hash for Position {
 /// States run between calls of a progress function.
 const PROGRESS: usize = 100_000;
 
-/// The work of solving.
+/// The work of the solver.
 struct Search<'g> {
     model: &'g Model,
     most: usize,
@@ -144,11 +144,11 @@ struct Search<'g> {
 }
 
 impl Search<'_> {
-    /// Adds the chance of getting to a snapshot.
+    /// Adds the chance of arrival at a snapshot.
     fn reach(&mut self, snapshot: Snapshot, chance: f64) -> Result<(), Unsolved> {
         if snapshot.finished {
-            // Only running an `end` node finishes a run, so there are never
-            // more ends than states run, or 1.
+            // Only the run of an `end` node finishes a run, so there are never more ends than
+            // states run, or 1.
             *self.ends.entry(Position(snapshot)).or_insert(0.0) += chance;
         } else if snapshot.steps >= self.model.limit {
             // It will never be run, so it need not be kept or counted.
@@ -338,25 +338,24 @@ fn stopped(run: &Run, error: Error) -> Unsolved {
 
 impl Model {
     /// Follows every outcome from a snapshot that this model made, such as
-    /// `start(None, 0, 0).into_snapshot()`, and gives the exact chance of each
-    /// way to end. The snapshot's policy makes the choices; a random one has
-    /// every available option followed. The seed, the run number and the visit
-    /// counts play no part.
-    /// Steps already taken count towards the step limit.
+    /// `start(None, 0, 0).into_snapshot()`, and gives the exact chance of each end. The policy of
+    /// the snapshot makes the choices. With a random one, it follows every available option. The
+    /// seed, the run number and the visit counts have no effect. Earlier steps count towards the
+    /// step limit.
     ///
     /// Here a state is a position and state after some number of steps. The
     /// result is [`Unsolved::TooLarge`] exactly when more than `most` of them
     /// need a node run. This bounds time and memory: no more than that are
     /// ever held, and there are no more ends than states run.
     ///
-    /// Any error in a state that can be reached is returned, however unlikely
-    /// the state is. Running into the step limit is not an error.
+    /// It returns any error in a state that can be reached, however unlikely the state is. A run
+    /// that reaches the step limit is not an error.
     pub fn solve(&self, from: Snapshot, most: usize) -> Result<Solution, Unsolved> {
         self.solve_with(from, most, |_| {})
     }
 
-    /// [`Model::solve`], calling `progress` with the number of states run so
-    /// far: after every 100,000, and at the end.
+    /// [`Model::solve`], with a call to `progress` with the number of states run so far: after
+    /// every 100,000, and at the end.
     pub fn solve_with(
         &self,
         from: Snapshot,

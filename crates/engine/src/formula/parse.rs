@@ -1,4 +1,4 @@
-//! Turning the text of a formula into a tree.
+//! Turns the text of a formula into a tree.
 
 use crate::load::reader::valid_name;
 
@@ -249,7 +249,7 @@ type Tree = (Expr, u32);
 struct Parser {
     tokens: Vec<Spanned>,
     next: usize,
-    /// How many calls of [`Parser::expression`] are running.
+    /// How many calls of [`Parser::expression`] are active.
     nesting: u32,
 }
 

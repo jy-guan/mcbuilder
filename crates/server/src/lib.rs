@@ -1,4 +1,4 @@
-//! The local HTTP server that the web app talks to; see `docs/SERVER.md`.
+//! The local HTTP server that the web app talks to. See `docs/SERVER.md`.
 //!
 //! This crate does no file I/O. Like [`mcbuilder_engine::load`], it asks its
 //! caller for each file of the project by its path.
@@ -20,8 +20,8 @@ use mcbuilder_engine::Registry;
 
 use crate::jobs::Jobs;
 
-/// The stack of the threads that load projects, as large as the usual one of a
-/// main thread, so that what loads on the command line loads here.
+/// The stack size of the threads that load projects. It is as large as the usual stack of a main
+/// thread, so that a project that loads on the command line also loads here.
 const STACK: usize = 8 << 20;
 
 /// Returns the text of a project file, or why it cannot.
@@ -42,9 +42,9 @@ struct App {
 
 /// Serves one project on 127.0.0.1 until the process ends.
 ///
-/// `registry` and `read` are as in [`mcbuilder_engine::load`]; the files are
-/// read again for every request that needs them. With port 0, any free port is
-/// used. `listening` is told the address once requests can be made.
+/// `registry` and `read` are as in [`mcbuilder_engine::load`]. The server reads the files again for
+/// every request that needs them. With port 0, it uses any free port. It tells `listening` the
+/// address when it can take requests.
 pub fn serve(
     registry: Registry,
     read: impl Fn(&str) -> Result<String, String> + Send + Sync + 'static,

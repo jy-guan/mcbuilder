@@ -279,9 +279,9 @@ fn counts_of_options_match_those_worked_out_by_hand() {
     assert_eq!((random[0].visits, random[0].open), (2 * runs, runs));
     assert_eq!(one[0].taken + one[1].taken, 2 * runs);
     near(one[1].taken, runs, 0.5);
-    // Every copy and passing are as likely as each other. First `a`, `a`,
-    // `b`, `b` in hand can give `a` with 2/3; then `a` has 1/4 and `b` 1/2 if
-    // one `a` is left, and 2/5 each if both are.
+    // Every copy and a pass are as likely as each other. With `a`, `a`, `b`, `b` in hand, the first
+    // pick is `a` with 2/3. Then `a` has 1/4 and `b` 1/2 if one `a` is left, and 2/5 each if both
+    // are.
     let two = &random[1].options;
     let a = 2.0 / 3.0 + (2.0 / 3.0 / 4.0 + 1.0 / 3.0 * 0.4);
     let b = 2.0 / 3.0 / 2.0 + 1.0 / 3.0 * 0.4;
@@ -538,7 +538,7 @@ r: { type: random }
     };
     assert_eq!(tried(0), (5.0, 1.0));
     assert_eq!(tried(1), (10.0, 1.0));
-    // At random either copy, and it or passing with 2 to 1.
+    // At random either copy, and it or a pass with 2 to 1.
     let (mean, own) = tried(2);
     about(mean, 7.5, 5.0 * 2.5 / (runs as f64).sqrt());
     near((own * runs as f64).round() as u64, runs, 2.0 / 3.0);

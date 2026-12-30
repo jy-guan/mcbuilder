@@ -1,7 +1,7 @@
 //! The mcbuilder command line.
 //!
-//! This is a library so that a project with custom Rust modules can build its
-//! own binary around the same entry point as the standard `mcb`.
+//! This is a library so that a project with custom Rust modules can build its own binary. That
+//! binary uses the same entry point as the standard `mcb`.
 
 mod commands;
 mod output;
@@ -18,7 +18,7 @@ use mcbuilder_engine::Registry;
 
 use crate::results::{CombosOptions, RunOptions, TraceOptions, TreeOptions};
 
-/// Model games of chance and choice.
+/// Model scenarios that combine chance and choice.
 #[derive(Parser)]
 #[command(name = "mcb", version, arg_required_else_help = true)]
 struct Cli {
@@ -42,7 +42,7 @@ enum Command {
     Run {
         /// The project folder, which holds project.yaml.
         project: PathBuf,
-        /// A policy to follow; may be repeated. All of them if left out.
+        /// A policy to follow. You can give it several times. Without it, all of them.
         #[arg(long = "policy", value_name = "NAME")]
         policies: Vec<String>,
         /// Print JSON.
@@ -57,7 +57,7 @@ enum Command {
         /// Runs per policy, rounded up to whole campaigns.
         #[arg(long, default_value = "100000", value_name = "N")]
         runs: NonZeroU64,
-        /// Threads to use; one for each processor if left out.
+        /// Threads to use. Without it, one for each processor.
         #[arg(long, value_name = "N")]
         threads: Option<NonZeroUsize>,
     },
@@ -65,7 +65,7 @@ enum Command {
     Options {
         /// The project folder, which holds project.yaml.
         project: PathBuf,
-        /// A policy to follow; may be repeated. All of them if left out.
+        /// A policy to follow. You can give it several times. Without it, all of them.
         #[arg(long = "policy", value_name = "NAME")]
         policies: Vec<String>,
         /// Print JSON.
@@ -81,7 +81,7 @@ enum Command {
         /// to try the options.
         #[arg(long, default_value = "10000", value_name = "N")]
         runs: NonZeroU64,
-        /// Threads to use; one for each processor if left out.
+        /// Threads to use. Without it, one for each processor.
         #[arg(long, value_name = "N")]
         threads: Option<NonZeroUsize>,
     },
@@ -89,7 +89,7 @@ enum Command {
     Combos {
         /// The project folder, which holds project.yaml.
         project: PathBuf,
-        /// A policy to follow; may be repeated. All of them if left out.
+        /// A policy to follow. You can give it several times. Without it, all of them.
         #[arg(long = "policy", value_name = "NAME")]
         policies: Vec<String>,
         /// What to compare, in place of the `measure` of project.yaml: `win`, or
@@ -108,7 +108,7 @@ enum Command {
         /// The same seed gives the same results.
         #[arg(long, default_value_t = 1, value_name = "N")]
         seed: u64,
-        /// Threads to use; one for each processor if left out.
+        /// Threads to use. Without it, one for each processor.
         #[arg(long, value_name = "N")]
         threads: Option<NonZeroUsize>,
         /// Print JSON.
@@ -119,7 +119,7 @@ enum Command {
     Tree {
         /// The project folder, which holds project.yaml.
         project: PathBuf,
-        /// A policy to follow; may be repeated. All of them if left out.
+        /// A policy to follow. You can give it several times. Without it, all of them.
         #[arg(long = "policy", value_name = "NAME")]
         policies: Vec<String>,
         /// Runs per policy.
@@ -128,15 +128,13 @@ enum Command {
         /// The same seed gives the same results.
         #[arg(long, default_value_t = 1, value_name = "N")]
         seed: u64,
-        /// Threads to use; one for each processor if left out.
+        /// Threads to use. Without it, one for each processor.
         #[arg(long, value_name = "N")]
         threads: Option<NonZeroUsize>,
-        /// The node to open, as `graph.node: way > graph.node: way`; the
-        /// start if left out.
+        /// The node to open, as `graph.node: way > graph.node: way`. Without it, the start.
         #[arg(long, value_name = "PATH")]
         open: Option<String>,
-        /// Show the steps inside this graph, not only how it ended; may be
-        /// repeated.
+        /// Show the steps inside this graph, not only how it ended. You can give it several times.
         #[arg(long, value_name = "GRAPH")]
         unfold: Vec<String>,
         /// How many levels to open below the node.
@@ -150,7 +148,7 @@ enum Command {
     Exact {
         /// The project folder, which holds project.yaml.
         project: PathBuf,
-        /// A policy to follow; may be repeated. All of them if left out.
+        /// A policy to follow. You can give it several times. Without it, all of them.
         #[arg(long = "policy", value_name = "NAME")]
         policies: Vec<String>,
         /// Print JSON.
@@ -164,7 +162,7 @@ enum Command {
     Trace {
         /// The project folder, which holds project.yaml.
         project: PathBuf,
-        /// The policy to follow; needed if the project has several.
+        /// The policy to follow. You need it if the project has several.
         #[arg(long, value_name = "NAME")]
         policy: Option<String>,
         /// Print JSON.
@@ -176,11 +174,10 @@ enum Command {
         /// Runs per player.
         #[arg(long, default_value = "1", value_name = "N")]
         campaign: NonZeroU64,
-        /// Which run to explain, counting from 0.
+        /// Which run to explain. The first run is 0.
         #[arg(long, default_value_t = 0, value_name = "N")]
         run: u64,
-        /// Items to give the run for free, as `combos` does; only without
-        /// campaigns.
+        /// Items to give the run for free, as `combos` does. Only without campaigns.
         #[arg(long, value_delimiter = ',', value_name = "A,B")]
         grant: Vec<String>,
     },
@@ -188,10 +185,10 @@ enum Command {
     Serve {
         /// The project folder, which holds project.yaml.
         project: PathBuf,
-        /// The port on 127.0.0.1; 0 for any free one.
+        /// The port on 127.0.0.1. With 0, any free one.
         #[arg(long, default_value_t = 8420, value_name = "N")]
         port: u16,
-        /// Threads for each job; one for each processor if left out.
+        /// Threads for each job. Without it, one for each processor.
         #[arg(long, value_name = "N")]
         threads: Option<NonZeroUsize>,
     },

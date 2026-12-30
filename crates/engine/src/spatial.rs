@@ -64,7 +64,7 @@ impl Module for Spatial {
     }
 }
 
-/// An entry that loading has made sure of.
+/// An entry that the load has already checked.
 fn input<'a>(call: &ChanceCall<'a>, name: &str) -> Result<Given<'a>, String> {
     call.get(name).ok_or_else(|| format!("needs '{name}'"))
 }
@@ -108,7 +108,7 @@ fn landing(call: &mut ChanceCall, spread: Given) -> Result<(f64, f64), String> {
     Ok((distance * cos, distance * sin))
 }
 
-/// The largest value of an outline, after checking them all.
+/// Checks all the values of an outline and returns the largest.
 fn largest(outline: Given) -> Result<f64, String> {
     let mut largest = None::<f64>;
     for (index, value) in outline.list().enumerate() {
@@ -129,8 +129,8 @@ fn largest(outline: Given) -> Result<f64, String> {
 
 /// An angle, and how far the outline reaches that way as a part of `largest`.
 ///
-/// Shots land evenly over the area, so a direction is as likely as the square of
-/// its reach: angles are picked evenly, and kept that often.
+/// Shots land evenly over the area. So a direction is as likely as the square of its reach: the
+/// module picks angles evenly, and keeps them that often.
 fn direction(call: &mut ChanceCall, outline: Given, largest: f64) -> (f64, f64) {
     let count = outline.list().count();
     let value = |index| {

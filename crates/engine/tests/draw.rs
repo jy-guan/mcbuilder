@@ -1,4 +1,4 @@
-//! `draw` with `keep`: adding to a collection instead of emptying it.
+//! `draw` with `keep`: it adds to a collection and does not empty it.
 
 mod common;
 
@@ -20,7 +20,7 @@ collections:
   hand: { capacity: 3 }
 ";
 
-/// Nodes `a`, `b` and so on, each drawing into `hand` with these entries.
+/// Nodes `a`, `b` and so on, each with a draw of these entries into `hand`.
 fn draws(entries: &[&str]) -> String {
     let names = ["a", "b", "c", "d"];
     let mut nodes: String = entries
@@ -60,7 +60,7 @@ fn hand(model: &Model, run: u64) -> Vec<String> {
     names.into_iter().map(str::to_string).collect()
 }
 
-/// The chance of ending with exactly these in `hand`, in order.
+/// The chance of an end with exactly these in `hand`, in order.
 fn chance(model: &Model, solution: &Solution, items: &[&str]) -> f64 {
     solution.chance(|end| held(model, &end.state, "hand") == items)
 }

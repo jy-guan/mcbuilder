@@ -1,4 +1,4 @@
-//! Reading the files of a project into the model.
+//! Reads the files of a project into the model.
 
 mod graph;
 mod items;
@@ -27,7 +27,7 @@ const OLD_MAIN_FILE: &str = "game.yaml";
 /// The deepest that `limits.event_depth` may allow.
 const MAX_DEPTH: u32 = 100;
 
-/// The kinds of included file, in loading order.
+/// The kinds of included file, in load order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Kind {
     State,
@@ -60,7 +60,7 @@ impl Kind {
     }
 }
 
-/// The result of reading a project, valid or not.
+/// What the load of a project gives, valid or not.
 #[derive(Debug)]
 pub struct Loaded {
     project: Project,
@@ -71,7 +71,7 @@ pub struct Loaded {
 }
 
 impl Loaded {
-    /// Every problem found; empty for a valid project.
+    /// Every problem found. It is empty for a valid project.
     pub fn errors(&self) -> &[Error] {
         &self.errors
     }
@@ -95,14 +95,13 @@ impl Loaded {
     }
 }
 
-/// Reads and validates a project, including every formula in it.
+/// Reads and validates a project, with every formula in it.
 ///
-/// `registry` holds the Rust functions and modules that the project may use
-/// besides the built-in ones; a project that needs none takes
-/// `Registry::default()`.
-/// `read` returns the text of a file, given its `/`-separated path relative to
-/// the project folder, or says why it cannot. It is only asked for `project.yaml`
-/// and files included by it, none of which lie outside the folder.
+/// `registry` holds the Rust functions and modules that the project may use besides the built-in
+/// ones. A project that needs none takes `Registry::default()`. `read` returns the text of a file,
+/// or says why it cannot. It gets the `/`-separated path of the file, relative to the project
+/// folder. The load only asks for `project.yaml` and the files that it includes, all inside the
+/// folder.
 pub fn load(registry: &Registry, mut read: impl FnMut(&str) -> Result<String, String>) -> Loaded {
     let mut loader = Loader {
         reader: Reader::default(),
@@ -128,7 +127,7 @@ pub fn load(registry: &Registry, mut read: impl FnMut(&str) -> Result<String, St
         .enumerate()
         .map(|(index, file)| (file.as_str(), index))
         .collect();
-    // A mapping whose type decides its fields is read twice.
+    // The load reads a mapping twice if its type decides its fields.
     let mut seen = HashSet::new();
     errors.retain(|e| seen.insert(e.to_string()));
     errors.sort_by_key(|e| (position.get(e.file.as_str()).copied(), e.line));
@@ -243,8 +242,7 @@ impl Loader {
         }
     }
 
-    /// Says to rename the old main file, in place of saying that the new one
-    /// cannot be read.
+    /// Says to rename the old main file, in place of the report that the new one cannot be read.
     fn renamed(&mut self) {
         self.reader.errors = vec![Error {
             file: OLD_MAIN_FILE.to_string(),

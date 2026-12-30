@@ -1,4 +1,4 @@
-//! Choice nodes, policies and moving items.
+//! Choice nodes, policies and moves of items.
 
 mod common;
 
@@ -78,7 +78,7 @@ fn a_random_policy_picks_evenly_among_the_available_options() {
 
 #[test]
 fn passing_is_one_option_among_the_items() {
-    // `b` cannot be picked, so `a`, `c` and passing have a third each.
+    // The policy cannot pick `b`, so `a`, `c` and a pass have a third each.
     let nodes = "  a: { type: chance, draw: { from: items, count: 3, into: offers }, next: b }
   b:
     type: choice
@@ -132,15 +132,15 @@ p:
     for run in 0..50 {
         let end = finish(&model, "w", run);
         assert_eq!(number(&model, end.state(), "n"), 2.0);
-        // `b` and `c` tie with each other and with passing: the earlier of the
-        // two in the collection is picked.
+        // `b` and `c` tie with each other and with a pass, so the policy picks the earlier of the
+        // two in the collection.
         let order = held(&model, end.state(), "offers");
         let picked = *order.iter().find(|&&item| item != "a").unwrap();
         let value = if picked == "b" { 2.0 } else { 3.0 };
         assert_eq!(number(&model, end.state(), "x"), value);
         first[usize::from(picked == "c")] += 1;
 
-        // Every item scores below passing.
+        // Every item scores below a pass.
         let end = finish(&model, "p", run);
         assert_eq!(number(&model, end.state(), "n"), 1.0);
         assert_eq!(number(&model, end.state(), "x"), 0.0);
@@ -281,7 +281,7 @@ fn a_weighted_choice_rolls_nothing() {
 
 #[test]
 fn moving_takes_the_first_copy() {
-    // `fill` builds [a, b, a] in `bag`; `again` then moves within `bag`.
+    // `fill` builds [a, b, a] in `bag`. `again` then moves items within `bag`.
     let policies = "fill:
   type: weighted
   scores:
@@ -321,8 +321,8 @@ r: { type: random }
     assert_eq!(held(&model, run.snapshot().state(), "bag"), ["a", "b", "a"]);
     assert!(held(&model, run.snapshot().state(), "offers").is_empty());
 
-    // Another policy chooses from here: each place, or passing, has 1/4. Either
-    // `a` picked, it is the first that goes to the end.
+    // Another policy chooses from here: each place, or a pass, has 1/4. A pick of either `a` moves
+    // the first one to the end.
     let snapshot = run.into_snapshot().with_policy(model.policy("r"));
     assert_eq!(snapshot.policy(), model.policy("r"));
     let solution = model.solve(snapshot, 100).unwrap();
@@ -356,7 +356,7 @@ fn a_full_collection_refuses_an_item() {
     assert_eq!(error.path, "nodes.b.do[0].to");
     assert!(error.line.is_some());
 
-    // Moving within a full collection is fine.
+    // A move within a full collection is fine.
     let state = STATE.replace("offers: {}", "offers: { capacity: 3 }");
     let nodes = nodes("offers").replace("next: b, pass: c", "next: c, pass: c");
     let model = Small {

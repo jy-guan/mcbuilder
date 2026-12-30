@@ -89,7 +89,7 @@ impl Input {
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Shape {
-    /// A value of this type, or a formula giving one.
+    /// A value of this type, or a formula that gives one.
     Value(Parameter),
     /// The name of one of the node's outcomes. Only for chance modules.
     Outcome,
@@ -123,10 +123,10 @@ pub enum Use {
     Stacking,
 }
 
-/// Why a stacking module is called.
+/// Why the engine calls a stacking module.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cause {
-    /// A stack was gained; it is the last one.
+    /// A gain added a stack. It is the last one.
     Gain,
     /// An event has counted towards the expiry of the stacks.
     Count,
@@ -240,7 +240,7 @@ impl<'a> Given<'a> {
             .map(move |entry| (entry.name.as_str(), self.child(&entry.tree)))
     }
 
-    /// One field of a mapping, if it was given.
+    /// One field of a mapping, if the file gives it.
     pub fn get(self, key: &str) -> Option<Given<'a>> {
         self.entries()
             .find(|&(name, _)| name == key)
@@ -355,7 +355,7 @@ impl<'a> Deref for EffectCall<'a> {
 }
 
 impl EffectCall<'_> {
-    /// A number from 0 up to, but not including, 1.
+    /// A number from 0 up to, but not at, 1.
     ///
     /// A project whose module asks for one cannot be solved, only simulated.
     pub fn random(&mut self) -> f64 {
@@ -369,7 +369,7 @@ impl EffectCall<'_> {
         self.session.note(text);
     }
 
-    /// Queues replacing a variable.
+    /// Queues a new value for a variable.
     ///
     /// A name, type or value that does not fit stops the run, here as in the
     /// other effects.
@@ -378,19 +378,19 @@ impl EffectCall<'_> {
         self.queue(queued);
     }
 
-    /// Queues adding to a number variable.
+    /// Queues an addition to a number variable.
     pub fn add(&mut self, variable: &str, by: f64) {
         let queued = self.session.call.model.add_to(variable, by);
         self.queue(queued);
     }
 
-    /// Queues raising an event.
+    /// Queues an event.
     pub fn emit(&mut self, event: &str) {
         let queued = self.session.call.model.emitting(event);
         self.queue(queued);
     }
 
-    /// Queues adding one stack of a status.
+    /// Queues the gain of one stack of a status.
     pub fn gain(&mut self, status: &str) {
         let queued = self.session.call.model.gaining(status);
         self.queue(queued);
@@ -421,7 +421,7 @@ impl<'a> Deref for ChanceCall<'a> {
 }
 
 impl<'a> ChanceCall<'a> {
-    /// A number from 0 up to, but not including, 1.
+    /// A number from 0 up to, but not at, 1.
     ///
     /// A project whose module asks for one cannot be solved, only simulated.
     pub fn random(&mut self) -> f64 {

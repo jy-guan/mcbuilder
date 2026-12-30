@@ -56,7 +56,7 @@ pub struct Report {
     pub campaign: u64,
     /// `None` if the project has none.
     pub signals: Option<Signals>,
-    /// Between each pair of policies; empty if there are none to give.
+    /// Between each pair of policies. It is empty if there are none to give.
     pub gaps: Vec<Gap>,
     pub policies: Vec<PolicyReport>,
 }
@@ -115,8 +115,7 @@ pub struct First {
     pub reached: f64,
     pub low: f64,
     pub high: f64,
-    /// Runs until the first, counting the one that has it; `None` if beyond
-    /// the campaign.
+    /// Runs until the first one, which the number includes. `None` if beyond the campaign.
     pub quantiles: Quantiles<Option<u64>>,
 }
 
@@ -202,7 +201,7 @@ pub struct ByOutcome<S> {
 pub struct Summary {
     pub count: u64,
     pub mean: Option<f64>,
-    /// The 95% interval of the mean; `None` if only one player recorded any.
+    /// The 95% interval of the mean. `None` if only one player has records.
     pub low: Option<f64>,
     pub high: Option<f64>,
     /// The sample standard deviation.
@@ -212,8 +211,8 @@ pub struct Summary {
     pub quantiles: Quantiles<Option<f64>>,
     /// `None` if there are more than 50 different values.
     pub values: Option<Vec<ValueShare>>,
-    /// `None` if every policy has at most 50 different values here, if this one
-    /// recorded nothing, or if the numbers are too extreme for finite edges.
+    /// `None` if every policy has at most 50 different values here, or if this one has no records.
+    /// Also `None` if the numbers are too extreme for finite edges.
     pub bins: Option<Bins>,
 }
 
@@ -251,7 +250,7 @@ pub struct ExactPolicy {
     pub policy: Option<String>,
     /// How many states were followed.
     pub states: usize,
-    /// The chance of passing the step limit.
+    /// The chance of a run beyond the step limit.
     pub unfinished: f64,
     pub outcomes: Vec<ExactOutcome>,
     pub ends: Vec<ExactEnd>,
@@ -266,7 +265,7 @@ pub struct ExactOutcome {
     pub share: f64,
 }
 
-/// The chance of ending at a node.
+/// The chance of an end at a node.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ExactEnd {
     pub node: String,
@@ -475,7 +474,7 @@ struct Recorded {
     cells: Vec<Cell>,
     /// The cell of each value of `by`, by its key.
     groups: BTreeMap<i64, usize>,
-    /// Whether there were more groups than allowed; then they are not kept.
+    /// Whether there were more groups than the limit. In that case the report does not keep them.
     too_many: bool,
 }
 
@@ -801,8 +800,8 @@ impl Metric {
 }
 
 impl Model {
-    /// Simulates a plan and reports its statistics; see [`Model::simulate`].
-    /// The report holds the one policy of the plan.
+    /// Simulates a plan and reports its statistics. See [`Model::simulate`]. The report holds the
+    /// one policy of the plan.
     pub fn report(&self, plan: &Plan, observer: impl Observer) -> Result<Report, ReportError> {
         self.report_policies(plan, &[plan.policy], observer)
             .map_err(|error| error.error)
@@ -957,8 +956,8 @@ impl Model {
         })
     }
 
-    /// The exact chances under one policy, for the first run of a new player;
-    /// see [`Model::solve`], which also explains `most` and `progress`.
+    /// The exact chances under one policy, for the first run of a new player. See [`Model::solve`],
+    /// which also explains `most` and `progress`.
     pub fn report_exact(
         &self,
         policy: Option<PolicyId>,

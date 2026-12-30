@@ -325,7 +325,7 @@ fn runs_a_job_and_fills_in_its_request() {
     assert_eq!(job["report"]["project"], "Toss");
     assert_eq!(job["report"]["runs"], 100_000);
     assert_eq!(job["report"]["policies"].as_array().unwrap().len(), 2);
-    // It has ended, so cancelling changes nothing.
+    // It has ended, so a cancel changes nothing.
     let answer = server.delete(&format!("/api/jobs/{}", job["id"]));
     assert_eq!((answer.status, answer.json()), (200, job));
 
@@ -434,7 +434,7 @@ fn a_job_ranks_the_combos() {
         "screen": 2000, "top": 10, "measure": "win"
     });
     assert_eq!(job["request"], request);
-    // Three items, three pairs, with no screening: 7 runs for each asked for.
+    // Three items, three pairs, with no screen: 7 runs for each requested one.
     assert_eq!(
         (&job["total"], &job["done"]),
         (&140_000.into(), &140_000.into())
@@ -450,7 +450,7 @@ fn a_job_ranks_the_combos() {
         "kind": "combos", "runs": 100, "screen": 50, "top": 1, "measure": "left"
     }));
     assert_eq!(job["request"]["measure"], "left");
-    // 50 of 7 in screening, then 100 of 4, for each of two policies.
+    // 50 of 7 in the screen, then 100 of 4, for each of two policies.
     assert_eq!((&job["total"], &job["done"]), (&1500.into(), &1500.into()));
     assert_eq!(job["report"]["screen"], 50);
 

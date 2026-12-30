@@ -17,7 +17,7 @@ fn tower() -> Model {
     Model::new(&loaded.into_project().unwrap(), &registry).unwrap()
 }
 
-/// The exact chance of winning a run that is given these items.
+/// The exact chance of a win for a run that gets these items.
 fn exact(model: &Model, policy: Option<PolicyId>, items: &[usize]) -> f64 {
     let into = model.combos.as_ref().unwrap().into;
     let mut run = model.start(policy, 0, 0);

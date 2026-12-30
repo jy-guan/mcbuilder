@@ -15,8 +15,8 @@ pub struct ChoiceReport {
     pub visits: u64,
     /// Visits with at least two different options.
     pub open: u64,
-    /// In file order; items in the order of the items file, then passing. Items
-    /// that were never available are left out.
+    /// In file order: items in the order of the items file, then a pass. It leaves out items that
+    /// were never available.
     pub options: Vec<OptionCount>,
 }
 
@@ -24,7 +24,7 @@ pub struct ChoiceReport {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct OptionCount {
-    /// Its name, or that of the item; `None` for passing.
+    /// Its name, or that of the item. `None` for a pass.
     pub option: Option<String>,
     /// Visits at which it was available.
     pub available: u64,
@@ -83,7 +83,7 @@ impl Counts {
                 let mut options = Vec::new();
                 for index in 0..node.width {
                     let name = model.option_name(node, index);
-                    // Passing is not noted as available, as it always is.
+                    // A pass gets no note as available, because it always is.
                     let available = match name {
                         Some(_) => notes[index],
                         None => visits,

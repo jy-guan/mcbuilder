@@ -194,7 +194,7 @@ fn statuses() -> String {
     out
 }
 
-/// The model with this many floors; 40 is its full size.
+/// The model with this many floors. 40 is its full size.
 pub fn model(floors: usize) -> Model {
     let registry = Registry::default();
     let climb = CLIMB.replace("FLOORS", &floors.to_string());

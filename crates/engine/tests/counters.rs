@@ -56,7 +56,7 @@ fn model(collections: &str, nodes: &str, policies: &str) -> Model {
 
 const RANDOM: &str = "random: { type: random }\n";
 
-/// The first counter of each copy in a collection; -1 for one without.
+/// The first counter of each copy in a collection. -1 for a copy without one.
 fn counts(model: &Model, state: &State, collection: &str) -> Vec<f64> {
     let held = model.counters(state, collection).unwrap();
     held.map(|counters| counters.first().map_or(-1.0, |c| c.1))
@@ -95,7 +95,7 @@ fn copies_count_apart_and_keep_their_counts_as_they_move() {
     assert_eq!(counters[0], [("n", 2.0)]);
     assert!(counters[2].is_empty());
 
-    // Away from the active collections they stop counting, and keep the count.
+    // Outside the active collections they stop their count, and keep it.
     let state = end(&self::model(
         collections,
         &effects(&[TICK, away, TICK, back, TICK]),
@@ -249,7 +249,7 @@ fn equal_states_merge_and_different_counts_stay_apart() {
 
 #[test]
 fn a_pile_tells_copies_with_different_counters_apart() {
-    // `other` is active, so its copy counts to 2 before joining the deck.
+    // `other` is active, so its copy counts to 2 before it goes into the deck.
     let collections = "  deck: { start: { tally: 2 } }
   other: { active: true, start: { tally: 1 } }
   hand: {}

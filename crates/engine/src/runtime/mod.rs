@@ -1,16 +1,14 @@
-//! Running a project: one run at a time, many on several threads, or every
-//! possible run at once.
+//! Runs a project: one run at a time, many on several threads, or every possible run at once.
 //!
-//! A [`Model`] is built once from a valid project and then only read. A [`Run`]
-//! goes through it node by node, and its [`Snapshot`] can be saved and resumed.
-//! Results depend only on the project, the seed and the run number.
-//! [`Model::solve`] follows every outcome instead of picking one, so it gives the
-//! exact chance of each way to end, for projects with few enough states.
-//! [`Model::trace`] explains a single run.
+//! The engine builds a [`Model`] once from a valid project, and then only reads it. A [`Run`] goes
+//! through it node by node, and you can save and resume its [`Snapshot`]. Results depend only on
+//! the project, the seed and the run number. [`Model::solve`] follows every outcome instead of a
+//! random pick, so it gives the exact chance of each end. It works for projects with few enough
+//! states. [`Model::trace`] explains a single run.
 //!
-//! Events run the reactions of items and statuses as soon as they are raised,
-//! and Rust [modules](crate::module) add effects, weigh the outcomes of chance
-//! nodes and decide how stacks end. At a `choice` node the run's policy decides.
+//! Events run the reactions of items and statuses at once. Rust [modules](crate::module) add
+//! effects, weigh the outcomes of chance nodes and decide how stacks end. At a `choice` node the
+//! policy of the run decides.
 
 mod build;
 mod choices;
@@ -62,8 +60,7 @@ pub struct Model {
     entry: NodeId,
     /// The `choice` nodes, in the order of the files.
     choices: Vec<NodeId>,
-    /// How many different notes a run can make of its choices; see
-    /// [`ChoiceNode`].
+    /// How many different notes a run can make of its choices. See [`ChoiceNode`].
     notes: usize,
     /// The state every run starts in.
     start: State,
@@ -107,8 +104,8 @@ pub struct Model {
 /// The `signals` of `project.yaml`, resolved.
 #[derive(Debug)]
 pub(crate) struct Signals {
-    /// Its position among the outcomes of the start graph, in the order of
-    /// first appearance, those without one included; and its name.
+    /// Its position among the outcomes of the start graph, and its name. The order is that of first
+    /// appearance, with the ends without an outcome.
     pub win: Option<(usize, String)>,
     /// A position among the metrics, as are `margin` and `power`.
     pub progress: Option<usize>,
@@ -129,8 +126,7 @@ pub(crate) struct Metric {
 /// How a policy chooses.
 enum Policy {
     Random,
-    /// The scores at each node, in the order of [`NodeId`]; `None` where there
-    /// is no choice.
+    /// The scores at each node, in the order of [`NodeId`]. `None` where there is no choice.
     Weighted(Vec<Option<Scores>>),
 }
 
@@ -179,9 +175,9 @@ impl Item {
 /// What reacts to an event, worked out in advance.
 #[derive(Default)]
 struct Event {
-    /// The reactions of each item; empty if no item reacts.
+    /// The reactions of each item. It is empty if no item reacts.
     items: Vec<Vec<Reaction>>,
-    /// The reactions of each status; empty if no status reacts.
+    /// The reactions of each status. It is empty if no status reacts.
     statuses: Vec<Vec<Reaction>>,
     /// The metrics recorded after the reactions.
     metrics: Vec<usize>,
@@ -231,11 +227,12 @@ struct Node {
 
 /// A `choice` node, and how a run notes what happened there.
 ///
-/// Its options are those named in the file, or, for a `pick` node, every item
-/// and then passing. A note is a number from `base` up: `base + i` says that
-/// option `i` was available at a visit, `base + width + i` that it was taken,
-/// and `base + 2 * width` that the visit was open, with at least two different
-/// options. Passing, which is always available, is not noted as such.
+/// Its options are those that the file names. For a `pick` node, they are every item and then a
+/// pass. A note is a number from `base` up. `base + i` says that option `i` was available at a
+/// visit. `base + width + i` says that the policy took it. `base + 2 * width` says that the visit
+/// was open, with at least two different options.
+///
+/// A pass is always available, and gets no note as such.
 pub(crate) struct ChoiceNode {
     pub id: NodeId,
     pub base: usize,
@@ -262,7 +259,7 @@ enum Action {
     /// A `chance` node whose module weighs the outcomes.
     Module(Box<ModuleChance>),
     Choice {
-        /// Whether each option is available; `None` means always.
+        /// Whether each option is available. `None` means always.
         conditions: Vec<Option<Formula>>,
         options: Vec<Outcome>,
     },
@@ -306,7 +303,7 @@ enum Effect {
     MoveAll {
         from: usize,
         to: usize,
-        /// Which items move; all if none.
+        /// Which items move. Without it, all of them.
         condition: Option<Box<Formula>>,
         origin: Origin,
     },
@@ -327,9 +324,8 @@ struct Count {
     origin: Origin,
 }
 
-/// Which copy `item` means while running, which is where its counters are. It
-/// is kept beside the run, so that projects without counters pay little for
-/// it.
+/// Which copy `item` means during a run, which is where its counters are. It stays beside the run,
+/// so that projects without counters pay little for it.
 #[derive(Clone, Copy)]
 enum Spot {
     /// In none of the collections: a copy not yet drawn.
@@ -374,7 +370,7 @@ struct ModuleChance {
     outcomes: Vec<Outcome>,
 }
 
-/// A choice of an item from a collection, or of passing.
+/// A choice of an item from a collection, or of a pass.
 struct Pick {
     from: usize,
     condition: Option<Formula>,
@@ -485,7 +481,7 @@ impl Model {
         }
     }
 
-    /// The number of different notes; see [`ChoiceNode`].
+    /// The number of different notes. See [`ChoiceNode`].
     pub(crate) fn note_count(&self) -> usize {
         self.notes
     }
@@ -495,7 +491,7 @@ impl Model {
         snapshot.visits[node.0]
     }
 
-    /// The name of option `index` of a choice node; `None` for passing.
+    /// The name of option `index` of a choice node. `None` for a pass.
     pub(crate) fn option_name(&self, choice: &ChoiceNode, index: usize) -> Option<&str> {
         if !choice.pick {
             Some(&self.nodes[choice.id.0].options[index])

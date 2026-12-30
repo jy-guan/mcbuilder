@@ -594,7 +594,7 @@ test('shows what mcb combos prints for tower, and keeps all three results', asyn
   const won = printedCombos(example('tower'), { runs: 800, seed: 7 });
   await showsCombos(page, won);
 
-  // Choosing another measure changes nothing until the combos are ranked again.
+  // A new measure changes nothing until the next rank of the combos.
   await page.getByLabel('Measure').selectOption('floor_reached');
   await showsCombos(page, won);
   await rank_combos(page, { runs: 500, seed: 8, measure: 'floor_reached' });
@@ -616,8 +616,8 @@ test('shows what mcb combos prints for tower, and keeps all three results', asyn
 });
 
 test('shows what its own program prints for the combos of balatro', async ({ page }) => {
-  // Every pair of jokers is screened, by the server and again by the command,
-  // with fewer runs than the page asks for, so that a small machine keeps up.
+  // The server screens every pair of jokers, and the command does so again. Both use fewer runs
+  // than the page asks for, so that a small machine keeps up.
   test.slow();
   const screen = 200;
   await page.route('**/api/jobs', async (route) => {

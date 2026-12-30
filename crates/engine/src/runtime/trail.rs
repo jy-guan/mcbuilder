@@ -1,13 +1,13 @@
 //! The steps of a run, as the tree of [`Model::tree`] sees them.
 //!
-//! A step is the way a run took out of a node that has more than one. Like a
-//! trace's [`Log`](super::trace::Log), a [`Trail`] is carried by a [`Run`] only
-//! when asked for, so that simulating pays next to nothing for it.
+//! A step is the way that a run took out of a node with more than one way. A [`Run`] carries a
+//! [`Trail`] only on request, like the [`Log`](super::trace::Log) of a trace, so that the
+//! simulation pays next to nothing for it.
 //!
-//! Graphs are folded unless named, apart from the start graph. A call into a
-//! folded graph is one step, taken on return, and nothing run inside it is one.
-//! Which nodes add a step follows from the model alone ([`Rules`]), so a run can
-//! be stopped just before its next one, saved, and carried on from there.
+//! Every graph except the start graph is folded unless you name it. A call into a folded graph is
+//! one step, taken on return, and nothing inside it is a step. Which nodes add a step follows from
+//! the model alone ([`Rules`]). So you can stop a run just before its next step, save it, and
+//! continue from there.
 
 use std::mem::{size_of, size_of_val};
 use std::sync::Arc;
@@ -20,9 +20,8 @@ use crate::formula::ItemId;
 /// How a run left a node.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum Way {
-    /// The position of the outcome or option, of the item picked (the number of
-    /// items to pass), of the called graph's outcome, or of the node that a
-    /// `check` goes on to.
+    /// The position of the outcome, option or picked item (the number of items for a pass). Or that
+    /// of the outcome of the called graph, or of the node that a `check` goes on to.
     Index(u32),
     /// The items drawn, in the order of their names.
     Items(Box<[u32]>),
@@ -247,9 +246,8 @@ impl Trail {
 }
 
 impl Run<'_> {
-    /// Notes the way out of node `id`, which has run without leaving anything
-    /// to be picked. The choices of a weighted policy are noted as they are
-    /// made.
+    /// Notes the way out of node `id`, after it ran and left nothing to pick. A weighted policy
+    /// notes its choices when it makes them.
     #[inline(never)]
     pub(super) fn trail_moved(&mut self, id: NodeId) {
         let model = self.model;
@@ -283,8 +281,8 @@ impl Run<'_> {
         }
     }
 
-    /// Notes what is to be picked at `pick` node `id`: the item at `place` of
-    /// the collection `from`, or passing if that is beyond its end.
+    /// Notes what `pick` node `id` will take: the item at `place` of the collection `from`, or a
+    /// pass if `place` is beyond its end.
     #[inline(never)]
     pub(super) fn trail_picked(&mut self, id: NodeId, from: usize, place: usize) {
         let held = &self.snapshot.state.collections[from];

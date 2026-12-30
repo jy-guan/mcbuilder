@@ -23,7 +23,7 @@ pub(super) fn policy(reader: &mut Reader, at: &At) -> Policy {
             if let Some(at) = reader.required(&fields, "scores") {
                 origin = at.origin();
                 for (key, at) in reader.entries(&at) {
-                    // A note on the whole map; `graph.node` keys have a dot.
+                    // A note on the whole map. `graph.node` keys have a dot.
                     if key == "note" && at.is_text() {
                         continue;
                     }

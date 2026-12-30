@@ -177,7 +177,7 @@ describe('lines opened again', () => {
     const root = node([], [{ chain: [a!], runs: [100] }]);
     node([a!], [{ chain: [b!], runs: [50] }]);
     node([a!, b!], [{ chain: [c!], runs: [50], leaf: true }]);
-    // `a > b` was one line, which is now two; `d` is no longer taken.
+    // `a > b` was one line, which is now two. No run takes `d` any more.
     const before = { ...CLOSED, open: open([a!, b!], [d!], [d!, a!]), selected: [a!, b!, c!] };
     const found = await reopen(root, before, fetch);
     expect([...found.view.open.keys()]).toEqual(['main.a: a', 'main.a: a > main.a: b']);

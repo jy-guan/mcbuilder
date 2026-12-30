@@ -85,7 +85,7 @@ impl Progress {
         else {
             return;
         };
-        // Whoever holds it is printing a line.
+        // Whoever holds it prints a line.
         let Ok(mut last) = last.try_lock() else {
             return;
         };

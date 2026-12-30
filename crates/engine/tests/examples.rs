@@ -191,7 +191,7 @@ fn schemas_check_the_entries_of_a_module() {
     fails("module: spatial", "module: spatail");
     fails("module: spatial", "module: table");
 
-    // Which outcomes there are is left for loading to check.
+    // The load checks which outcomes there are.
     let text = good.replacen("outside: miss", "outside: nothing", 1);
     assert!(passes(&loaded, file, &text));
 }

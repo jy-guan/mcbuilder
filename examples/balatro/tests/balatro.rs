@@ -105,10 +105,10 @@ fn without_round(policies: &str) -> String {
 /// The policy named `tester` of a [`scripted`] project, and what to change in
 /// its items.
 struct Tester<'a> {
-    /// The score of each item that can be bought; passing scores 0.
+    /// The score of each item on sale. A pass scores 0.
     buy: &'a str,
     reroll: &'a str,
-    /// The score of each joker that can be sold; passing scores 0.
+    /// The score of each joker that the player can sell. A pass scores 0.
     sell: &'a str,
     multipliers_last: bool,
     items: fn(String) -> String,
@@ -123,9 +123,9 @@ const PLAIN: Tester = Tester {
     items: |items| items,
 };
 
-/// The project running these steps. The shop starts at `room` if `stocked` is
-/// false, so that the offers are the ones the steps gave. `tester` is the pick
-/// score and the reroll score of a policy of that name.
+/// The project that runs these steps. The shop starts at `room` if `stocked` is false, so that the
+/// offers are the ones from the steps. `tester` is the pick score and the reroll score of a policy
+/// of that name.
 fn scripted(steps: &[Step], stocked: bool, tester: (&str, &str)) -> Model {
     let tester = Tester {
         buy: tester.0,
@@ -230,7 +230,7 @@ const BUYER: (&str, &str) = ("1", "-1");
 /// The effects that set up one hand of this kind for `score_only`, followed by
 /// `setup`.
 fn hand_setup(hand: &str, setup: &str) -> String {
-    // Chips and aces of cards that make such a hand; none for the last three.
+    // Chips and aces of cards that make such a hand. There are none for the last three.
     let (card_chips, aces) = match hand {
         "high_card" => (11, 1),
         "pair" => (22, 2),
@@ -627,7 +627,7 @@ fn selling_pays_half_the_cost_rounded_down_and_at_least_one_dollar() {
         let owned = held(&model, end.state(), "owned");
         assert!(owned.len() == 4 && !owned.contains(&joker), "{owned:?}");
     }
-    // A joker costing $1 would fetch half of it, rounded down to nothing.
+    // A joker that costs $1 would fetch half of it, rounded down to nothing.
     let tester = Tester {
         items: |items| replace(&items, "cost: 5, rarity: common", "cost: 1, rarity: common"),
         ..seller("if(tagged(item, 'is_banner'), 1, -1)")
@@ -719,8 +719,8 @@ fn a_sold_joker_can_be_offered_and_bought_afresh() {
     assert!(offered);
 }
 
-/// What is held after buying `buy` while holding `owned`, and whether the
-/// player was asked to arrange the jokers.
+/// The held jokers after a purchase of `buy` with `owned` in hand, and whether the player got the
+/// request to arrange the jokers.
 fn bought(owned: &[&str], buy: &str, multipliers_last: bool) -> (Vec<String>, bool) {
     let mut steps: Vec<Step> = owned.iter().map(|n| Step::Give(n, "owned")).collect();
     steps.extend([

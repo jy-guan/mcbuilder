@@ -23,7 +23,7 @@ fn mcb(arguments: &[&str]) -> Command {
     command
 }
 
-/// A running server, stopped when dropped.
+/// An active server, which stops when dropped.
 struct Server {
     child: Child,
     address: String,

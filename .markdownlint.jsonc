@@ -1,0 +1,6 @@
+{
+  // Lines of prose are at most 100 characters. Tables and code blocks keep their own shape.
+  "MD013": { "line_length": 100, "tables": false, "code_blocks": false },
+  // The same heading can occur under different parent headings.
+  "MD024": { "siblings_only": true }
+}

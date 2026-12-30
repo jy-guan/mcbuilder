@@ -11,7 +11,7 @@ import { useTip } from './Tip.tsx';
 export const SHOWN = 50;
 
 interface Props {
-  /** The policies' names; a name is `null` for a project without policies. */
+  /** The names of the policies. A name is `null` for a project without policies. */
   names: (string | null)[];
   /** For each policy, the summaries of its parts by key. */
   summaries: Map<string, Summary>[];

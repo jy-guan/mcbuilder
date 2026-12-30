@@ -239,7 +239,7 @@ export function Distributions({
   names,
   shown,
 }: {
-  /** The policies' names; a name is `null` for a project without policies. */
+  /** The names of the policies. A name is `null` for a project without policies. */
   names: (string | null)[];
   shown: (Summary | undefined)[];
 }) {

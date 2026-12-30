@@ -25,7 +25,7 @@ interface Props {
 
 type Order = 'file' | 'difference';
 
-/** Passing has no name. */
+/** A pass has no name. */
 const optionName = (option: string | null) => option ?? '(pass)';
 
 /** A share of a whole, which may be nothing. */
@@ -137,7 +137,7 @@ function Counted({ report, node }: { report: Report; node: string }) {
   );
 }
 
-/** A value of a measure; that of a boolean is a share. */
+/** A value of a measure. That of a boolean is a share. */
 const value = (found: number, boolean: boolean) =>
   boolean ? format.percent(found) : format.number(found);
 
@@ -248,7 +248,7 @@ function Tested({
   );
 }
 
-/** Options that were never tested come last; ties stay in the file's order. */
+/** Options that no test had come last. Ties stay in the order of the file. */
 function sorted(options: TestedOption[], index: number, order: Order): TestedOption[] {
   if (order === 'file') return options;
   const by = (o: TestedOption) => o.results[index]?.difference.difference ?? -Infinity;

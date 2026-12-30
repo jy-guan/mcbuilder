@@ -73,8 +73,7 @@ pub struct WallRow {
     pub reached_share: f64,
     /// Runs that ended with this value and did not win.
     pub stopped: u64,
-    /// `stopped` of `reached`; `None`, as are `low` and `high`, if none
-    /// reached it.
+    /// `stopped` of `reached`. It is `None`, as are `low` and `high`, if no run reached it.
     pub share: Option<f64>,
     pub low: Option<f64>,
     pub high: Option<f64>,
@@ -88,7 +87,7 @@ pub struct Waits {
     pub count: u64,
     /// Those of them with no win after them.
     pub cut_off: u64,
-    /// The longest of them, cut off or not; 0 if there are none.
+    /// The longest of them, cut or not. 0 if there are none.
     pub longest: u64,
     /// `None` if not reached within `longest`.
     pub quantiles: Quantiles<Option<u64>>,
@@ -100,9 +99,9 @@ pub struct Waits {
 pub struct Gap {
     pub policy: Option<String>,
     pub other: Option<String>,
-    /// In the share of runs won; `None` without `win`.
+    /// In the share of won runs. `None` without `win`.
     pub win: Option<Difference>,
-    /// In the mean of `progress`; `None` without it.
+    /// In the mean of `progress`. `None` without it.
     pub progress: Option<Difference>,
 }
 
@@ -145,14 +144,13 @@ struct Wanted {
 /// stopped there and lost.
 #[derive(Debug, Clone, Copy, Default)]
 struct Level {
-    /// Runs that ended with the value; `n` once those of higher values are
-    /// added.
+    /// Runs that ended with the value. It is `n` after the addition of those of higher values.
     runs: u64,
     /// `n` squared, likewise.
     squares: u128,
     /// Players with any run that reached it, likewise.
     players: u64,
-    /// The sums of `y`, `y` squared and `y n`, which need no adding up.
+    /// The sums of `y`, `y` squared and `y n`, which need no later addition.
     stopped: u64,
     stopped_squares: u128,
     products: u128,
@@ -173,8 +171,8 @@ impl Level {
 #[derive(Debug, Default)]
 struct Wall {
     levels: BTreeMap<i64, Level>,
-    /// Whether there were more values than a wall is made for; then they are
-    /// not kept.
+    /// Whether there were more values than the limit of a wall. In that case the report does not
+    /// keep them.
     too_many: bool,
     /// The current player's runs: the key of `progress`, and whether lost.
     current: Vec<(i64, bool)>,
@@ -227,7 +225,7 @@ impl Wall {
     }
 }
 
-/// What a group of neighbouring players saw.
+/// What a group of adjacent players saw.
 #[derive(Debug, Clone, Copy, Default)]
 struct Group {
     number: u64,
@@ -406,9 +404,8 @@ impl Tally {
     }
 }
 
-/// The interval of a share that is a ratio over players: `y` of `n`, of which
-/// `with` players have some of `n`, out of `players` in all. `variance` is that
-/// of the ratio.
+/// The interval of a share that is a ratio over players: `y` of `n`. `with` players have some of
+/// `n`, out of `players` in all. `variance` is that of the ratio.
 pub(super) fn interval(
     (y, n): (u64, u64),
     with: u64,
@@ -655,9 +652,9 @@ mod tests {
 
     #[test]
     fn kaplan_meier_of_a_small_table() {
-        // Ten waits, as (ended, cut off) by length. At 1, 2 of 10 end, leaving
-        // 0.8. 2 are cut off at 2, so 6 reach 3, the one cut off there
-        // included, and 3 end: 0.4. 2 reach 5 and 1 ends: 0.2.
+        // Ten waits, as (ended, cut off) by length. At 1, 2 of 10 end, which leaves 0.8. 2 are cut
+        // off at 2. So 6 reach 3, with the one cut off there. 3 of them end: 0.4. 2 reach 5 and 1
+        // ends: 0.2.
         let table = BTreeMap::from([(1, (2, 0)), (2, (0, 2)), (3, (3, 1)), (5, (1, 1))]);
         let found = waits(&table);
         assert_eq!((found.count, found.cut_off, found.longest), (10, 4, 5));

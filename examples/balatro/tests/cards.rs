@@ -61,8 +61,8 @@ fn every_five_card_hand_has_its_kind() {
     assert_eq!(counts, known);
 }
 
-/// Five cards judged the simple way: the kind, the ranks that settle it among
-/// hands of its kind, and the chips of the cards that make it.
+/// Five cards, judged the simple way. It gives the kind, the ranks that settle it among hands of
+/// its kind, and the chips of its cards.
 fn judge(five: &[u32]) -> (Kind, Vec<u32>, u32) {
     let value = |rank: u32| match rank {
         12 => 11,

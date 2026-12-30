@@ -1,4 +1,4 @@
-//! Solving projects exactly.
+//! Solves projects exactly.
 
 mod common;
 
@@ -48,7 +48,7 @@ fn sums_to_one(solution: &Solution) {
     close(solution.chance(|_| true) + solution.unfinished, 1.0);
 }
 
-/// The chance of winning.
+/// The chance of a win.
 fn wins(model: &Model, solution: &Solution) -> f64 {
     solution.chance(|end| model.outcome(end.node) == Some("win"))
 }
@@ -57,7 +57,7 @@ fn wins(model: &Model, solution: &Solution) -> f64 {
 fn coinflip_matches_the_hand_calculation() {
     let model = build(&coinflip());
     let solution = solve(&model);
-    // With p = 0.6 and q = 0.4, winning is p^3 (1 + 3q + 6q^2) = 0.68256.
+    // With p = 0.6 and q = 0.4, the chance of a win is p^3 (1 + 3q + 6q^2) = 0.68256.
     close(wins(&model, &solution), 0.68256);
     // Each final score: the last flip decides it, after 2 of one side and any
     // number up to 2 of the other.
@@ -134,7 +134,7 @@ fn retry() -> Model {
 
 #[test]
 fn the_step_limit_leaves_runs_unfinished() {
-    // The end takes a step, so there are 4 tries: 0.75^4 go on failing.
+    // The end takes a step, so there are 4 tries, and all fail with chance 0.75^4.
     let solution = solve(&retry());
     assert_eq!(solution.unfinished, 0.31640625);
     assert_eq!(solution.chance(|_| true), 1.0 - 0.31640625);
@@ -148,7 +148,7 @@ fn the_step_limit_leaves_runs_unfinished() {
 
 #[test]
 fn weights_follow_the_state() {
-    // Two draws from 3 red and 2 blue, without putting back.
+    // Two draws from 3 red and 2 blue, without replacement.
     let model = model(
         "  red: { type: number, start: 3 }\n  blue: { type: number, start: 2 }\n",
         "  a:
@@ -261,7 +261,7 @@ fn an_error_that_can_be_reached_is_reported() {
     assert_eq!(solve(&broken("0")).chance(|_| true), 1.0);
 }
 
-/// Asserts that solving takes exactly `most`.
+/// Asserts that the solver takes exactly `most`.
 #[track_caller]
 fn takes(model: &Model, most: usize) {
     assert!(model.solve(start(model), most).is_ok());

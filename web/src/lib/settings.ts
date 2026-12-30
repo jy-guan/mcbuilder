@@ -6,7 +6,7 @@ export interface Form {
   optionRuns: string;
   comboRuns: string;
   treeRuns: string;
-  /** What combos are ranked by; empty for the project's own. */
+  /** The measure for the rank of the combos. It is empty for the default of the project. */
   measure: string;
   campaign: string;
   seed: string;
@@ -54,7 +54,7 @@ export function formOf({ last, run, options, combos, tree }: Found): Form {
   };
 }
 
-/** A whole number as typed, with or without separators; `null` if it is not one. */
+/** A whole number as typed, with or without separators. `null` if it is not one. */
 function whole(text: string): number | null {
   const digits = text.replace(/[\s,_]/g, '');
   if (!/^\d+$/.test(digits)) return null;

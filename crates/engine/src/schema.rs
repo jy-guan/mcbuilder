@@ -171,7 +171,7 @@ fn object(properties: Json, required: &[&str], description: &str) -> Json {
     schema
 }
 
-/// A mapping from names chosen here to definitions. It may be left empty.
+/// A mapping from names chosen here to definitions. It may be empty.
 fn named(definition: Json, description: &str) -> Json {
     json!({
         "type": ["object", "null"],
@@ -183,8 +183,8 @@ fn named(definition: Json, description: &str) -> Json {
 
 /// A definition whose fields depend on its `type`.
 ///
-/// The YAML language server offers the values of only the best-matching branch
-/// of an `anyOf`, so every type is also listed beside it.
+/// The YAML language server offers the values of only the best branch of an `anyOf`, so every type
+/// also appears beside it.
 fn by_type(kinds: Vec<Json>, types: &[&str], description: &str) -> Json {
     json!({
         "type": "object",
@@ -196,7 +196,7 @@ fn by_type(kinds: Vec<Json>, types: &[&str], description: &str) -> Json {
     })
 }
 
-/// A mapping whose names formulas use, so some words are taken.
+/// A mapping with names that formulas use, so some words are not allowed.
 fn formula_names(definition: Json, description: &str) -> Json {
     let mut schema = named(definition, description);
     schema["propertyNames"]["not"] = json!({ "enum": RESERVED });
@@ -275,7 +275,7 @@ fn signals(project: &Project) -> Json {
             "power": one_of(&by, "A metric whose `by` is the level."),
         }),
         &[],
-        "Which outcome and metrics tell whether the game is enticing.",
+        "Which outcome and metrics show how close and how varied the results are.",
     );
     schema["dependencies"] = json!({ "near": ["margin"] });
     schema
@@ -314,7 +314,7 @@ fn combos(names: &Names, project: &Project) -> Json {
         json!({
             "into": one_of(&names.collections, "The collection that receives the items."),
             "tag": one_of(&tags, "Only items with this tag are tried."),
-            "at": one_of(&nodes, "Give the items before this node; when a run begins if left out."),
+            "at": one_of(&nodes, "Give the items before this node. Without it, at the start of a run."),
             "measure": one_of(&measures, "What to compare."),
         }),
         &["into"],
@@ -354,8 +354,8 @@ fn main_file(names: &Names, project: &Project) -> Json {
             "events": list(event, "Every event the project raises."),
             "limits": object(
                 json!({
-                    "steps": positive("Steps per run; default 10000."),
-                    "event_depth": positive("Events raised within events; default 10."),
+                    "steps": positive("Steps per run. The default is 10000."),
+                    "event_depth": positive("Events raised within events. The default is 10."),
                 }),
                 &[],
                 "Exceeding a limit is an error.",
@@ -371,7 +371,7 @@ fn main_file(names: &Names, project: &Project) -> Json {
 fn state(names: &Names) -> Json {
     let lasts = json!({
         "enum": ["run", "campaign"],
-        "description": "How long it persists; default run."
+        "description": "How long it persists. The default is run."
     });
     let variable = |ty: &str, start: Json| {
         let mut properties = json!({
@@ -407,7 +407,7 @@ fn state(names: &Names) -> Json {
     });
     let mut collections = object(
         json!({
-            "active": { "type": "boolean", "description": "Whether its items react to events; default false." },
+            "active": { "type": "boolean", "description": "Whether its items react to events. The default is false." },
             "capacity": positive("Maximum number of items."),
             "lasts": lasts,
             "start": at_first,
@@ -461,7 +461,7 @@ fn module_names(modules: &[Usable], description: &str) -> Json {
     }
 }
 
-/// A mapping using a module: `module`, its own `with`, and these other fields.
+/// A mapping that uses a module: `module`, its own `with`, and these other fields.
 ///
 /// With no module, any name and any entries are let through.
 fn module_use(module: Option<&Usable>, mut properties: Json, description: &str) -> Json {
@@ -498,7 +498,7 @@ fn each_module(modules: &[Usable]) -> Vec<Option<&Usable>> {
     }
 }
 
-/// A mapping with exactly the fields of a module's inputs.
+/// A mapping with exactly the fields of the inputs of a module.
 fn fields_schema(inputs: &[Input]) -> Json {
     let properties: Map<String, Json> = inputs
         .iter()
@@ -520,8 +520,8 @@ fn fields_schema(inputs: &[Input]) -> Json {
     schema
 }
 
-/// What a `with` entry of this shape may hold. Names of outcomes are not
-/// limited here, since loading checks them.
+/// What a `with` entry of this shape may hold. This does not limit names of outcomes, because the
+/// load checks them.
 fn shape_schema(shape: &Shape) -> Json {
     let mapping = |inner| json!({ "type": "object", "additionalProperties": shape_schema(inner) });
     match shape {
@@ -624,7 +624,7 @@ fn effects(names: &Names, place: Place, has_item: bool) -> Json {
     let mut effect = json!({ "anyOf": kinds });
     if !modules.is_empty() {
         // Beside the branches, so that every module is offered.
-        let names = module_names(modules, "The module to run; it returns effects to apply.");
+        let names = module_names(modules, "The module to run. It returns effects to apply.");
         effect["properties"] = json!({ "module": names });
     }
     list(effect, "Effects, run in order.")
@@ -655,7 +655,7 @@ fn items(names: &Names) -> Json {
             ),
             "counters": named(
                 json!({ "type": "number" }),
-                "Numbers that each copy has, with their starting values.",
+                "Numbers that each copy has, with their start values.",
             ),
             "modifiers": modifiers(names, true),
             "abilities": named(
@@ -691,7 +691,7 @@ fn statuses(names: &Names) -> Json {
         "When stacks end.",
     );
     let modules = &names.modules.stacking;
-    let description = "How stacks end; the default is 'separate'.";
+    let description = "How stacks end. The default is 'separate'.";
     let uses: Vec<Json> = each_module(modules)
         .into_iter()
         .map(|module| module_use(module, json!({}), description))
@@ -749,7 +749,7 @@ fn policies(project: &Project) -> Json {
             ),
         }),
         &["type", "scores"],
-        "Picks the highest score; the first wins a tie.",
+        "Picks the highest score. The first one wins a tie.",
     );
     let policy = by_type(
         vec![random, weighted],
@@ -813,7 +813,7 @@ fn graph_schema(project: &Project, names: &Names, id: &str, graph: &Graph) -> Js
                 "Items in these collections cannot be drawn.",
             ),
             "weight": weight(),
-            "keep": condition("Whether to add to 'into' instead of emptying it first."),
+            "keep": condition("Whether to add to 'into' and not empty it first."),
         }),
         &["from", "count", "into"],
         "Draws items without replacement.",

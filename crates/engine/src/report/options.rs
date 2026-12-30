@@ -22,7 +22,7 @@ pub struct OptionsReport {
     /// Runs of each policy.
     pub runs: u64,
     pub campaign: u64,
-    /// The `progress` of the signals, if given; it is among the measures.
+    /// The `progress` of the signals, if given. It is one of the measures.
     pub progress: Option<String>,
     /// The order of every `results` and `own`.
     pub measures: Vec<Measure>,
@@ -38,7 +38,7 @@ pub struct Measure {
     /// `outcome` for `win`, and `metric` for a metric.
     #[cfg_attr(feature = "ts", ts(type = "\"outcome\" | \"metric\""))]
     pub of: &'static str,
-    /// `number` or `boolean`; `win` is boolean.
+    /// `number` or `boolean`. `win` is boolean.
     #[serde(rename = "type")]
     #[cfg_attr(feature = "ts", ts(type = "\"number\" | \"boolean\""))]
     pub kind: &'static str,
@@ -63,8 +63,8 @@ pub struct TestedChoice {
     pub open: u64,
     /// Runs with an open visit, each of which was tested once.
     pub tests: u64,
-    /// What the policy's own choice gives, over all tests, for each measure;
-    /// empty without tests.
+    /// What the own choice of the policy gives, over all tests, for each measure. It is empty
+    /// without tests.
     pub own: Vec<Mean>,
     pub options: Vec<TestedOption>,
 }
@@ -83,7 +83,7 @@ pub struct Mean {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct TestedOption {
-    /// `None` for passing.
+    /// `None` for a pass.
     pub option: Option<String>,
     pub available: u64,
     pub taken: u64,
@@ -91,7 +91,7 @@ pub struct TestedOption {
     pub tests: u64,
     /// The share of these in which it was the policy's own choice.
     pub own: Option<f64>,
-    /// For each measure; empty if it was never tested.
+    /// For each measure. It is empty if no test had it.
     pub results: Vec<OptionResult>,
 }
 
@@ -119,7 +119,7 @@ pub struct TrialError {
     pub node: String,
     /// Which visit of the node in the run, from 1.
     pub visit: u32,
-    /// The option tried; `None` for passing.
+    /// The tried option. `None` for a pass.
     pub option: Option<String>,
     pub error: Error,
 }
@@ -472,9 +472,8 @@ impl Model {
         win.into_iter().chain(metrics).collect()
     }
 
-    /// Plays the runs of `plan` under each of `policies`, as
-    /// [`Model::report_policies`] does, and from each run tries every option at
-    /// one open visit to each choice node, if there was one.
+    /// Plays the runs of `plan` under each of `policies`, as [`Model::report_policies`] does. From
+    /// each run it tries every option at one open visit to each choice node, if there was one.
     ///
     /// The observer is told of the runs played, not of those that try options,
     /// but can stop between any of them.

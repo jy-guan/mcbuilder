@@ -1,5 +1,5 @@
-//! Checking every formula of a project. This is the one place that lists where
-//! formulas can be written.
+//! Checks every formula of a project. This is the one place that lists where formulas can be
+//! written.
 
 use std::collections::HashSet;
 

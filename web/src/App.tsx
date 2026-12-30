@@ -16,7 +16,7 @@ import { Choices } from './pages/Choices.tsx';
 import { Combos, NoCombos } from './pages/Combos.tsx';
 import { Metrics } from './pages/Metrics.tsx';
 import { Overview } from './pages/Overview.tsx';
-import { Tree, useTreeState } from './pages/Tree.tsx';
+import { Tree, useColours, useTreeState } from './pages/Tree.tsx';
 
 export function App() {
   const { view, show } = useView();
@@ -66,6 +66,7 @@ export function App() {
   const tested = optionsReport(jobs.shown.options);
   const ranked = combosReport(jobs.shown.combos);
   const tree = treeReport(jobs.shown.tree);
+  const colour = useColours(names, trees ? tree?.info.policies : undefined, chosen);
   // Before any test, the Choices page shows the counts of a run.
   const used = choices
     ? (jobs.shown.options ?? jobs.shown.run)
@@ -116,8 +117,8 @@ export function App() {
               job={jobs.shown.tree!}
               report={tree}
               names={names}
-              chosen={chosen}
               state={treeState}
+              colour={colour}
               onUnfold={(graph) => {
                 const next = [...new Set([...unfold, graph])];
                 show({ unfold: next }, true);

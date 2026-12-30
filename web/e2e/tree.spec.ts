@@ -21,9 +21,23 @@ async function open(page: Page, project: string, program = MCB, at = '#/tree') {
   await page.goto(`${server.url}/${at}`);
 }
 
+/** The errors and warnings of the page. A development build of React reports its mistakes here. */
+let complaints: string[] = [];
+
+test.beforeEach(({ page }) => {
+  complaints = [];
+  page.on('console', (message) => {
+    // A refused request is logged by the browser, and some tests expect one.
+    if (message.text().startsWith('Failed to load resource')) return;
+    if (['error', 'warning'].includes(message.type())) complaints.push(message.text());
+  });
+  page.on('pageerror', (error) => complaints.push(error.message));
+});
+
 test.afterEach(async () => {
   await server?.stop();
   server = null;
+  expect(complaints).toEqual([]);
 });
 
 const result = (page: Page) => page.getByText(/^Result: /);

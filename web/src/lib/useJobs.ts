@@ -4,7 +4,7 @@ import { ApiError, cancelJob, getJob, getJobs, startJob } from '../api/client.ts
 import type { Job, JobKind, JobRequest } from '../api/types.ts';
 import type { Found } from './settings.ts';
 
-/** How often a running job is asked after, in milliseconds. */
+/** How often the app asks after an active job, in milliseconds. */
 const POLL = 250;
 
 /** What happened to the last job or request, if not a result. */
@@ -13,15 +13,15 @@ export type Trouble =
   | { kind: 'cancelled'; job: JobKind }
   | { kind: 'refused'; error: ApiError };
 
-/** The result of each kind shown, the job that is running, and starting and
- * stopping one. Only one job runs at a time. */
+/** The result of each shown kind, the active job, and the functions that start and stop a job. Only
+ * one job runs at a time. */
 export function useJobs() {
   /** The newest job of each kind that is done, with its report. */
   const [shown, setShown] = useState<Partial<Record<JobKind, Job>>>({});
   const [running, setRunning] = useState<{ id: number; kind: JobKind } | null>(null);
   const activeId = running?.id ?? null;
   const [trouble, setTrouble] = useState<Trouble | null>(null);
-  /** The settings of what was found on loading; `undefined` until then. */
+  /** The settings of what the first load found. `undefined` until then. */
   const [found, setFound] = useState<Found | null | undefined>(undefined);
   const [starting, setStarting] = useState(false);
   const loading = useRef(false);
@@ -63,7 +63,7 @@ export function useJobs() {
     staleTime: Infinity,
   });
 
-  // On loading, take up where things are.
+  // On the first load, take up where things are.
   useEffect(() => {
     if (jobs.data === undefined || loading.current) return;
     loading.current = true;
@@ -116,15 +116,15 @@ export function useJobs() {
     gcTime: 0,
   });
 
-  useEffect(() => {
-    if (activeId === null) return;
+  // Take in the end of the active job. React applies these changes before it shows this render.
+  if (activeId !== null) {
     if (active.data?.id === activeId && active.data.state !== 'running') take(active.data);
     // The server was restarted.
     if (active.error instanceof ApiError && active.error.status === 404) {
       setRunning(null);
       refused(active.error);
     }
-  }, [activeId, active.data, active.error, take, refused]);
+  }
 
   const start = useCallback(
     async (request: JobRequest) => {
@@ -134,7 +134,7 @@ export function useJobs() {
         take(await startJob(request));
       } catch (error) {
         refused(error);
-        // Another page may have started the job that is running.
+        // Another page may have started the active job.
         if (error instanceof ApiError && error.status === 409) {
           const [newest] = await getJobs().catch(() => []);
           if (newest?.state === 'running') take(newest);
@@ -157,9 +157,9 @@ export function useJobs() {
 
   return {
     shown,
-    /** The kind of the job that is running, or `null` if none is. */
+    /** The kind of the active job, or `null` if there is none. */
     runningKind: running?.kind ?? null,
-    /** `null` if none is running, and `undefined` until it has been asked after. */
+    /** `null` if no job is active, and `undefined` until the app has asked. */
     running: activeId === null ? null : active.data?.id === activeId ? active.data : undefined,
     trouble,
     found,

@@ -35,7 +35,7 @@ export function TipProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (tip === null) return;
     const hide = () => setTip(null);
-    // Focusing a mark can itself scroll it into view, so its tooltip goes along.
+    // Focus on a mark can itself scroll it into view, so its tooltip goes along.
     const scrolled = () =>
       tip.mark === document.activeElement ? setTip(about(tip.mark, tip.text)) : hide();
     const key = (event: KeyboardEvent) => event.key === 'Escape' && hide();

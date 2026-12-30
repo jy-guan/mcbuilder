@@ -1,8 +1,7 @@
-//! Choice nodes: what a policy makes of them, using the picked item, and moving
-//! items.
+//! Choice nodes: what a policy makes of them, the use of the picked item, and the moves of items.
 //!
-//! A random policy leaves the choice open, to be rolled or followed like a
-//! chance. A weighted one takes it here, rolling nothing.
+//! A random policy leaves the choice open, to be rolled or followed like a chance. A weighted one
+//! takes it here, and rolls nothing.
 
 use super::run::{Open, Place, Run, problem};
 use super::{Formula, Model, NodeId, Outcome, Pick, Policy, Scores, Spot};
@@ -89,7 +88,7 @@ impl<'g> Run<'g> {
         Ok(index)
     }
 
-    /// A choice of an item, or of passing.
+    /// A choice of an item, or of a pass.
     #[inline(never)]
     pub(super) fn choose_item(
         &mut self,
@@ -121,9 +120,9 @@ impl<'g> Run<'g> {
         Ok(Open::Nothing)
     }
 
-    /// Fills `weights` with 1 for each place of the collection whose item can
-    /// be picked and 0 for the others, then 1 for passing, and returns their
-    /// total. It changes nothing of the run.
+    /// Fills `weights` with 1 for each place of the collection whose item can be picked, and 0 for
+    /// the others. It then adds 1 for a pass, and returns their total. It changes nothing of the
+    /// run.
     #[inline(always)]
     pub(super) fn offer_items(&mut self, choice: &Pick) -> Result<f64, Error> {
         let held = self.snapshot.state.collections[choice.from].len();
@@ -143,7 +142,7 @@ impl<'g> Run<'g> {
             self.weights.push(weight);
             total += weight;
         }
-        // Passing is always possible.
+        // A pass is always possible.
         self.weights.push(1.0);
         Ok(total)
     }
@@ -209,8 +208,8 @@ impl<'g> Run<'g> {
         self.notes.push(base + self.weights.len() + index);
     }
 
-    /// Notes which items a `pick` node offers, each once however many copies
-    /// there are. `total` counts the copies and passing.
+    /// Notes which items a `pick` node offers, each once for any number of copies. `total` counts
+    /// the copies and the pass.
     #[inline(always)]
     fn note_items(&mut self, node: NodeId, choice: &Pick, total: f64) {
         if total == 1.0 {
@@ -227,7 +226,7 @@ impl<'g> Run<'g> {
         self.notes.push(base + 2 * (self.model.items.len() + 1));
     }
 
-    /// Notes the item at `index` of the collection as taken, or passing.
+    /// Notes the item at `index` of the collection as taken, or the pass.
     #[inline(always)]
     pub(super) fn note_picked(&mut self, node: NodeId, choice: &Pick, index: usize) {
         let base = self.model.nodes[node.0].notes;

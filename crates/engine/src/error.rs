@@ -47,7 +47,7 @@ pub(crate) fn suggestion<'a>(name: &str, known: impl IntoIterator<Item = &'a str
         .unwrap_or_default()
 }
 
-/// Edit distance in which swapping two neighbouring characters counts once.
+/// Edit distance in which a swap of two adjacent characters counts once.
 fn distance(a: &str, b: &str) -> usize {
     let a: Vec<char> = a.chars().collect();
     let b: Vec<char> = b.chars().collect();

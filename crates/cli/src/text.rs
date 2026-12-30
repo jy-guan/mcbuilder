@@ -130,9 +130,8 @@ fn policy(name: &Option<String>) -> &str {
     name.as_deref().unwrap_or("share")
 }
 
-/// The rows of the outcomes, one column for each policy. `ends` gives the node
-/// and outcome of each `end` node; those of an outcome with several are listed
-/// under it.
+/// The rows of the outcomes, one column for each policy. `ends` gives the node and outcome of each
+/// `end` node. An outcome with several nodes has them listed under it.
 fn outcomes(
     table: &mut Table,
     outcome_names: Vec<&Option<String>>,
@@ -239,7 +238,7 @@ pub(crate) fn report(report: &Report) -> String {
     out
 }
 
-/// An option's name; passing has none.
+/// The name of an option. A pass has none.
 fn option(name: &Option<String>) -> &str {
     name.as_deref().unwrap_or("(pass)")
 }

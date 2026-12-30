@@ -1,4 +1,4 @@
-//! Turning a project into a [`Model`].
+//! Turns a project into a [`Model`].
 
 use indexmap::{IndexMap, IndexSet};
 
@@ -19,7 +19,7 @@ impl Model {
     /// Builds a valid project. `registry` holds the Rust functions and modules
     /// it may use, as in [`load`](crate::load).
     ///
-    /// Reports everything that stops the project from running.
+    /// Reports everything that stops a run of the project.
     pub fn new(project: &Project, registry: &Registry) -> Result<Model, Vec<Error>> {
         let mut builder = Builder {
             project,
@@ -621,7 +621,7 @@ impl<'a> Builder<'a> {
         self.graphs.get(name.name.as_str())
     }
 
-    /// The node a link of graph `id` leads to; `place` is the node it is on.
+    /// The node that a link of graph `id` leads to. `place` is the node with the link.
     fn link(&mut self, id: &str, link: Option<&Ref>, place: &Origin) -> Option<NodeId> {
         let Some(link) = link else {
             self.report(place, "missing 'next'");

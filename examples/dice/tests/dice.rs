@@ -23,10 +23,9 @@ fn the_solver_matches_the_hand_calculation() {
     let registry = mcbuilder_example_dice::registry();
     let project = loaded(&registry).into_project().unwrap();
     let model = Model::new(&project, &registry).unwrap();
-    // A roll of 3, 2 or 1 dice succeeds with chance 1 - (4/6)^n: 19/27, 5/9
-    // and 1/3. Bold needs the first two, greedy all three. Random also tosses
-    // for each choice: 1/2 * 19/27 * 1/2 * 5/9 to reach 2 points, and from
-    // there stops (1/2) or makes the last roll (1/2 * 1/3).
+    // A roll of 3, 2 or 1 dice succeeds with chance 1 - (4/6)^n: 19/27, 5/9 and 1/3. Bold needs the
+    // first two, greedy all three. Random also tosses for each choice. It reaches 2 points with
+    // 1/2 * 19/27 * 1/2 * 5/9. From there it stops (1/2) or makes the last roll (1/2 * 1/3).
     let cases = [
         ("bold", 19.0 / 27.0 * 5.0 / 9.0),
         ("greedy", 19.0 / 27.0 * 5.0 / 9.0 / 3.0),

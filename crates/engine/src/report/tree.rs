@@ -1,11 +1,12 @@
 //! The tree of the runs: the paths they took, opened a node at a time. See
 //! `docs/RESULTS.md`.
 //!
-//! The runs are played once, which keeps how each ended. A node is the runs
-//! whose steps begin with its path. A run is fixed by its seed and number, so
-//! opening a node plays its runs again as far as their next steps. Snapshots of
-//! them, taken where they stop, are kept within a limit of memory, so that
-//! opening the node's children carries on from there.
+//! The engine plays the runs once, and keeps how each ended. A node is the runs whose steps begin
+//! with its path. The seed and the number of a run fix it. So to open a node, the engine plays its
+//! runs again up to their next steps. It keeps snapshots of them, from where they stop, within a
+//! limit of memory.
+//!
+//! A later open of a child continues from there.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -28,7 +29,7 @@ use crate::runtime::{
     Walker,
 };
 
-/// About as many runs as a thread takes at once when replaying.
+/// About as many runs as a thread takes at once in a replay.
 const BATCH: usize = 64;
 
 /// What to build a tree of.
@@ -193,13 +194,12 @@ pub struct TreeGap {
     pub policy: Option<String>,
     /// The first policy.
     pub other: Option<String>,
-    /// In the chance of getting here; `None` if neither has a run here.
+    /// In the chance of arrival here. `None` if neither has a run here.
     pub here: Option<Difference>,
-    /// In the share of the node's runs won; `None` without `win`, or if either
-    /// has no runs here.
+    /// In the share of won runs of the node. `None` without `win`, or if either has no runs here.
     pub win: Option<Difference>,
-    /// In the mean of `progress` over the node's runs; `None` likewise. Without
-    /// bounds if either has a single run here.
+    /// In the mean of `progress` over the runs of the node. `None` likewise. It has no bounds if
+    /// either has a single run here.
     pub progress: Option<Difference>,
 }
 
@@ -208,7 +208,7 @@ pub struct TreeGap {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct NodePolicy {
     pub policy: Option<String>,
-    /// The chance of getting here: of all runs.
+    /// The chance of arrival here: of all runs.
     pub here: Chance,
     /// `None` if no run of this policy gets here, as is `state`.
     pub follows: Option<Follows>,
@@ -236,7 +236,7 @@ pub struct MetricMean {
     #[cfg_attr(feature = "ts", ts(type = "\"number\" | \"boolean\""))]
     pub kind: &'static str,
     pub mean: f64,
-    /// The 95% interval; `None` with one run.
+    /// The 95% interval. `None` with one run.
     pub low: Option<f64>,
     pub high: Option<f64>,
 }
@@ -290,8 +290,8 @@ pub struct TextShare {
     pub share: f64,
 }
 
-/// A collection, and the share of runs holding at least one copy of each item
-/// that any holds, the most held first.
+/// A collection, and for each item that any run holds, the share of runs that hold at least one
+/// copy. The most held come first.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct CollectionHere {
@@ -310,7 +310,7 @@ pub struct ItemShare {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct StatusHere {
     pub status: String,
-    /// The share of runs holding it.
+    /// The share of runs that hold it.
     pub share: f64,
 }
 
@@ -333,7 +333,7 @@ pub struct ChildPolicy {
     /// The chance of the step: of the parent's runs. `None` if the policy has
     /// none there.
     pub step: Option<Chance>,
-    /// The chance of getting there: of all runs. Its `runs` are the child's.
+    /// The chance of arrival there: of all runs. Its `runs` are those of the child.
     pub here: Chance,
 }
 
@@ -349,7 +349,7 @@ pub struct Others {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct OtherPolicy {
     pub runs: u64,
-    /// Of the node's runs; `None` if the policy has none there.
+    /// Of the runs of the node. `None` if the policy has none there.
     pub share: Option<f64>,
 }
 
@@ -365,8 +365,7 @@ pub enum TreeError {
     },
     /// A step of a path names a node that the model does not have.
     UnknownNode(TreeStep),
-    /// No run takes the path. This is the longest beginning of it that any
-    /// does.
+    /// No run takes the path. This is the longest start of it that any run takes.
     Untaken {
         taken: Vec<TreeStep>,
     },
@@ -417,8 +416,7 @@ struct Live {
 /// The runs of a node, of each policy in turn, by number.
 type Runs = Vec<Vec<Live>>;
 
-/// A run that has been taken one step on, and that step; `None` if it had
-/// ended.
+/// A run one step on, and that step. `None` if the run had ended.
 struct Moved {
     step: Option<StepKey>,
     snapshot: Snapshot,
@@ -508,7 +506,7 @@ const _: () = {
 };
 
 impl Model {
-    /// Whether [`Model::tree`] would refuse these settings before playing a run.
+    /// Whether [`Model::tree`] would refuse these settings before the first run.
     pub fn check_tree(&self, runs: NonZeroU64, unfold: &[String]) -> Result<(), TreeError> {
         self.tree_rules(runs, unfold).map(drop)
     }
@@ -1101,8 +1099,8 @@ impl Tree {
             .collect()
     }
 
-    /// The mean of the metric at `at` of those recorded at `run_end` over some
-    /// runs, and the variance of that estimate, which one run does not give.
+    /// The mean over some runs of the metric at `at` among those of `run_end`, and the variance of
+    /// that estimate. One run does not give a variance.
     fn metric_mean(&self, held: &[Live], ends: &Ends, at: usize) -> (f64, Option<f64>) {
         let width = self.model.end_metrics.len();
         let (mut moments, mut clusters) = (Moments::default(), Clusters::default());
@@ -1215,10 +1213,9 @@ impl Tree {
     }
 }
 
-/// How alike two policies are in getting to a node: the correlation, over all
-/// `whole` run numbers, of getting there under one and under the other. `None`
-/// if the same runs get there under both. Each list is in the order of its
-/// runs.
+/// How alike two policies are in their arrival at a node. This is the correlation, over all `whole`
+/// run numbers, of an arrival under one and under the other. `None` if the same runs arrive under
+/// both. Each list is in the order of its runs.
 fn phi(a: &[Live], b: &[Live], whole: u64) -> Option<f64> {
     let mut theirs = b.iter().map(|live| live.run).peekable();
     let both = a

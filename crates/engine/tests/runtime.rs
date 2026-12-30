@@ -1,4 +1,4 @@
-//! Running projects.
+//! Runs projects.
 
 mod common;
 
@@ -88,7 +88,7 @@ fn coinflip_matches_the_hand_calculation() {
         },
     )
     .unwrap();
-    // With p = 0.6 and q = 0.4, winning is p^3 (1 + 3q + 6q^2) = 0.68256.
+    // With p = 0.6 and q = 0.4, the chance of a win is p^3 (1 + 3q + 6q^2) = 0.68256.
     near(counts[0], runs, 0.68256);
     // 3 flips: p^3 + q^3                   = 0.216 + 0.064   = 0.28
     // 4 flips: 3 p^3 q + 3 q^3 p           = 0.2592 + 0.1152 = 0.3744
@@ -117,7 +117,7 @@ fn any_number_of_threads_gives_the_same_result() {
         assert_eq!(many.0, one.0);
         assert_eq!(many.1.to_bits(), one.1.to_bits());
     }
-    // Reusing a thread's memory changes nothing.
+    // To use the memory of a thread again changes nothing.
     assert!(one.0.iter().all(|s| *s == finish(&model, 7, s.run())));
 }
 

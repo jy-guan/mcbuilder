@@ -67,7 +67,7 @@ export function Combos({ report }: { report: CombosReport }) {
   );
 }
 
-/** Which pairs screening keeps: half from each end, the highest first. */
+/** The pairs that the screen keeps: half from each end, the highest first. */
 function kept(top: number): string {
   if (top === 1) return 'the highest';
   return `the ${format.count(Math.ceil(top / 2))} highest and ${format.count(Math.floor(top / 2))} lowest`;

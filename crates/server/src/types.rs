@@ -10,7 +10,7 @@ use ts_rs::{Config, TS, TypeVisitor};
 use crate::api::{Asked, OpenRequest, Overview, Refused};
 use crate::jobs::View;
 
-/// Writes the file instead of comparing it.
+/// Writes the file and does not compare it.
 const UPDATE: &str = "MCB_UPDATE_TYPES";
 
 const PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/src/api/types.ts");

@@ -101,7 +101,7 @@ impl Module for Deal {
     }
 }
 
-/// Discards up to five cards, keeping those that serve its `aim`.
+/// Discards up to five cards, and keeps those that serve its `aim`.
 struct Discard;
 
 impl Module for Discard {

@@ -1,4 +1,4 @@
-//! Telling VS Code's YAML extension which schema describes which file.
+//! Tells the YAML extension of VS Code which schema describes which file.
 
 use std::fs;
 use std::io::{self, Write};
@@ -22,8 +22,8 @@ pub(crate) enum Mode {
 
 /// Associates the schemas with their files in `.vscode/settings.json`.
 ///
-/// An existing file is rewritten only if it holds nothing but our own mappings.
-/// Otherwise it is left alone and any mappings it lacks are printed.
+/// It rewrites a current file only if the file holds nothing but our own mappings. Otherwise it
+/// leaves the file alone and prints any mappings that the file lacks.
 pub(crate) fn associate(
     folder: &Path,
     schemas_at: &str,
@@ -91,8 +91,8 @@ pub(crate) fn associate(
     Ok(())
 }
 
-/// Whether the settings are strict JSON holding only mappings to our schemas,
-/// so that rewriting them loses nothing of the user's.
+/// Whether the settings are strict JSON that holds only mappings to our schemas, so that a rewrite
+/// loses nothing of the user's.
 fn is_ours(settings: &str, schemas_at: &str) -> bool {
     let Ok(Value::Object(settings)) = serde_json::from_str(settings) else {
         return false;
@@ -126,7 +126,7 @@ fn maps_all(settings: &str, wanted: &Map<String, Value>) -> bool {
     })
 }
 
-/// Removes the comments and trailing commas that VS Code allows in settings.
+/// Removes the comments and extra commas at the ends of lists that VS Code allows in settings.
 fn plain_json(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();

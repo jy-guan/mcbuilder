@@ -91,8 +91,8 @@ impl State {
         }
     }
 
-    /// The first copy of an item with these counters. Such copies are alike, so
-    /// taking the first of them keeps equal states equal.
+    /// The first copy of an item with these counters. Such copies are alike, so a choice of the
+    /// first of them keeps equal states equal.
     #[inline(always)]
     pub(crate) fn first_like(
         &self,
@@ -164,7 +164,7 @@ pub struct Stack {
     /// Its status, by position in
     /// [`Project::statuses`](crate::project::Project::statuses).
     pub status: usize,
-    /// How many more events it lasts; 0 once it has run out.
+    /// How many more events it lasts. It is 0 after the stack runs out.
     pub left: u32,
     /// Ended, but not yet removed. Only so while an event is being handled.
     pub ended: bool,

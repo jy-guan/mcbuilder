@@ -12,7 +12,7 @@ use crate::common::{Small, near};
 
 const RUNS: u64 = 200_000;
 
-/// One shot, ending with the outcome `gold`, `red` or `miss`.
+/// One shot, which ends with the outcome `gold`, `red` or `miss`.
 fn shot(aim: &str, spread: &str, regions: &str) -> Model {
     Small {
         nodes: &nodes(aim, spread, regions),
@@ -123,9 +123,9 @@ fn an_offset_aim_covers_the_overlap() {
 
 #[test]
 fn an_irregular_outline_is_hit_evenly_over_its_area() {
-    // Reaching 1 along +x, 2 along +y, and 1 the other ways. Between two of
-    // these the area is (a*a + ab + b*b) / 3, times half the angle: 7/3 in each
-    // quarter beside +y and 1 in the others, so 20/3 in all.
+    // It reaches 1 along +x, 2 along +y, and 1 the other ways. Between two of these the area is
+    // (a*a + ab + b*b) / 3, times half the angle. This gives 7/3 in each quarter beside +y and 1 in
+    // the others, so 20/3 in all.
     let spread = "{ size: 1, outline: [1, 2, 1, 1], hits: { focus: 0 } }";
     // The area is pi/4 * 20/3 = 5 pi / 3, and the circle's is pi.
     hits(spread, &circle(1.0), 0.6);

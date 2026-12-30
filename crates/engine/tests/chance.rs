@@ -50,7 +50,7 @@ const STATE: &str = "variables:
   plan: { type: text, values: [flush, pair], start: pair }
 ";
 
-/// Node `a` uses a module with outcomes `one` and `two`; `x` ends as 1 or 2.
+/// Node `a` uses a module with outcomes `one` and `two`. `x` ends as 1 or 2.
 fn node(module: &str) -> String {
     format!(
         "  a:
@@ -218,7 +218,7 @@ fn the_engine_and_later_modules_carry_on_from_a_chance_modules_rolls() {
         Ok(())
     });
     registry.register_module("record", Record(rolls.clone()));
-    // The same visit of a node with the same name, rolling three times.
+    // The same visit of a node with the same name, with three rolls.
     let plain = "  a: { type: end, do: [{ module: record }, { module: record }, \
                  { module: record }] }\n";
     let plain = small(plain).build_with(&registry);
@@ -421,7 +421,7 @@ fn a_registry_refuses_shapes_that_cannot_work() {
     }
 }
 
-/// The odds of `table`, choosing by `target`.
+/// The odds of `table`, which `target` selects.
 fn table(target: &str, odds: &str) -> String {
     node(&format!(
         "table\n    with: {{ target: \"{target}\", odds: {odds} }}"

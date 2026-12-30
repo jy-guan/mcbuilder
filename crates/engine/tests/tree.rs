@@ -57,12 +57,12 @@ fn the_ends_add_up_with_graphs_unfolded() {
 /// misses or hits, and there is another.
 const ON: [(&str, f64); 2] = [("miss", 0.3), ("hit", 0.5)];
 
-/// For each chance that the weights give at depths 1 to 3, how often the 95%
-/// interval of its estimate holds it, over `seeds` trees of 2,000 runs.
+/// For each chance that the weights give at depths 1 to 3, over `seeds` trees of 2,000 runs. The
+/// result is how often the 95% interval of its estimate holds it.
 fn coverage(seeds: u64) -> f64 {
     let model = built("tower");
     let swing = |way: &str| format!("fight.swing: {way} > fight.result: swing");
-    // The paths opened, and the chance of getting to each.
+    // The opened paths, and the chance of arrival at each.
     let mut nodes = vec![(String::new(), 1.0)];
     nodes.extend(ON.map(|(way, chance)| (swing(way), chance)));
     let (first, second) = (ON[0], ON[1]);
@@ -500,8 +500,8 @@ fn a_folded_call_says_which_graph_it_would_unfold() {
     assert_eq!(asked.path[0].graph.as_deref(), Some("fight"));
 }
 
-/// After `l`, `sure` goes up and `either` goes either way; up wins with `x` 2,
-/// down loses with 1. After `r`, neither has a say, and `x` stays 0.
+/// After `l`, `sure` goes up and `either` goes either way. Up wins with `x` 2, down loses with 1.
+/// After `r`, neither has a say, and `x` stays 0.
 fn gapped(signals: &str) -> Arc<Model> {
     let main = format!(
         "version: 1\nstart: main\n{signals}include: {{ state: state.yaml, graphs: main.yaml, \
@@ -546,8 +546,8 @@ fn wilson(share: f64, of: f64) -> (f64, f64) {
     (low, high)
 }
 
-/// Compares a gap in shares with Newcombe's interval worked out here, of the
-/// runs `a` of `of_a` less the runs `b` of `of_b`, alike by `phi`.
+/// Compares a gap in shares with the interval of Newcombe, calculated here. It is the runs `a` of
+/// `of_a` less the runs `b` of `of_b`, alike by `phi`.
 #[track_caller]
 fn newcombe_of(found: Option<Difference>, (a, of_a): (u64, u64), (b, of_b): (u64, u64), phi: f64) {
     let (p1, p2) = (a as f64 / of_a as f64, b as f64 / of_b as f64);

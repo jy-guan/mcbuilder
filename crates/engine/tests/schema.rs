@@ -111,7 +111,7 @@ fn wrong_names_and_values_fail() {
         ("graphs/shop.yaml", "to: owned", "to: nope"),
         // Move outside a pick node.
         ("graphs/climb.yaml", "{ add: floor, by: 1 }", "{ move: item, to: owned }"),
-        // Nodes: unknown, and belonging to another graph.
+        // Nodes: an unknown one, and one of another graph.
         ("graphs/climb.yaml", "next: at_top", "next: nope"),
         ("graphs/climb.yaml", "next: at_top", "next: swing"),
         ("graphs/shop.yaml", "pass: leave", "pass: between"),
@@ -265,7 +265,7 @@ fn broken_names_do_not_block_schemas() {
         .edit("graphs/fight.yaml", "id: fight", "id: ../../x");
     assert!(!tower.errors().is_empty());
     let schemas = schemas(&tower);
-    // Names are still offered, including those of broken definitions.
+    // The schemas still offer names, those of broken definitions too.
     let shop = &schema_for(&schemas, "graphs/shop.yaml").content;
     assert!(shop.contains("\"leave\""));
     assert!(

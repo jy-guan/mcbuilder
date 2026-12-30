@@ -1,4 +1,4 @@
-//! Compiling and evaluating formulas against a small project.
+//! Compiles and evaluates formulas against a small project.
 
 use super::*;
 use crate::load;
@@ -52,7 +52,7 @@ const A: ItemId = ItemId(0);
 const B: ItemId = ItemId(1);
 const C: ItemId = ItemId(2);
 
-/// Evaluates with `bag` holding a, b and b.
+/// Evaluates with `a`, `b` and `b` in `bag`.
 fn run(
     registry: &Registry,
     source: &str,

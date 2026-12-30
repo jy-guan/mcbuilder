@@ -1,5 +1,5 @@
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ApiError, openNode } from '../api/client.ts';
 import type { Job, Opened, TreeReport } from '../api/types.ts';
 import { NodePanel } from '../components/NodePanel.tsx';
@@ -15,7 +15,7 @@ import {
 } from '../lib/tree.ts';
 
 interface Held {
-  /** Which tree the view is of; `null` before there is one. */
+  /** The tree of the view. `null` before there is one. */
   tree: string | null;
   view: Unfolding;
   /** How many lines were open in the tree before and are not in this one. */
@@ -35,28 +35,44 @@ const lostTree = (error: unknown) =>
 export function useTreeState() {
   const [held, setHeld] = useState<Held>({ tree: null, view: CLOSED, lost: 0 });
   const [gone, setGone] = useState<string | null>(null);
-  const colours = useRef<ReadonlyMap<string, number>>(new Map());
   return {
     held,
     setHeld,
-    colours,
     setGone,
     isGone: (job: Job | undefined) => job !== undefined && gone === treeKey(job),
   };
 }
 
+/**
+ * The colour of each policy of the tree shown, which carries to the next tree. The component that
+ * calls this owns the colours, so call it there. `drawn` is `undefined` while no tree is shown.
+ */
+export function useColours(
+  project: string[],
+  drawn: (string | null)[] | undefined,
+  chosen: string[],
+): ReadonlyMap<string, number> {
+  const [held, setHeld] = useState<ReadonlyMap<string, number>>(new Map());
+  if (drawn === undefined) return held;
+  const found = slots(project, drawn, chosen, held);
+  const same = found.size === held.size && [...found].every(([k, v]) => held.get(k) === v);
+  if (!same) setHeld(found);
+  return found;
+}
+
 interface Props {
   job: Job;
   report: TreeReport;
-  /** The project's policies, and those chosen in the settings. */
+  /** The project's policies. */
   names: string[];
-  chosen: string[];
   state: ReturnType<typeof useTreeState>;
+  /** The colour of each policy, from `useColours`. */
+  colour: ReadonlyMap<string, number>;
   onUnfold: (graph: string) => void;
 }
 
-export function Tree({ job, report, names, chosen, state, onUnfold }: Props) {
-  const { held, setHeld, setGone, colours } = state;
+export function Tree({ job, report, names, state, colour, onUnfold }: Props) {
+  const { held, setHeld, setGone } = state;
   const client = useQueryClient();
   const { info, root } = report;
   const tree = treeKey(job);
@@ -107,10 +123,6 @@ export function Tree({ job, report, names, chosen, state, onUnfold }: Props) {
   }, [gone, tree, setGone]);
 
   // In the project's order, whatever order the job had.
-  const colour = useMemo(() => {
-    colours.current = slots(names, info.policies, chosen, colours.current);
-    return colours.current;
-  }, [names, info.policies, chosen, colours]);
   const shown: Shown[] = info.policies
     .map((policy, index) => ({ policy, index, slot: colour.get(policy ?? '') ?? null }))
     .sort((a, b) => {

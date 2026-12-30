@@ -1,9 +1,8 @@
 //! One run explained: what every node and reaction did.
 //!
-//! A traced [`Run`] carries a [`Log`]. It is told of events, reactions, gains,
-//! picks and records as they happen; changes of state are found by comparing
-//! with the state logged last, so that plain changes cost nothing when a run
-//! is not traced.
+//! A traced [`Run`] carries a [`Log`]. The run tells it of events, reactions, gains, picks and
+//! records when they happen. It finds changes of state by a comparison with the last logged state,
+//! so that plain changes cost nothing without a trace.
 
 use std::num::NonZeroU64;
 
@@ -112,7 +111,7 @@ pub enum What {
         into: String,
         kept: usize,
         items: Vec<String>,
-        /// The counters of each of `items`; left out if none has any.
+        /// The counters of each of `items`. Left out if none has any.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         counters: Vec<Counters>,
     },
@@ -138,7 +137,7 @@ pub enum What {
         collection: String,
         from: Vec<String>,
         to: Vec<String>,
-        /// The counters of each of `from`; left out if none has any.
+        /// The counters of each of `from`. Left out if none has any.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         from_counters: Vec<Counters>,
         /// The same for `to`.
@@ -155,7 +154,7 @@ pub enum What {
         from: f64,
         to: f64,
     },
-    /// A stack was gained, lasting this many events.
+    /// A gain of a stack that lasts this many events.
     Gained { status: String, left: u32 },
     /// What is left of a stack changed.
     Counted { status: String, from: u32, to: u32 },
@@ -173,7 +172,7 @@ pub enum What {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Odds {
     pub name: String,
-    /// The chance of picking it, unless a weighted policy chooses.
+    /// The chance of this pick, unless a weighted policy chooses.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chance: Option<f64>,
     /// Its score under a weighted policy, if it was available.
@@ -222,7 +221,7 @@ impl Log {
     }
 }
 
-/// Adding to the log. Each does nothing without one.
+/// Additions to the log. Each does nothing without one.
 impl Run<'_> {
     /// Logs how the state differs from what was logged last.
     #[cold]
@@ -471,7 +470,7 @@ impl Run<'_> {
         });
     }
 
-    /// The names of what a `pick` node offers: its collection, then passing.
+    /// The names of what a `pick` node offers: its collection, then a pass.
     fn offered(&self, choice: &Pick) -> Vec<String> {
         let held = &self.snapshot.state.collections[choice.from];
         let mut offered = names(self.model, held);
@@ -565,8 +564,8 @@ fn names(model: &Model, items: &[ItemId]) -> Vec<String> {
     names.collect()
 }
 
-/// The counters of the copies in a collection from place `first` on; none if
-/// none of them has any.
+/// The counters of the copies in a collection from place `first` on. There are none if none of them
+/// has any.
 fn counters(model: &Model, state: &State, collection: usize, first: usize) -> Vec<Counters> {
     let held = &state.collections[collection];
     let counted = |item: &ItemId| !model.counter_names[item.0].is_empty();
@@ -590,9 +589,9 @@ fn status_name(model: &Model, status: usize) -> String {
 }
 
 impl Model {
-    /// Explains run number `run` of a simulation with this policy, seed and
-    /// campaign; see [`Plan`](super::Plan). The earlier runs of the same player
-    /// are played first, and if one of them fails it is the one explained.
+    /// Explains run number `run` of a simulation with this policy, seed and campaign. See
+    /// [`Plan`](super::Plan). It plays the earlier runs of the same player first. If one of them
+    /// fails, it explains that one.
     pub fn trace(
         &self,
         policy: Option<PolicyId>,
@@ -603,11 +602,10 @@ impl Model {
         self.explain(policy, seed, run, campaign, None)
     }
 
-    /// Explains run number `run`, of a new player, that is given these items as
-    /// [`Model::combos_report`] gives them: when it begins, or before the first
-    /// visit to the node of `combos` at which there is room. Room is needed for
-    /// as many as are given, and at a node for two at least. The error says why
-    /// the items cannot be given at all.
+    /// Explains run number `run`, of a new player, with these items, as [`Model::combos_report`]
+    /// gives them. The run gets them at its start, or before the first visit to the node of
+    /// `combos` with room. There must be room for all the items, and at a node for at least two.
+    /// The error says why the run cannot get the items at all.
     pub fn trace_granting(
         &self,
         policy: Option<PolicyId>,

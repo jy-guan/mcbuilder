@@ -32,7 +32,7 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
-    /// Becomes a copy of `other`, keeping the memory already set aside.
+    /// Becomes a copy of `other`, and keeps the memory that is already set aside.
     pub(crate) fn copy_from(&mut self, other: &Snapshot) {
         self.policy = other.policy;
         self.seed = other.seed;
@@ -55,7 +55,7 @@ impl Snapshot {
         self.policy
     }
 
-    /// The same position and state, with another policy choosing from here on.
+    /// The same position and state, with another policy for the choices from here on.
     pub fn with_policy(mut self, policy: Option<PolicyId>) -> Self {
         self.policy = policy;
         self
@@ -100,12 +100,12 @@ impl Snapshot {
     }
 }
 
-/// One recording of a metric.
+/// One record of a metric.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Record {
     /// The metric, by its position among [`Model::metrics`].
     pub metric: usize,
-    /// Its value; a boolean is 0 or 1.
+    /// Its value. A boolean is 0 or 1.
     pub value: f64,
     /// The value of its `by` formula, if it has one. A text is a number that
     /// stands for it.
@@ -135,7 +135,7 @@ pub struct Run<'g> {
     pub(super) dice: Dice,
     /// Room for the statuses that an event has counted.
     pub(super) counted: Vec<usize>,
-    /// Room for the stacks shown to a stacking module.
+    /// Room for the stacks that a stacking module sees.
     pub(super) views: Vec<StackView>,
     /// Where the picked copy is.
     pub(super) place: Place,
@@ -145,9 +145,9 @@ pub struct Run<'g> {
     pub(super) values: Vec<f64>,
     /// What the metrics have recorded in this run.
     pub(super) records: Vec<Record>,
-    /// What happened at the choice nodes; see [`ChoiceNode`](super::ChoiceNode).
+    /// What happened at the choice nodes. See [`ChoiceNode`](super::ChoiceNode).
     pub(super) notes: Vec<usize>,
-    /// Whether to record and to note; the exact solver does neither.
+    /// Whether to record and to note. The exact solver does neither.
     pub(super) recording: bool,
     /// What happens, if the run is being traced.
     pub(super) log: Option<Box<Log>>,
@@ -165,15 +165,14 @@ pub(super) enum Open<'g> {
     Choice(&'g [Outcome], f64),
     /// A draw whose item weights are in `weights`.
     Draw(&'g Draw),
-    /// A pick whose weights are in `weights`, one for each place in its
-    /// collection and then one for passing, and their total. A position is to
-    /// be passed to [`Run::take_pick`].
+    /// A pick with its weights in `weights`, and their total. There is one weight for each place in
+    /// its collection and then one for a pass. Pass a position to [`Run::take_pick`].
     Pick(&'g Pick, f64),
 }
 
 impl Model {
-    /// Starts run number `run`. `policy` makes its choices; without one, a
-    /// run that reaches a choice fails. It must be one of this model's.
+    /// Starts run number `run`. `policy` makes its choices. Without one, a run that reaches a
+    /// choice fails. It must be one of this model's.
     pub fn start(&self, policy: Option<PolicyId>, seed: u64, run: u64) -> Run<'_> {
         self.resume(Snapshot {
             policy,
@@ -226,14 +225,13 @@ impl<'g> Run<'g> {
         &self.notes
     }
 
-    /// Gives up the run, keeping where it got to.
+    /// Gives up the run, and keeps where it got to.
     pub fn into_snapshot(self) -> Snapshot {
         self.snapshot
     }
 
-    /// Sets aside spare memory after each buffer that a step writes to, so that
-    /// the buffers of two threads never share a cache line. Sharing one made
-    /// ten threads less than half as fast.
+    /// Sets spare memory aside after each buffer that a step writes to, so that the buffers of two
+    /// threads never share a cache line. A shared line made ten threads less than half as fast.
     pub(super) fn keep_apart(&mut self) {
         fn spare<T>(buffer: &mut Vec<T>) {
             buffer.reserve(LINE / size_of::<T>());
@@ -254,7 +252,7 @@ impl<'g> Run<'g> {
         spare(&mut self.notes);
     }
 
-    /// Starts again as another run, keeping the memory already set aside.
+    /// Starts again as another run, and keeps the memory that is already set aside.
     pub(super) fn restart(&mut self, seed: u64, run: u64) {
         let model = self.model;
         let snapshot = &mut self.snapshot;
@@ -314,8 +312,8 @@ impl<'g> Run<'g> {
         self.notes.clear();
     }
 
-    /// Runs one node, including `call` and `end` nodes. Returns `false`, having
-    /// done nothing, if the run was already finished.
+    /// Runs one node, `call` and `end` nodes too. Returns `false`, and does nothing, if the run was
+    /// already finished.
     ///
     /// After an error the state of the run is unspecified.
     pub fn step(&mut self) -> Result<bool, Error> {
@@ -329,8 +327,8 @@ impl<'g> Run<'g> {
 
         let open = self.act(id)?;
         if matches!(open, Open::Nothing) {
-            // Here rather than in `act`: there it made simulating slower, even
-            // without metrics.
+            // This is here and not in `act`: there it made the simulation slower, even without
+            // metrics.
             if self.snapshot.finished && !model.end_metrics.is_empty() {
                 self.record(&model.end_metrics)?;
             }
@@ -391,8 +389,8 @@ impl<'g> Run<'g> {
         Ok(true)
     }
 
-    /// Counts the step and the visit to the node the run is at, as long as the
-    /// limit allows one more, and returns how often it had been there.
+    /// Counts the step and the visit to the current node of the run, if the limit allows one more.
+    /// Returns the earlier number of visits.
     #[inline(always)]
     pub(super) fn enter(&mut self, id: NodeId) -> Result<u32, Error> {
         let model = self.model;
@@ -442,7 +440,7 @@ impl<'g> Run<'g> {
             self.weights[picked] = 0.0;
             self.snapshot.state.duplicate(from, picked, draw.into);
         }
-        // Taken out afterwards, so that `weights` keeps matching the places.
+        // Removed afterwards, so that `weights` still matches the places.
         let state = &mut self.snapshot.state;
         for index in kept..state.collections[draw.into].len() {
             let item = state.collections[draw.into][index];
@@ -465,7 +463,7 @@ impl<'g> Run<'g> {
     /// Runs node `id`, where the run is, up to what is left to chance.
     ///
     /// Steps and visits are not counted here.
-    // This and what it calls are inlined: without that, simulating is slower.
+    // The compiler inlines this and what it calls: without that, the simulation is slower.
     #[inline(always)]
     pub(super) fn act(&mut self, id: NodeId) -> Result<Open<'g>, Error> {
         let model = self.model;
@@ -535,7 +533,7 @@ impl<'g> Run<'g> {
         let model = self.model;
         for &index in metrics {
             let metric = &model.metrics[index];
-            // Adding 0 turns -0 into 0.
+            // The addition of 0 turns -0 into 0.
             let value = self.value(&metric.value, None)? + 0.0;
             let by = match &metric.by {
                 Some(by) => Some(self.value(by, None)? + 0.0),
@@ -595,8 +593,8 @@ impl<'g> Run<'g> {
         value.map_err(|fault| fault.at(&formula.origin))
     }
 
-    /// Applies effects in order, each seeing the changes of those before.
-    /// `item` owns them, and `depth` is that of the event they react to, or 0.
+    /// Applies effects in order, and each one sees the changes of those before. `item` owns them,
+    /// and `depth` is that of the event that they react to, or 0.
     #[inline(always)]
     pub(super) fn apply(
         &mut self,
@@ -618,7 +616,7 @@ impl<'g> Run<'g> {
         Ok(())
     }
 
-    /// Sets or adds to a variable; `false` if the sum is too large.
+    /// Sets or adds to a variable. Returns `false` if the sum is too large.
     #[inline(always)]
     pub(super) fn store(&mut self, variable: usize, add: bool, mut value: f64) -> bool {
         let stored = &mut self.snapshot.state.variables[variable];
@@ -658,10 +656,9 @@ impl<'g> Run<'g> {
         Err(problem(&self.model.nodes[node.0].origin, message))
     }
 
-    /// Empties the collection a draw fills, unless it keeps it, then fills
-    /// `weights` with the weight of each item that could be drawn: every item,
-    /// or each place in the collection drawn from. It is 0 for one that cannot
-    /// be drawn.
+    /// Empties the collection that a draw fills, unless the draw keeps it. It then fills `weights`
+    /// with the weight of each item that the draw could take. That is every item, or each place in
+    /// the source collection. An item that the draw cannot take has weight 0.
     #[inline(never)]
     fn weigh_items(&mut self, node: NodeId, draw: &Draw) -> Result<(), Error> {
         // Worked out first, as it may look at what is about to go.
@@ -730,7 +727,7 @@ pub(crate) fn env(state: &State) -> Env<'_> {
     }
 }
 
-/// A problem found while running.
+/// A problem found during a run.
 pub(crate) fn problem(origin: &Origin, message: impl Into<String>) -> Error {
     Error {
         file: origin.file.to_string(),

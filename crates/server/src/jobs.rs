@@ -94,7 +94,7 @@ pub(crate) struct Work {
     pub policies: Vec<Option<PolicyId>>,
 }
 
-/// The jobs, newest first. Only the newest can be running.
+/// The jobs, newest first. Only the newest can be active.
 #[derive(Default)]
 pub(crate) struct Jobs {
     list: Mutex<List>,
@@ -122,7 +122,7 @@ impl Jobs {
         self.list.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Starts a job, unless one is running.
+    /// Starts a job, unless one is active.
     pub fn start(&self, work: Work) -> Option<Arc<Job>> {
         let job = {
             let mut list = self.lock();
@@ -186,7 +186,7 @@ pub(crate) struct Job {
     done: AtomicU64,
     /// Whether it has been asked to stop.
     cancelled: AtomicBool,
-    /// `None` while it is running.
+    /// `None` while it is active.
     end: watch::Sender<Option<End>>,
     /// Where the tree goes, of a job that makes one.
     tree: Kept,
@@ -213,8 +213,7 @@ impl Observer for &Job {
     }
 }
 
-/// Stops what is being done for a job when it is cancelled, without counting
-/// it as progress.
+/// Stops the work for a job when the job is cancelled. It does not count this as progress.
 struct Uncounted<'a>(&'a Job);
 
 impl Observer for Uncounted<'_> {
@@ -345,7 +344,7 @@ impl Job {
         });
     }
 
-    /// Stops the job if it is running, and waits until it has.
+    /// Stops the job if it is active, and waits until it stops.
     pub async fn cancel(&self) {
         self.cancelled.store(true, Ordering::Relaxed);
         let mut end = self.end.subscribe();

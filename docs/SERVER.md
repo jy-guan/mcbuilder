@@ -4,13 +4,13 @@
 web app talks to. It gives the same results as `mcb run` and `mcb options` for the same settings.
 
 | Option | Meaning |
-|---|---|
+| --- | --- |
 | `--port N` | Default 8420. With 0, any free port. A port in use is an error |
 | `--threads N` | Threads for each job. Default: one for each processor |
 
-The project does not have to be valid when the server starts: its errors are shown until they
-are fixed. The files are read again for every request that needs them, so there is nothing to
-restart after an edit.
+The project does not have to be valid when the server starts: the app shows its errors until you fix
+them. The server reads the files again for every request that needs them, so you do not have to
+restart it after an edit.
 
 ## Access
 
@@ -21,12 +21,13 @@ cannot use it:
 - `Origin`, if sent, must be `http://` followed by that `Host`.
 - A request with a body must have the type `application/json`.
 
-Anything else is refused, with status 403 for the first two and 415 for the last.
+The server refuses anything else, with status 403 for the first two and 415 for the last.
 
 ## The web app
 
-`GET /` returns the app if it was built before the program was; otherwise a note that says how
-to build it. Its files are part of the program, so nothing is read from disk.
+`GET /` returns the app if its build came before the build of the program. Otherwise it returns a
+note that says how to build the app. Its files are part of the program, so the server reads nothing
+from disk.
 
 ```sh
 cd web && npm ci && npm run build   # writes web/dist
@@ -39,18 +40,19 @@ To work on the app itself, run `mcb serve` on the default port and `npm run dev`
 development server passes `/api` on. It presents its own page's requests as the server's own,
 and leaves a foreign `Origin` as it is, so that it is still refused.
 
-The TypeScript types of everything below, in `web/src/api/types.ts`, are generated from the Rust
-ones. A test fails when they are out of date, and says how to update them.
+The TypeScript types of everything below are in `web/src/api/types.ts`. They come from the Rust
+types. A test fails when they are out of date, and says how to update them.
 
 ## Requests
 
-Everything under `/api` is JSON, and never cached. An error has a `message` and, if the project has mistakes, `errors`: a
-list of `{ file, path, line, message }`, where `line` can be `null`. A request that cannot be
-read has status 422, an unknown address 404, and one that does not allow the method 405.
+Everything under `/api` is JSON, and never cached. An error has a `message` and, if the project has
+mistakes, `errors`: a list of `{ file, path, line, message }`, where `line` can be `null`. A request
+that the server cannot read has status 422. An unknown address has status 404, and one that does not
+allow the method has 405.
 
 ### `GET /api/project`
 
-Status 200 even if the project has mistakes, so that they can be shown.
+The status is 200 even if the project has mistakes, so that the app can show them.
 
 ```yaml
 fingerprint: 9f3c01d2a4b56e78  # changes when the contents of any project file change
@@ -66,7 +68,7 @@ combos:                        # null if the project has no `combos` block
 
 ### `POST /api/jobs`
 
-Starts a job and returns it, with status 201. Only `kind` is required:
+Starts a job and returns it, with status 201. You must give only `kind`:
 
 ```yaml
 kind: run            # or options, combos, or tree
@@ -80,9 +82,11 @@ measure: win
 unfold: [shop]       # only for trees: the graphs whose steps are shown
 ```
 
-Combos and trees have no campaigns, so `campaign` can only be 1 for them. `unfold` with another kind, or with a graph that the project does not have, has status 422. The defaults and the rounding of `runs` are those of the command that `kind` names. Status 422 means that
-the request or the project has a mistake, and 409 that another job is running: a job uses
-every core, so there is only one at a time.
+Combos and trees have no campaigns, so their `campaign` can only be 1. `unfold` with another kind,
+or with a graph that the project does not have, has status 422. The defaults and the rounding of
+`runs` are those of the command that `kind` names. Status 422 means that the request or the project
+has a mistake. Status 409 means that there is another job: each job uses every core, so there is
+only one at a time.
 
 ### `GET /api/jobs/<id>`
 
@@ -98,9 +102,9 @@ message: null                   # why it failed; after a panic in a module, only
 report: null                    # when done, exactly what the command prints with `--json`
 ```
 
-The `request` of a tree has `unfold` as well. Its report is `{ info, root }`: what the tree is
-of, as in `mcb tree --json`, and its start, opened, in the form that
-[opening a node](#post-apijobsidopen) gives. Unlike the command, it has no nodes below the start.
+The `request` of a tree has `unfold` as well. Its report is `{ info, root }`. `info` says what the
+tree shows, as in `mcb tree --json`. `root` is the open start node, in the form that [a request to
+open a node](#post-apijobsidopen) gives. Unlike the command, it has no nodes below the start.
 
 A result is out of date if its `fingerprint` is not that of the project.
 
@@ -111,9 +115,9 @@ forgets everything when it stops.
 
 ### `DELETE /api/jobs/<id>`
 
-Cancels a job if it is running, and returns it. The answer comes once it has stopped, after
-the runs being played, so another can be started at once. Its results are lost. A job that
-has ended is returned unchanged.
+Cancels an active job, and returns it. The answer comes after the job stops, which is after its
+current runs, so you can start another one at once. The job loses its results. A job that has ended
+comes back unchanged.
 
 ### `POST /api/jobs/<id>/open`
 
@@ -125,20 +129,20 @@ path:                                      # from the start; empty for the start
   - { node: climb.at_top, way: between }
 ```
 
-The path is that of `mcb tree --open`, with the steps that every run begins with. Unknown fields
-are refused. The answer, with status 200, is the node: `path`, `chain` (at the start only),
+The path is that of `mcb tree --open`, with the steps that every run begins with. The server refuses
+unknown fields. The answer, with status 200, is the node: `path`, `chain` (at the start only),
 `policies`, `children`, `others` and `gaps`, as in [`mcb tree`](RESULTS.md#the-tree). A step of a
-folded call also has `graph`, the one that unfolding would show.
+folded call also has `graph`, the one that `unfold` would show.
 
 | Status | When |
-|---|---|
+| --- | --- |
 | 404 | There is no such job |
-| 422 | The request cannot be read; the job is not a tree; a path names a node that there is not; or no run takes the path, when `taken` is the longest beginning of it that runs do take, as a list of steps |
-| 409 | The job is still running |
+| 422 | The server cannot read the request, or the job is not a tree. Or a path names an unknown node, or no run takes the path. In the last case, `taken` is the longest start of the path that runs take, as a list of steps |
+| 409 | The job has not ended |
 | 410 | The job did not finish, or its tree is no longer kept |
 | 500 | A run failed, or a module panicked, with its message |
 
-Only the tree of the newest tree job that finished is kept, so that there is at most one in
-memory: once another has finished, opening a node of an earlier one has status 410. Jobs of other
-kinds, and trees that fail or are cancelled, leave it. Nodes are opened one at a time over the
-whole server; a request waits its turn.
+The server keeps only the tree of the newest finished tree job, so that there is at most one in
+memory. After another tree job finishes, a request to open a node of an earlier one has status 410.
+Jobs of other kinds, and tree jobs that fail or that you cancel, do not replace the tree. The whole
+server opens one node at a time, and a request waits its turn.

@@ -10,7 +10,7 @@ fn main() -> io::Result<()> {
     let manifest = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("set by cargo"));
     let dist = manifest.join("../../web/dist");
     let mut files = Vec::new();
-    // Watching a folder that is not there would build again every time.
+    // A watch on a folder that does not exist would build again every time.
     if dist.is_dir() {
         println!("cargo::rerun-if-changed={}", dist.display());
         if dist.join("index.html").is_file() {
@@ -36,8 +36,8 @@ fn main() -> io::Result<()> {
     fs::write(out.join("app.rs"), table)
 }
 
-/// Adds the files under `folder`, whose address is `at`, leaving out those
-/// whose names begin with a dot.
+/// Adds the files under `folder`, whose address is `at`, but not those with names that begin with a
+/// dot.
 fn collect(folder: &Path, at: String, files: &mut Vec<(String, PathBuf)>) -> io::Result<()> {
     for entry in fs::read_dir(folder)? {
         let path = entry?.path();

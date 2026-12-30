@@ -1,4 +1,4 @@
-//! Loading and validating projects.
+//! How projects load and validate.
 
 mod common;
 

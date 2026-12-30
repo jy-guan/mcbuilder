@@ -7,7 +7,7 @@ use super::reader::{At, Fields, Reader};
 use crate::project::{CallNext, Case, Choice, Effect, Graph, Node, NodeKind, Outcome, Ref, Value};
 use crate::yaml::Yaml;
 
-/// Reads a graph file, returning its id if it has one.
+/// Reads a graph file and returns its id if it has one.
 pub(super) fn read(reader: &mut Reader, root: &At) -> (Option<String>, Graph) {
     let mut graph = Graph {
         file: root.file.clone(),

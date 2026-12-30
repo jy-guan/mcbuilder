@@ -1,12 +1,11 @@
 //! Items given to runs for free, to see what they add together, for
 //! [`Model::combos_report`] and [`Model::trace_granting`].
 //!
-//! The items are given when a run begins, or before the first visit to a node
-//! at which the collection has room for them. Runs that are given different
-//! items keep the seed and number of the run without any, so they share their
-//! random numbers. That is right here, unlike for a moment picked from a run,
-//! which depends on what followed: when the items are given is the first time
-//! that something holds, which knows nothing of what comes after.
+//! A run gets the items at its start, or before the first visit to a node where the collection has
+//! room for them. Runs with different items keep the seed and number of the run without any, so
+//! they share their random numbers. That is right here, but not for a moment picked from a run,
+//! which depends on what followed. Here the time of the gift is the first time that a condition is
+//! true, and it knows nothing of what comes after.
 
 use super::random::{Stream, keyed};
 use super::run::Run;
@@ -18,7 +17,7 @@ use crate::formula::ItemId;
 pub(crate) const EXAMPLE: &str =
     "combos:\n  into: owned   # the collection that receives the items";
 
-/// What makes the seed of the screening.
+/// The value that makes the seed of the screen.
 const SCREENING: &str = "combos: screening";
 
 /// The `combos` of `project.yaml`, resolved.
@@ -26,7 +25,7 @@ const SCREENING: &str = "combos: screening";
 pub(crate) struct Granting {
     /// The collection that receives the items.
     pub into: usize,
-    /// The node before which they are given; `None` means when a run begins.
+    /// The node before which the run gets them. `None` means at the start of a run.
     pub at: Option<NodeId>,
     /// The items that are tried, in file order.
     pub items: Vec<ItemId>,
@@ -40,13 +39,13 @@ pub struct Ungiven {
     pub items: Vec<String>,
     /// The collection they were for.
     pub into: String,
-    /// The node they were to be given before, as `graph.node`; `None` if when
-    /// the run begins.
+    /// The node before which the run was to get them, as `graph.node`. `None` if at the start of
+    /// the run.
     pub at: Option<String>,
 }
 
-/// The seed of the screening, which is made from the seed asked for, so that
-/// the runs measured afterwards are others.
+/// The seed of the screen, made from the requested seed, so that the later measured runs are
+/// different ones.
 pub(crate) fn screening_seed(seed: u64) -> u64 {
     Stream::new(seed, 0, keyed(0, SCREENING), 0).next_u64()
 }

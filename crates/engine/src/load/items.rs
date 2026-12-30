@@ -35,7 +35,7 @@ pub(super) fn item(reader: &mut Reader, at: &At) -> Item {
     if let Some(at) = fields.get("counters") {
         for (name, at) in reader.names(&at) {
             match at.node.value {
-                // Adding 0 turns -0 into 0, as for every stored number.
+                // The addition of 0 turns -0 into 0, as for every stored number.
                 Yaml::Number(n) if n.is_finite() => {
                     item.counters.insert(name, (n + 0.0, at.origin()));
                 }

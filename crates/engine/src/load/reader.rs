@@ -1,4 +1,4 @@
-//! Reading typed values out of a YAML tree, collecting every problem.
+//! Reads typed values out of a YAML tree, and collects every problem.
 
 use std::sync::Arc;
 
@@ -125,8 +125,7 @@ impl Reader {
         self.error(at, format!("expected {what}, found {kind}"));
     }
 
-    /// The entries of a mapping in file order, without repeats. An empty value
-    /// is an empty mapping.
+    /// The entries of a mapping in file order, without repeats. An empty value is an empty mapping.
     pub fn entries<'a>(&mut self, at: &At<'a>) -> IndexMap<String, At<'a>> {
         let mut entries = IndexMap::new();
         let pairs = match &at.node.value {
@@ -157,8 +156,8 @@ impl Reader {
         entries
     }
 
-    /// A mapping from names the project chooses to their definitions. Bad names
-    /// are reported but kept, so that uses of them are not reported as well.
+    /// A mapping from names that the project chooses to their definitions. It reports bad names but
+    /// keeps them, so that their uses do not give more reports.
     pub fn names<'a>(&mut self, at: &At<'a>) -> IndexMap<String, At<'a>> {
         let entries = self.entries(at);
         for (name, child) in &entries {
@@ -192,8 +191,8 @@ impl Reader {
         }
     }
 
-    /// A mapping that may hold only the `allowed` fields and a `note`.
-    /// Returns `None` if the value is not a mapping.
+    /// A mapping that may hold only the `allowed` fields and a `note`. Returns `None` if the value
+    /// is not a mapping.
     pub fn fields<'a>(&mut self, at: &At<'a>, allowed: &[&str]) -> Option<Fields<'a>> {
         if !matches!(at.node.value, Yaml::Map(_) | Yaml::Null) {
             self.expected(at, "a mapping");

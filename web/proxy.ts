@@ -2,9 +2,9 @@ import type { IncomingHttpHeaders } from 'node:http';
 import type { ProxyOptions } from 'vite';
 
 /**
- * The `Origin` to send to the server for a request to the development server:
- * the server's own for the development server's own page, and otherwise
- * whatever came, which the server then refuses.
+ * The `Origin` for the server, for a request to the development server. It is the own `Origin` of
+ * the server for the own page of the development server. Otherwise it is the received one, which
+ * the server then refuses.
  */
 export function originFor(headers: IncomingHttpHeaders, target: string): string | undefined {
   const { origin, host } = headers;
@@ -13,7 +13,7 @@ export function originFor(headers: IncomingHttpHeaders, target: string): string 
   return own ? target : origin;
 }
 
-/** Passes requests on to a server, as its own; see `docs/SERVER.md`. */
+/** Passes requests on to a server, as its own. See `docs/SERVER.md`. */
 export function passOn(target: string): ProxyOptions {
   return {
     target,

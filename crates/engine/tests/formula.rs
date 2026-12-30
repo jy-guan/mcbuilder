@@ -1,4 +1,4 @@
-//! Formulas as part of loading a project.
+//! Formulas as part of the load of a project.
 
 mod common;
 

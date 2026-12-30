@@ -1,5 +1,5 @@
-// Finding things in a tree: paths, colours, and which lines are open. No
-// statistics are worked out here.
+// Finds things in a tree: paths, colours, and which lines are open. No statistics are calculated
+// here.
 
 import type { Chance, Child, Opened, TreeStep } from '../api/types.ts';
 import * as format from './format.ts';
@@ -60,7 +60,7 @@ export function interval({ share, low, high }: Chance): string {
   return `${format.percent(share)} (${format.number(low * 100)}–${format.number(high * 100)})`;
 }
 
-/** A chance of a step, or of getting somewhere, with its count. */
+/** A chance of a step, or of arrival somewhere, with its count. */
 export function counted(chance: Chance, of: number): string {
   return `${interval(chance)}, ${format.count(chance.runs)} of ${format.count(of)}`;
 }
@@ -101,7 +101,7 @@ export interface Unfolding {
   others: ReadonlyMap<string, number>;
   /** The lines whose steps are all shown. */
   chains: ReadonlySet<string>;
-  /** The line looked at; empty for the start. */
+  /** The viewed line. It is empty for the start. */
   selected: Path;
 }
 

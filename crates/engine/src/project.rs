@@ -32,7 +32,7 @@ pub struct Ref {
 /// An unparsed formula: any YAML string where a formula is allowed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Formula {
-    /// The text as written, without YAML quoting.
+    /// The text as written, without YAML quotes.
     pub source: String,
     /// Where it was written, for later error reports.
     pub origin: Origin,
@@ -90,7 +90,7 @@ pub struct Project {
     pub policies: IndexMap<String, Policy>,
     /// Metrics.
     pub metrics: IndexMap<String, Metric>,
-    /// Which outcome and metrics tell whether the game is enticing.
+    /// Which outcome and metrics show how close and how varied the results are.
     pub signals: Option<Signals>,
     /// Which items are tried in pairs.
     pub combos: Option<Combos>,
@@ -101,13 +101,12 @@ pub struct Project {
 pub struct Combos {
     /// Where the block is.
     pub origin: Origin,
-    /// The collection that receives the items; `None` only in a project with
-    /// errors.
+    /// The collection that receives the items. It is `None` only in a project with errors.
     pub into: Option<Ref>,
     /// Only items with this tag are tried.
     pub tag: Option<Ref>,
-    /// The node, as `graph.node`, before which they are given; `None` means
-    /// when a run begins.
+    /// The node, as `graph.node`, before which the run gets them. `None` means at the start of a
+    /// run.
     pub at: Option<Ref>,
     /// What to compare: `win`, or a metric recorded at `run_end`.
     pub measure: Option<Ref>,
@@ -145,7 +144,7 @@ pub struct Files {
     pub metrics: Vec<String>,
 }
 
-/// Bounds on a run; exceeding one is an error.
+/// Limits on a run. It is an error to exceed one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
     /// Steps per run.
@@ -185,7 +184,7 @@ pub enum VarType {
         /// The allowed texts.
         values: Vec<String>,
     },
-    /// Missing or unknown; only in a project with errors.
+    /// Absent or unknown. Only in a project with errors.
     Invalid,
 }
 
@@ -194,7 +193,7 @@ pub enum VarType {
 pub struct Variable {
     /// Its type.
     pub ty: VarType,
-    /// Its initial value; `None` only in a project with errors.
+    /// Its start value. It is `None` only in a project with errors.
     pub start: Option<Scalar>,
     /// How long it persists.
     pub lasts: Lasts,
@@ -236,8 +235,7 @@ pub struct Item {
     pub tags: Vec<String>,
     /// Attributes, with where each was written.
     pub attrs: IndexMap<String, (Scalar, Origin)>,
-    /// Numbers that each copy of it has, with their starting values and where
-    /// each was written.
+    /// Numbers that each copy of it has, with their start values and the place of each.
     pub counters: IndexMap<String, (f64, Origin)>,
     /// Reactions to events.
     pub modifiers: Vec<Modifier>,
@@ -259,7 +257,7 @@ pub struct Ability {
 /// A reaction to an event.
 #[derive(Debug)]
 pub struct Modifier {
-    /// The event; `None` only in a project with errors.
+    /// The event. It is `None` only in a project with errors.
     pub event: Option<Ref>,
     /// The `if` condition.
     pub condition: Option<Value>,
@@ -267,7 +265,7 @@ pub struct Modifier {
     pub effects: Vec<Effect>,
 }
 
-/// A change to the game.
+/// A change to the state of a run.
 #[derive(Debug)]
 pub enum Effect {
     /// Replace a variable.
@@ -303,7 +301,7 @@ pub enum Effect {
         from: Ref,
         /// The destination.
         to: Ref,
-        /// Which items move, where `item` means each in turn; all if left out.
+        /// Which items move, where `item` means each in turn. Without it, all of them.
         condition: Option<Value>,
     },
     /// Run the picked item's ability of this name.
@@ -321,7 +319,7 @@ pub struct ModuleCall {
     pub with: IndexMap<String, Setting>,
 }
 
-/// An entry of `with`, read without knowing what the module takes.
+/// An entry of `with`, read without the list of what the module takes.
 #[derive(Debug)]
 pub struct Setting {
     /// Where it was written.
@@ -346,9 +344,9 @@ pub enum SettingKind {
 pub struct Status {
     /// Reactions to events.
     pub modifiers: Vec<Modifier>,
-    /// When stacks end; `None` only in a project with errors.
+    /// When stacks end. It is `None` only in a project with errors.
     pub expires: Option<Expires>,
-    /// The module deciding how stacks end; `None` means `separate`.
+    /// The module that decides how stacks end. `None` means `separate`.
     pub stacking: Option<ModuleCall>,
 }
 
@@ -366,7 +364,7 @@ pub struct Expires {
 pub struct Graph {
     /// The file it was read from.
     pub file: Arc<str>,
-    /// The first node; `None` only in a project with errors.
+    /// The first node. It is `None` only in a project with errors.
     pub entry: Option<Ref>,
     /// The nodes.
     pub nodes: IndexMap<String, Node>,
@@ -388,10 +386,10 @@ pub enum NodeKind {
     Effect {
         /// The effects.
         effects: Vec<Effect>,
-        /// The following node.
+        /// The next node.
         next: Option<Ref>,
     },
-    /// Branches on conditions; the first match wins.
+    /// Branches on conditions. The first match wins.
     Check {
         /// Conditions and their targets.
         cases: Vec<Case>,
@@ -404,12 +402,12 @@ pub enum NodeKind {
         module: Option<ModuleCall>,
         /// The outcomes.
         outcomes: IndexMap<String, Outcome>,
-        /// Default following node.
+        /// The default next node.
         next: Option<Ref>,
     },
     /// Draws items without replacement.
     Draw {
-        /// The collection drawn from; `None` means every item of the project.
+        /// The collection that the draw takes from. `None` means every item of the project.
         from: Option<Ref>,
         /// How many to draw.
         count: u32,
@@ -421,14 +419,14 @@ pub enum NodeKind {
         weight: Option<Value>,
         /// Whether to add to `into` rather than empty it first.
         keep: Option<Value>,
-        /// The following node.
+        /// The next node.
         next: Option<Ref>,
     },
     /// A choice between named options.
     Choice {
         /// The options.
         options: IndexMap<String, Choice>,
-        /// Default following node.
+        /// The default next node.
         next: Option<Ref>,
     },
     /// A choice of an item from a collection.
@@ -437,9 +435,9 @@ pub enum NodeKind {
         from: Option<Ref>,
         /// Which items may be picked.
         condition: Option<Value>,
-        /// Effects on picking.
+        /// The effects of a pick.
         effects: Vec<Effect>,
-        /// The node after picking.
+        /// The node after a pick.
         next: Option<Ref>,
         /// The node when nothing is picked.
         pass: Option<Ref>,
@@ -455,10 +453,10 @@ pub enum NodeKind {
     End {
         /// Optional outcome name.
         outcome: Option<String>,
-        /// Effects on ending.
+        /// The effects of the end.
         effects: Vec<Effect>,
     },
-    /// Unreadable; only in a project with errors.
+    /// Unreadable. Only in a project with errors.
     Invalid,
 }
 
@@ -474,14 +472,14 @@ pub enum CallNext {
         /// Where the map was written.
         origin: Origin,
     },
-    /// Missing; only in a project with errors.
+    /// Absent. Only in a project with errors.
     Invalid,
 }
 
 /// One case of a `check` node.
 #[derive(Debug)]
 pub struct Case {
-    /// The condition; `None` only in a project with errors.
+    /// The condition. It is `None` only in a project with errors.
     pub condition: Option<Value>,
     /// The target.
     pub next: Option<Ref>,
@@ -490,8 +488,7 @@ pub struct Case {
 /// One outcome of a `chance` node.
 #[derive(Debug)]
 pub struct Outcome {
-    /// Relative weight; `None` on a module's outcomes and in a project with
-    /// errors.
+    /// Relative weight. It is `None` on the outcomes of a module and in a project with errors.
     pub weight: Option<Value>,
     /// Effects.
     pub effects: Vec<Effect>,
@@ -515,14 +512,14 @@ pub struct Choice {
 pub enum Policy {
     /// Evenly among the available options.
     Random,
-    /// The highest score; the first wins a tie.
+    /// The highest score. The first one wins a tie.
     Weighted {
         /// Where `scores` was written.
         origin: Origin,
         /// Scores by `graph.node`.
         scores: IndexMap<String, Scores>,
     },
-    /// Unreadable; only in a project with errors.
+    /// Unreadable. Only in a project with errors.
     Invalid,
 }
 
@@ -540,9 +537,9 @@ pub struct Scores {
 /// A recorded value.
 #[derive(Debug)]
 pub struct Metric {
-    /// What to record; `None` only in a project with errors.
+    /// What to record. It is `None` only in a project with errors.
     pub value: Option<Value>,
-    /// The event, or `run_end`; `None` only in a project with errors.
+    /// The event, or `run_end`. It is `None` only in a project with errors.
     pub at: Option<Ref>,
     /// Groups the results.
     pub by: Option<Value>,

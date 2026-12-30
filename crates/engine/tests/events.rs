@@ -27,7 +27,7 @@ fn writes(event: &str, digit: u32) -> String {
     format!("{{ event: {event}, do: [{{ set: log, to: \"log * 10 + {digit}\" }}] }}")
 }
 
-/// A status that counts `event`, lasting `after`, with these modifiers.
+/// A status that counts `event` and lasts `after`, with these modifiers.
 fn status(name: &str, after: &str, event: &str, modifiers: &str) -> String {
     format!(
         "{name}:\n  expires: {{ after: {after}, event: {event} }}\n  modifiers: [{modifiers}]\n"
@@ -54,8 +54,8 @@ fn after_draw(effects: &[&str]) -> String {
 
 #[test]
 fn reactions_run_in_the_documented_order() {
-    // Collections go in declared order, whatever order they were filled in;
-    // items in the order drawn, not that of the file; stacks oldest first.
+    // Collections go in declared order, for any order of their fill. Items go in draw order, not
+    // that of the file, and stacks go oldest first.
     let state = "variables:
   log: { type: number, start: 0 }
 collections:
@@ -135,7 +135,7 @@ fn an_item_reads_itself_and_a_conditions_item() {
 
 #[test]
 fn gains_overlap_as_the_format_says() {
-    // Lasting 3 rounds, gained in rounds 1 and 2: 1, 2, 2, 1, then none.
+    // It lasts 3 rounds, with gains in rounds 1 and 2: 1, 2, 2, 1, then none.
     let statuses = status(
         "s",
         "3",
@@ -307,7 +307,7 @@ fn the_length_of_a_stack_is_fixed_when_it_is_gained() {
     }
 }
 
-/// Stacks lasting `k`, stacking by `module`, and these `do` lists.
+/// Stacks that last `k`, with the stacking module `module`, and these `do` lists.
 fn stacking(registry: &Registry, module: &str, effects: &[&str]) -> Model {
     let statuses = format!(
         "s:\n  expires: {{ after: \"k\", event: tick }}\n  stacking: {module}\n  modifiers:\n    \
@@ -425,8 +425,8 @@ fn items_change_how_a_status_stacks() {
 ";
     let items = "anchor: { tags: [steady] }\nhourglass: { tags: [lasting] }\n";
     let held = |tag: &str| {
-        // Draws the items with the tag, then gains in two fights running and
-        // waits for the first stack to run out.
+        // Draws the items with the tag, then gains in two fights in a row and waits for the first
+        // stack to run out.
         let gain = "{ gain: focused }, { emit: fight_end }";
         let rest = if tag == "lasting" {
             chain(&[gain, gain, "{ emit: fight_end }"])
@@ -455,6 +455,6 @@ fn items_change_how_a_status_stacks() {
     };
     assert_eq!(held("none"), [1]);
     assert_eq!(held("steady"), [0, 1]);
-    // Each lasting item adds a fight.
+    // Each `lasting` item adds a fight.
     assert_eq!(held("lasting"), [1]);
 }

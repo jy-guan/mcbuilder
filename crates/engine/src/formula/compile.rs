@@ -1,9 +1,8 @@
-//! Type checking a parsed formula and turning it into closures.
+//! Checks the types of a parsed formula and turns it into closures.
 //!
-//! Every problem that can be found independently of the others is reported.
-//! A part that is wrong, or that depends on a file which could not be read, has
-//! the type [`Ty::Unknown`], which every check accepts so that one mistake is
-//! not reported twice.
+//! It reports every problem that it can find independently of the others. A part may be wrong, or
+//! depend on a file that could not be read. Such a part has the type [`Ty::Unknown`]. Every check
+//! accepts that type, so that one mistake is not reported twice.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -78,7 +77,7 @@ pub(super) struct Attribute {
     pub column: Arc<[Option<f64>]>,
 }
 
-/// A table arranged for searching.
+/// A table in an order that makes a search fast.
 pub(super) struct Lookup {
     name: String,
     /// Sorted by key.
@@ -389,7 +388,7 @@ impl Check<'_, '_> {
 
     fn attribute(&mut self, value: &Expr, name: &str) -> Term {
         if !matches!(value, Expr::Name(word) if word == "item") {
-            // Any mistake inside is still worth reporting.
+            // Any mistake inside is still worth a report.
             if !matches!(value, Expr::Name(_)) {
                 self.term(value);
             }
@@ -675,9 +674,9 @@ impl Check<'_, '_> {
         }
     }
 
-    /// `sum`, `highest` or `lowest`: the values of an attribute or counter
-    /// among the items of a collection, combined in order by `fold`, which is
-    /// given nothing before the first. With no values the result is 0.
+    /// `sum`, `highest` or `lowest`: the values of an attribute or counter among the items of a
+    /// collection. `fold` combines them in order, and gets nothing before the first. With no values
+    /// the result is 0.
     fn over(
         &mut self,
         function: &'static str,

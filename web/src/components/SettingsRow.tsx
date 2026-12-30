@@ -10,7 +10,7 @@ interface Props {
   kind: JobKind;
   errors: Checked['errors'];
   onChange: (form: Form) => void;
-  /** Those of the project; empty if it has none. */
+  /** Those of the project. It is empty if it has none. */
   policies: string[];
   chosen: string[];
   /** What combos can be ranked by, and the one chosen. */

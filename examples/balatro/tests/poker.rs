@@ -39,9 +39,8 @@ fn project(edit: impl Fn(&str, String) -> String) -> Model {
     }))
 }
 
-/// The project with one `run` node that does `effects`, and nothing else.
-/// `state` is put over the variables of the same names; an empty line removes
-/// one.
+/// The project with one `run` node that does `effects`, and nothing else. `state` replaces the
+/// variables of the same names. An empty line removes one.
 fn doing(effects: &str, state: &[(&str, &str)]) -> Model {
     project(|file, text| match file {
         "project.yaml" => without_signals(&text).replace(

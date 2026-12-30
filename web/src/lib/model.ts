@@ -1,4 +1,4 @@
-// Finding things in a report. No statistics are worked out here.
+// Finds things in a report. No statistics are calculated here.
 
 import type {
   ByGroup,

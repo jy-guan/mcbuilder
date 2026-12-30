@@ -1,7 +1,7 @@
 import type { Difference } from '../api/types.ts';
 
-// The rounding of the text output of `mcb run`; see crates/cli/src/results.rs.
-// Ties go to the even digit there, which `toFixed` alone would not do.
+// The rounding of the text output of `mcb run`. See crates/cli/src/results.rs. Ties go to the even
+// digit there, which `toFixed` alone would not do.
 
 /**
  * Rounds a string of digits with a point to `decimals` places, ties to even.
@@ -67,7 +67,7 @@ export function share(value: number, low: number, high: number): string {
   return `${percent(value)} (${number(low * 100)} to ${number(high * 100)})`;
 }
 
-/** A mean with its interval; that of a boolean is a share. */
+/** A mean with its interval. That of a boolean is a share. */
 export function mean(
   value: number | null,
   low: number | null,

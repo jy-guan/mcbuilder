@@ -3,8 +3,8 @@
 //   MCB_UPDATE_TYPES=1 cargo test -p mcbuilder-server --locked types
 
 /**
- * The shares of the recordings in bins of equal width. A bin holds the values
- * from its lower edge up to, but not including, its upper edge.
+ * The shares of the records in bins of equal width. A bin holds the values from its lower edge to,
+ * but not at, its upper edge.
  */
 export type Bins = { 
 /**
@@ -29,7 +29,7 @@ export type ByGroup = { group: GroupValue,
  */
 share?: number, count: number, mean: number | null, 
 /**
- * The 95% interval of the mean; `None` if only one player recorded any.
+ * The 95% interval of the mean. `None` if only one player has records.
  */
 low: number | null, high: number | null, 
 /**
@@ -41,8 +41,8 @@ sd: number | null, min: number | null, max: number | null, quantiles: Quantiles<
  */
 values: Array<ValueShare> | null, 
 /**
- * `None` if every policy has at most 50 different values here, if this one
- * recorded nothing, or if the numbers are too extreme for finite edges.
+ * `None` if every policy has at most 50 different values here, or if this one has no records.
+ * Also `None` if the numbers are too extreme for finite edges.
  */
 bins: Bins | null, };
 
@@ -55,7 +55,7 @@ export type ByOutcome = { outcome: string | null,
  */
 share?: number, count: number, mean: number | null, 
 /**
- * The 95% interval of the mean; `None` if only one player recorded any.
+ * The 95% interval of the mean. `None` if only one player has records.
  */
 low: number | null, high: number | null, 
 /**
@@ -67,8 +67,8 @@ sd: number | null, min: number | null, max: number | null, quantiles: Quantiles<
  */
 values: Array<ValueShare> | null, 
 /**
- * `None` if every policy has at most 50 different values here, if this one
- * recorded nothing, or if the numbers are too extreme for finite edges.
+ * `None` if every policy has at most 50 different values here, or if this one has no records.
+ * Also `None` if the numbers are too extreme for finite edges.
  */
 bins: Bins | null, };
 
@@ -101,7 +101,7 @@ export type ChildPolicy = {
  */
 step: Chance | null, 
 /**
- * The chance of getting there: of all runs. Its `runs` are the child's.
+ * The chance of arrival there: of all runs. Its `runs` are those of the child.
  */
 here: Chance, };
 
@@ -122,14 +122,14 @@ runs: number, visits: number,
  */
 open: number, 
 /**
- * In file order; items in the order of the items file, then passing. Items
- * that were never available are left out.
+ * In file order: items in the order of the items file, then a pass. It leaves out items that
+ * were never available.
  */
 options: Array<OptionCount>, };
 
 /**
- * A collection, and the share of runs holding at least one copy of each item
- * that any holds, the most held first.
+ * A collection, and for each item that any run holds, the share of runs that hold at least one
+ * copy. The most held come first.
  */
 export type CollectionHere = { collection: string, items: Array<ItemShare>, };
 
@@ -142,8 +142,7 @@ export type Combo = {
  */
 items: [string, string], 
 /**
- * `both - A - B + neither`; `None`, as are `both` and `alone`, if no run
- * got the items.
+ * `both - A - B + neither`. It is `None`, as are `both` and `alone`, if no run got the items.
  */
 combo: Difference | null, 
 /**
@@ -160,20 +159,19 @@ alone: [Difference, Difference] | null, held: Held, };
  */
 export type CombosPolicy = { policy: string | null, 
 /**
- * Runs that got the items, when measuring.
+ * Runs that got the items, in the measure stage.
  */
 granted: number, 
 /**
- * The measure in those runs with neither item; `None` if there were none.
+ * The measure in those runs with neither item. `None` if there were none.
  */
 normal: Mean | null, 
 /**
- * `None` without screening, or if no pair left out made a difference in
- * it.
+ * `None` without a screen, or if no pair that it left out made a difference in it.
  */
 could_miss: CouldMiss | null, 
 /**
- * The highest combo first; empty if no run got the items in screening.
+ * The highest combo first. It is empty if no run got the items in the screen.
  */
 pairs: Array<Combo>, };
 
@@ -190,7 +188,7 @@ project: string | null, seed: number,
  */
 runs: number, 
 /**
- * Runs with which every pair was tried first; 0 without screening.
+ * Runs for the first try of every pair. 0 without a screen.
  */
 screen: number, top: number, measure: Measure, 
 /**
@@ -211,8 +209,7 @@ items: Array<string>,
 tried: number, policies: Array<CombosPolicy>, };
 
 /**
- * The smallest combos that screening would probably have kept: weaker ones
- * may be missing from the pairs.
+ * The smallest combos that the screen would probably keep. The pairs may lack weaker ones.
  */
 export type CouldMiss = { 
 /**
@@ -220,8 +217,7 @@ export type CouldMiss = {
  */
 above: number, 
 /**
- * The smallest below 0; `None` if `top` is 1, which keeps none of the
- * lowest.
+ * The smallest below 0. It is `None` if `top` is 1, which keeps none of the lowest.
  */
 below: number | null, };
 
@@ -261,8 +257,7 @@ export type First = { outcome: string | null, players: number,
  */
 reached: number, low: number, high: number, 
 /**
- * Runs until the first, counting the one that has it; `None` if beyond
- * the campaign.
+ * Runs until the first one, which the number includes. `None` if beyond the campaign.
  */
 quantiles: Quantiles<number | null>, };
 
@@ -284,11 +279,11 @@ metrics: Array<MetricMean>, };
  */
 export type Gap = { policy: string | null, other: string | null, 
 /**
- * In the share of runs won; `None` without `win`.
+ * In the share of won runs. `None` without `win`.
  */
 win: Difference | null, 
 /**
- * In the mean of `progress`; `None` without it.
+ * In the mean of `progress`. `None` without it.
  */
 progress: Difference | null, };
 
@@ -393,7 +388,7 @@ measure: string,
  */
 of: "outcome" | "metric", 
 /**
- * `number` or `boolean`; `win` is boolean.
+ * `number` or `boolean`. `win` is boolean.
  */
 type: "number" | "boolean", };
 
@@ -406,7 +401,7 @@ export type MetricMean = { metric: string,
  */
 type: "number" | "boolean", mean: number, 
 /**
- * The 95% interval; `None` with one run.
+ * The 95% interval. `None` with one run.
  */
 low: number | null, high: number | null, };
 
@@ -445,7 +440,7 @@ share: number, low: number, high: number, };
  */
 export type NodePolicy = { policy: string | null, 
 /**
- * The chance of getting here: of all runs.
+ * The chance of arrival here: of all runs.
  */
 here: Chance, 
 /**
@@ -458,7 +453,7 @@ follows: Follows | null, state: StateHere | null, };
  */
 export type OpenRequest = { 
 /**
- * From the start; empty for the start itself.
+ * From the start. It is empty for the start itself.
  */
 path: Array<PathStep>, };
 
@@ -497,7 +492,7 @@ gaps: Array<TreeGap>, };
  */
 export type OptionCount = { 
 /**
- * Its name, or that of the item; `None` for passing.
+ * Its name, or that of the item. `None` for a pass.
  */
 option: string | null, 
 /**
@@ -536,7 +531,7 @@ project: string | null, seed: number,
  */
 runs: number, campaign: number, 
 /**
- * The `progress` of the signals, if given; it is among the measures.
+ * The `progress` of the signals, if given. It is one of the measures.
  */
 progress: string | null, 
 /**
@@ -546,7 +541,7 @@ measures: Array<Measure>, policies: Array<OptionsPolicy>, };
 
 export type OtherPolicy = { runs: number, 
 /**
- * Of the node's runs; `None` if the policy has none there.
+ * Of the runs of the node. `None` if the policy has none there.
  */
 share: number | null, };
 
@@ -685,7 +680,7 @@ runs: number, campaign: number,
  */
 signals: Signals | null, 
 /**
- * Between each pair of policies; empty if there are none to give.
+ * Between each pair of policies. It is empty if there are none to give.
  */
 gaps: Array<Gap>, policies: Array<PolicyReport>, };
 
@@ -711,7 +706,7 @@ statuses: Array<StatusHere>, };
 
 export type StatusHere = { status: string, 
 /**
- * The share of runs holding it.
+ * The share of runs that hold it.
  */
 share: number, };
 
@@ -720,7 +715,7 @@ share: number, };
  */
 export type Summary = { count: number, mean: number | null, 
 /**
- * The 95% interval of the mean; `None` if only one player recorded any.
+ * The 95% interval of the mean. `None` if only one player has records.
  */
 low: number | null, high: number | null, 
 /**
@@ -732,8 +727,8 @@ sd: number | null, min: number | null, max: number | null, quantiles: Quantiles<
  */
 values: Array<ValueShare> | null, 
 /**
- * `None` if every policy has at most 50 different values here, if this one
- * recorded nothing, or if the numbers are too extreme for finite edges.
+ * `None` if every policy has at most 50 different values here, or if this one has no records.
+ * Also `None` if the numbers are too extreme for finite edges.
  */
 bins: Bins | null, };
 
@@ -747,8 +742,8 @@ export type TestedChoice = { node: string, runs: number, visits: number, open: n
  */
 tests: number, 
 /**
- * What the policy's own choice gives, over all tests, for each measure;
- * empty without tests.
+ * What the own choice of the policy gives, over all tests, for each measure. It is empty
+ * without tests.
  */
 own: Array<Mean>, options: Array<TestedOption>, };
 
@@ -757,7 +752,7 @@ own: Array<Mean>, options: Array<TestedOption>, };
  */
 export type TestedOption = { 
 /**
- * `None` for passing.
+ * `None` for a pass.
  */
 option: string | null, available: number, taken: number, 
 /**
@@ -769,7 +764,7 @@ tests: number,
  */
 own: number | null, 
 /**
- * For each measure; empty if it was never tested.
+ * For each measure. It is empty if no test had it.
  */
 results: Array<OptionResult>, };
 
@@ -785,17 +780,16 @@ export type TreeGap = { policy: string | null,
  */
 other: string | null, 
 /**
- * In the chance of getting here; `None` if neither has a run here.
+ * In the chance of arrival here. `None` if neither has a run here.
  */
 here: Difference | null, 
 /**
- * In the share of the node's runs won; `None` without `win`, or if either
- * has no runs here.
+ * In the share of won runs of the node. `None` without `win`, or if either has no runs here.
  */
 win: Difference | null, 
 /**
- * In the mean of `progress` over the node's runs; `None` likewise. Without
- * bounds if either has a single run here.
+ * In the mean of `progress` over the runs of the node. `None` likewise. It has no bounds if
+ * either has a single run here.
  */
 progress: Difference | null, };
 
@@ -863,7 +857,7 @@ count: number,
  */
 cut_off: number, 
 /**
- * The longest of them, cut off or not; 0 if there are none.
+ * The longest of them, cut or not. 0 if there are none.
  */
 longest: number, 
 /**
@@ -888,7 +882,6 @@ reached_share: number,
  */
 stopped: number, 
 /**
- * `stopped` of `reached`; `None`, as are `low` and `high`, if none
- * reached it.
+ * `stopped` of `reached`. It is `None`, as are `low` and `high`, if no run reached it.
  */
 share: number | null, low: number | null, high: number | null, };

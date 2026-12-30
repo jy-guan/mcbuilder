@@ -1,4 +1,4 @@
-//! Keeping web pages that the user visits away from the server.
+//! Keeps web pages that the user visits away from the server.
 
 use std::sync::Arc;
 

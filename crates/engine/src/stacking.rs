@@ -1,5 +1,4 @@
-//! The built-in stacking modules. They use nothing that a project's own modules
-//! cannot.
+//! The built-in stacking modules. They use nothing that the modules of a project cannot use.
 
 use crate::formula::Parameter;
 use crate::module::{Call, Cause, Input, Module, StackView, Use};

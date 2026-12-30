@@ -33,7 +33,7 @@ export interface Bar {
 }
 
 export interface Histogram {
-  /** Whether the values are binned; otherwise each bar is a single value. */
+  /** Whether the values are binned. Otherwise each bar is a single value. */
   binned: boolean;
   domain: [number, number];
   /** The largest share of any bar of any policy, those outside included. */
@@ -49,8 +49,8 @@ export interface Histogram {
 }
 
 /**
- * The distribution of one part under each policy, on shared axes; `null` if
- * there is nothing that can be drawn.
+ * The distribution of one part under each policy, on shared axes. It is `null` if there is nothing
+ * to draw.
  */
 export function histogram(parts: (Summary | undefined)[]): Histogram | null {
   const binned = parts.some((part) => part?.bins);
@@ -103,7 +103,7 @@ export function ticks(from: number, to: number, about: number): number[] {
   const found: number[] = [];
   const first = Math.ceil(from / nice);
   for (let k = first; k <= first + 2 * about + 2; k++) {
-    // Twelve digits drop what multiplying leaves over, as in 0.30000000000000004.
+    // Twelve digits drop what a multiplication leaves over, as in 0.30000000000000004.
     const tick = Number((k * nice).toPrecision(12));
     if (tick > to) break;
     if (tick >= from && tick !== found[found.length - 1]) found.push(tick);

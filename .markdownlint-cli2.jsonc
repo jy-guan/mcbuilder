@@ -1,0 +1,4 @@
+{
+  // Skip build output and installed packages.
+  "gitignore": true
+}

@@ -106,7 +106,7 @@ fn choice(count: usize) -> String {
     format!("  pick:\n    type: choice\n    options:\n{options}")
 }
 
-/// Policies `p0` and up, each always taking its own way.
+/// Policies `p0` and up, each with its own fixed way.
 fn choosers(count: usize) -> String {
     let policy = |i| {
         let scores: Vec<String> = (0..count)
@@ -299,7 +299,7 @@ fn a_broken_file_gives_no_errors_about_names_in_it() {
     assert!(!errors.iter().any(|e| e.contains("signals")), "{errors:#?}");
 }
 
-/// Two ways to lose, besides ending without an outcome.
+/// Two ways to lose, besides an end without an outcome.
 const LOSSES: [Step; 4] = [
     ("crash", 1.0, -1.0),
     ("win", 4.0, 2.0),
@@ -312,7 +312,7 @@ fn losses_are_all_runs_not_won_and_near_ones_are_within_near() {
     let model = scripted(&[&LOSSES]);
     let report = report(&model, &campaigns(1, 3, 4, 2));
     let losses = signals(&report, 0).losses.as_ref().unwrap();
-    // Margins -1, -5 and -3 for each of 3 players; -1 and -3 are near.
+    // Margins -1, -5 and -3 for each of 3 players. -1 and -3 are near.
     let margin = &losses.margin;
     assert_eq!(margin.count, 9);
     close(margin.mean.unwrap(), -3.0);
@@ -363,8 +363,8 @@ fn row(found: &WallRow, value: f64, reached: u64, stopped: u64, runs: u64, playe
     }
     let share = stopped as f64 / reached as f64;
     close(found.share.unwrap(), share);
-    // Every player alike, so a share between 0 and 1 is as good as that of
-    // independent runs; at the ends there are only the players to go on.
+    // All players are alike, so a share between 0 and 1 is as good as that of independent runs. At
+    // the ends, the only evidence is the players.
     let independent = match stopped {
         0 => players,
         s if s == reached => players,
@@ -626,8 +626,8 @@ fn tower_agrees_with_its_exact_chances() {
         let signals = signals(&found, index);
         let losses = signals.losses.as_ref().unwrap();
 
-        // Each quantile: no more than that share of the losses is below it,
-        // and no less is at or below it, give or take 4 standard errors.
+        // Each quantile: no more than that share of the losses is below it, and no less is at or
+        // below it. The margin is 4 standard errors.
         let q = losses.margin.quantiles;
         for (share, value) in [
             (0.05, q.p5),
@@ -731,8 +731,8 @@ fn coin() -> Model {
 #[test]
 fn waits_of_a_coin_are_geometric_however_short_the_campaigns() {
     let model = coin();
-    // The share of waits no longer than t is 1 - 0.7^t: 0.3, 0.51, 0.657,
-    // 0.76, ..., 0.942 at 8 and 0.96 at 9.
+    // The share of waits no longer than t is 1 - 0.7^t. It is 0.3, 0.51, 0.657 and 0.76 for t = 1
+    // to 4, 0.942 at 8 and 0.96 at 9.
     let expected = [
         (2, [Some(1), Some(1), None, None, None]),
         (3, [Some(1), Some(1), Some(2), None, None]),
@@ -752,8 +752,8 @@ fn waits_of_a_coin_are_geometric_however_short_the_campaigns() {
             2..=5 => assert_eq!(waits.longest, campaign - 1),
             _ => assert!((9..campaign).contains(&waits.longest), "{waits:?}"),
         }
-        // Every win but one in the last run begins a wait, and every player
-        // with a win has one that is cut off, unless the last run won.
+        // Every win except one in the last run begins a wait. Every player with a win has one wait
+        // that is cut off, unless the last run won.
         let with_run_after = 0.3 * (players * (campaign - 1)) as f64;
         assert!((waits.count as f64 / with_run_after - 1.0).abs() < 0.02);
         let never = 0.7f64.powi(campaign as i32);
@@ -789,8 +789,8 @@ fn leaving_out_the_waits_cut_off_would_make_them_look_short() {
         ended.extend(wins.windows(2).map(|w| w[1] - w[0]));
     }
     ended.sort_unstable();
-    // Short waits fit a campaign of 5 more often: the chances of waits of 1 to
-    // 4 are as 4, 3 x 0.7, 2 x 0.49 and 0.343.
+    // Short waits fit a campaign of 5 more often. The chances of waits of 1 to 4 are in the ratio
+    // 4, 3 x 0.7, 2 x 0.49 and 0.343.
     let at = |percent: usize| ended[(ended.len() * percent).div_ceil(100) - 1];
     assert_eq!([at(5), at(25), at(50), at(75), at(95)], [1, 1, 1, 2, 3]);
     let report = report(&model, &plan);
@@ -872,8 +872,8 @@ fn intervals_hold_the_truth_about_19_times_in_20() {
             covered[0] += holds(near_one.low, near_one.high, 3.0 / 7.0);
             let near_two = near(1).unwrap();
             covered[1] += holds(near_two.low, near_two.high, 0.25);
-            // Far losses stop at 1, of all runs; close ones at 2, of the 0.6
-            // or 0.4 that reach it.
+            // Far losses stop at 1, of all runs. Close ones stop at 2, of the 0.6 or 0.4 that reach
+            // it.
             let wall = signals(&report, 0).wall.as_ref().unwrap();
             covered[2] += holds(wall[0].low.unwrap(), wall[0].high.unwrap(), 0.4);
             covered[3] += holds(wall[1].low.unwrap(), wall[1].high.unwrap(), 0.5);

@@ -1,6 +1,5 @@
-//! How a project adds a rule that formulas cannot express: it writes a
-//! [`Module`], puts it in a [`Registry`] and builds its own program around
-//! `mcb`, as `main.rs` does.
+//! How a project adds a rule that formulas cannot express. It writes a [`Module`], puts it in a
+//! [`Registry`] and builds its own program around `mcb`, as `main.rs` does.
 
 use mcbuilder_engine::Registry;
 use mcbuilder_engine::formula::Parameter;
@@ -9,7 +8,7 @@ use mcbuilder_engine::module::{ChanceCall, Input, Module, Use};
 /// Rolls `dice` six-sided dice: `made` if the best is at least `target`, else
 /// `missed`.
 ///
-/// It gives the exact chances rather than rolling, so the project can be solved.
+/// It gives the exact chances and does not roll, so the solver can solve the project.
 struct BestDie;
 
 impl Module for BestDie {

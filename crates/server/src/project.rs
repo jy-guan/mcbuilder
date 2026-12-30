@@ -1,4 +1,4 @@
-//! Loading the project, as it is now.
+//! Loads the project, as it is now.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -7,7 +7,7 @@ use serde::Serialize;
 
 /// A project as its files were when they were read.
 pub(crate) struct Project {
-    /// Of the names and contents of the files that loading asked for.
+    /// Of the names and contents of the files that the load asked for.
     pub fingerprint: String,
     pub name: Option<String>,
     pub model: Result<Model, Vec<Error>>,

@@ -1,9 +1,9 @@
-//! Writing to the standard streams. A reader that goes away, such as `head`,
-//! must end the program quietly, where `println!` would panic.
+//! Writes to the standard streams. A reader that goes away, such as `head`, must end the program
+//! quietly, where `println!` would panic.
 
 use std::io::{self, Write};
 
-/// A line on standard output. Failing to write it is not reported.
+/// A line on standard output. It does not report a failure to write it.
 macro_rules! say {
     ($($arg:tt)*) => {{
         use std::io::Write as _;
@@ -21,8 +21,8 @@ macro_rules! complain {
 
 pub(crate) use {complain, say};
 
-/// Writes the result of a command; `false` if that failed for any reason but
-/// the reader having gone.
+/// Writes the result of a command. Returns `false` if that failed for any reason, unless the reader
+/// went away.
 pub(crate) fn print(text: &str) -> bool {
     let mut out = io::stdout().lock();
     match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {

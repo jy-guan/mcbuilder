@@ -548,7 +548,7 @@ fn a_draw_has_the_hand_calculated_chances() {
 
 #[test]
 fn a_draw_leaves_out_what_cannot_be_drawn() {
-    // Without weights every item weighs 1; `bag` holds `b`; `c` weighs 0.
+    // Without weights every item weighs 1. `bag` holds `b`, and `c` weighs 0.
     let nodes = "  a: { type: chance, draw: { from: items, count: 1, into: bag, \
                  weight: \"if(item.w == 2, 1, 0)\" }, next: b }
   b: { type: chance, draw: { from: items, count: 9, into: held, exclude: [bag], \
@@ -783,8 +783,8 @@ impl Module for Noted {
     }
 }
 
-/// An effect module `m` that notes twice around queuing an effect, and a
-/// chance module `c`. The number counts how often a note was written.
+/// An effect module `m` that writes a note before and after it queues an effect, and a chance
+/// module `c`. The number counts the written notes.
 fn noting(fail: bool) -> (Registry, Arc<AtomicUsize>) {
     let written = Arc::new(AtomicUsize::new(0));
     let count = written.clone();

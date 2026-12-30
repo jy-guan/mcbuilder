@@ -24,7 +24,7 @@ afterEach(cleanup);
 it('keeps the tooltip of a focused mark while the page scrolls', () => {
   const mark = screen.getByRole('img');
   act(() => mark.focus());
-  // Focusing a mark that is out of sight scrolls to it, after the tooltip is there.
+  // Focus on a mark that is out of sight scrolls to it, after the tooltip is there.
   fireEvent.scroll(window);
   expect(screen.getByRole('tooltip').textContent).toBe('about it');
   fireEvent.keyDown(window, { key: 'Escape' });

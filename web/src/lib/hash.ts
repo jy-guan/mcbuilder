@@ -5,13 +5,13 @@ export interface View {
   metric: string | null;
   /** A key made by `partKey`. */
   part: string;
-  /** The choice node looked at; `null` for the first. */
+  /** The viewed choice node. `null` for the first. */
   node: string | null;
-  /** What its options are compared by; `null` for the first. */
+  /** The measure for the comparison of its options. `null` for the first. */
   measure: string | null;
-  /** The policies chosen in the settings; `null` if the address does not say. */
+  /** The policies in the settings. `null` if the address does not say. */
   policies: string[] | null;
-  /** The graphs unfolded in the tree; `null` if the address does not say. */
+  /** The unfolded graphs in the tree. `null` if the address does not say. */
   unfold: string[] | null;
 }
 

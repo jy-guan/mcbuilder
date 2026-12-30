@@ -183,7 +183,7 @@ pub fn build(project: &Project) -> Model {
     Model::new(project, &Registry::default()).unwrap()
 }
 
-/// A project with these variables and graphs, starting in graph `main`.
+/// A project with these variables and graphs, which starts in graph `main`.
 pub fn project(limit: u32, variables: &str, graphs: &[&str]) -> Project {
     let files: Vec<String> = (0..graphs.len()).map(|i| format!("g{i}.yaml")).collect();
     let main = format!(
@@ -202,7 +202,7 @@ pub fn project(limit: u32, variables: &str, graphs: &[&str]) -> Project {
     loaded.into_project().unwrap()
 }
 
-/// A model of one graph, `main`, with these nodes; `entry` is `a`.
+/// A model of one graph, `main`, with these nodes. `entry` is `a`.
 pub fn model(variables: &str, nodes: &str) -> Model {
     build(&project(1000, variables, &[&main_graph(nodes)]))
 }
@@ -353,8 +353,7 @@ pub fn held<'a>(model: &'a Model, state: &'a State, collection: &str) -> Vec<&'a
     model.items(state, collection).unwrap().collect()
 }
 
-/// Asserts that simulating gives each end of the solution about as often as
-/// its chance says.
+/// Asserts that the simulation gives each end of the solution about as often as its chance says.
 #[track_caller]
 pub fn agrees(model: &Model, policy: Option<PolicyId>, solution: &Solution) {
     let runs = 100_000;
@@ -480,9 +479,8 @@ pub fn leaves(tree: &Tree) -> Vec<(Vec<TreeStep>, Vec<u64>)> {
     leaves
 }
 
-/// Asserts that the leaves of a tree hold, at each `end` node, exactly the runs
-/// of a report with the same seed, and that the root says of what follows what
-/// the report does.
+/// Asserts that the leaves of a tree hold, at each `end` node, exactly the runs of a report with
+/// the same seed. The root must also say of what follows what the report does.
 #[track_caller]
 pub fn ends_add_up(model: &Arc<Model>, runs: u64, unfold: &[&str]) {
     let policies = all_policies(model);

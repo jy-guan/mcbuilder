@@ -49,7 +49,7 @@ function Part({
   );
 }
 
-/** What says whether the game is enticing. */
+/** The signals that show how close and how varied the results are. */
 export function Signals({ report }: { report: Report }) {
   const names = report.signals;
   return (

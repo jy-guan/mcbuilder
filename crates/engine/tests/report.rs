@@ -16,9 +16,8 @@ use mcbuilder_engine::{Registry, load};
 
 use crate::common::{Tower, build, close, coinflip, example, near, plan};
 
-/// A project held in memory. `files` adds to and replaces the defaults: a
-/// `project.yaml` with the events `tick`, one graph `main` entered at `a`, and
-/// empty files of each other kind.
+/// A project held in memory. `files` adds to and replaces the defaults. These are a `project.yaml`
+/// with the events `tick`, one graph `main` with entry `a`, and empty files of each other kind.
 fn small(files: &[(&str, &str)]) -> Model {
     let mut all: BTreeMap<String, String> = BTreeMap::new();
     let main = "version: 1
@@ -203,8 +202,8 @@ fn recording_does_not_change_the_rolls() {
     }
 }
 
-/// Each run adds to `total`, which lasts a campaign, and to `x`, which does
-/// not; keeps one more item in `kept`; and gains one stack.
+/// Each run adds to `total`, which lasts a campaign, and to `x`, which does not. It also keeps one
+/// more item in `kept`, and gains one stack.
 fn keeping() -> Model {
     small(&[
         (
@@ -470,9 +469,8 @@ fn fifth() -> Model {
 
 #[test]
 fn runs_until_the_first_follow_the_geometric_distribution() {
-    // The chance of a win within k runs is 1 - 0.8^k: 0.2, 0.36, 0.488, 0.59,
-    // ..., 0.738 at 6, 0.79 at 7, ..., 0.893 at 10, ..., 0.945 at 13 and
-    // 0.956 at 14.
+    // The chance of a win within k runs is 1 - 0.8^k. Some values: 0.2, 0.36, 0.488 and 0.59 at k =
+    // 1 to 4, and 0.738 at 6. It is 0.79 at 7, 0.893 at 10, 0.945 at 13 and 0.956 at 14.
     let model = fifth();
     let long = report(&model, &campaigns(1, 20_000, 16, 4));
     let first = &long.policies[0].first[0];
@@ -500,8 +498,8 @@ fn runs_until_the_first_follow_the_geometric_distribution() {
     );
 }
 
-/// A player's first run decides how good they are: they then win 1 run in 5,
-/// or 4 in 5, so half of all runs are won and a player's runs are alike.
+/// The first run of a player decides how good they are. After it, they win 1 run in 5, or 4 in 5.
+/// So half of all runs are wins, and the runs of one player are alike.
 fn skilled() -> Model {
     small(&[
         (
@@ -545,8 +543,7 @@ fn intervals_allow_for_runs_of_one_player_being_alike() {
         let policy = &report.policies[0];
         let win = &policy.outcomes[0];
         shares += u32::from(win.low <= 0.5 && 0.5 <= win.high);
-        // Independent runs would give a half width of 0.031; these players
-        // give about 0.066.
+        // Independent runs would give a half width of 0.031. These players give about 0.066.
         assert!(win.high - win.low > 0.09, "{win:?}");
         // `skill` is 1 or 4, equally often.
         let skill = &policy.metrics[1].all;
@@ -962,7 +959,7 @@ fn replayed(trace: &Trace) -> (BTreeMap<String, Value>, Held) {
     (variables, collections)
 }
 
-/// Asserts that following a trace gave what a collection holds.
+/// Asserts that a trace, followed step by step, gives what a collection holds.
 #[track_caller]
 fn followed(model: &Model, state: &State, collection: &str, held: &[(String, Counters)]) {
     let names = model.items(state, collection).unwrap();

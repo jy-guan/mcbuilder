@@ -9,8 +9,8 @@ pub(super) const Z: f64 = 1.959963984540054;
 /// Above this many different values, a [`Dist`] groups them.
 const EXACT: usize = 1024;
 
-/// The bits dropped from a value's key when grouping: all but the sign, the
-/// exponent and 7 bits of the mantissa.
+/// The bits that a group drops from the key of a value: all but the sign, the exponent and 7 bits
+/// of the mantissa.
 const DROPPED: u32 = 45;
 
 /// The weight, mean, spread and range of weighted values (Welford), which can
@@ -115,9 +115,9 @@ impl Clusters {
         self.players as u64
     }
 
-    /// The variance of the ratio `sum y / sum n` over `players` players, those
-    /// not added having 0 for both. One player's recordings say nothing about
-    /// how players differ, however many recorded nothing.
+    /// The variance of the ratio `sum y / sum n` over `players` players. Players who were not added
+    /// have 0 for both. The records of one player say nothing about how players differ, for any
+    /// number of players without records.
     pub fn variance(&self, players: f64) -> Option<f64> {
         let total = self.n * self.players;
         if self.players < 2.0 || total == 0.0 {
@@ -188,8 +188,8 @@ pub(super) fn standard_error(sum: f64, squares: f64, n: u64) -> Option<f64> {
     (n > 1).then(|| (spread / (count - 1.0)).sqrt())
 }
 
-/// The value that a standard normal variable is below with chance `p`, between
-/// 0 and 1, by Acklam's approximation, which is within 2 parts in a billion.
+/// The value below which a standard normal variable is with chance `p`, between 0 and 1. This is
+/// the approximation by Acklam, which is within 2 parts in a billion.
 pub(super) fn normal_quantile(p: f64) -> f64 {
     const A: [f64; 6] = [
         -3.969683028665376e+01,
@@ -221,7 +221,7 @@ pub(super) fn normal_quantile(p: f64) -> f64 {
         3.754408661907416e+00,
     ];
     let horner = |x: f64, of: &[f64]| of.iter().fold(0.0, |sum, &term| sum * x + term);
-    // The lower tail; the upper one mirrors it.
+    // The lower tail. The upper one mirrors it.
     let tail = |p: f64| {
         let q = (-2.0 * p.ln()).sqrt();
         horner(q, &C) / (horner(q, &D) * q + 1.0)
@@ -249,9 +249,9 @@ pub(super) fn wilson(p: f64, n: f64) -> (f64, f64) {
     (low, high)
 }
 
-/// The number of independent runs that would tell as much about a share as
-/// `runs` runs made by `players` players, given what each player saw: `seen`
-/// holds the number of runs with it of each player who saw any.
+/// The number of independent runs that would tell as much about a share as `runs` runs by `players`
+/// players. It depends on what each player saw. `seen` holds the number of runs with it for each
+/// player who saw any.
 pub(super) fn effective(p: f64, runs: f64, players: f64, seen: &Moments) -> f64 {
     if p == 0.0 || p == 1.0 || players < 2.0 {
         return players;
@@ -282,14 +282,13 @@ fn flip(bits: i64) -> i64 {
     bits ^ (((bits >> 63) as u64) >> 1) as i64
 }
 
-/// The weight of each value, or of each narrow range of values once there are
-/// too many. What it holds does not depend on the order of adding.
+/// The weight of each value, or of each narrow range of values when there are too many. Its
+/// contents do not depend on the order of the additions.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Dist {
     weights: BTreeMap<i64, f64>,
     grouped: bool,
-    /// Whether a value that is not whole has been grouped. Until grouping, the
-    /// keys tell.
+    /// Whether a value that is not whole is in a group. Before that, the keys tell.
     fraction: bool,
 }
 
@@ -342,10 +341,9 @@ impl Dist {
         }
     }
 
-    /// The range that the values of each key are spread over, and their weight;
-    /// a value known exactly is a range of no length. `ends` is the smallest
-    /// and largest value. Whole numbers each cover the 1 that begins at them, so
-    /// that bins of whole width get a share for each number they can hold.
+    /// The range over which the values of each key spread, and their weight. An exact value is a
+    /// range of no length. `ends` is the smallest and largest value. Each whole number covers the 1
+    /// that begins at it. So bins of whole width get a share for each number that they can hold.
     pub fn spans(&self, (min, max): (f64, f64)) -> impl Iterator<Item = (f64, f64, f64)> {
         let whole = self.grouped && self.whole();
         self.weights.iter().map(move |(&key, &weight)| {
@@ -469,9 +467,9 @@ mod tests {
 
     #[test]
     fn ratio_estimate_of_a_small_example() {
-        // Three of four players recorded: sums 3, 6, 6 of 1, 2, 3 values.
-        // The ratio is 15/6 = 2.5, the residuals 0.5, 1, -1.5, 0, their
-        // squares add to 3.5, so the variance is 4/3 * 3.5 / 36.
+        // Three of four players have records: sums 3, 6, 6 of 1, 2, 3 values. The ratio is 15/6 =
+        // 2.5 and the residuals are 0.5, 1, -1.5, 0. Their squares add to 3.5, so the variance is
+        // 4/3 * 3.5 / 36.
         let players = [(3.0, 1.0), (6.0, 2.0), (6.0, 3.0)];
         let mut whole = Clusters::default();
         players.iter().for_each(|&(y, n)| whole.push(y, n));
@@ -540,15 +538,15 @@ mod tests {
 
     #[test]
     fn effective_runs() {
-        // 10 players of 4 runs, 5 seeing it every time: all their runs agree,
-        // so there is as much to go on as there are players, about.
+        // 10 players of 4 runs, 5 of whom see it every time. All runs of a player agree, so there
+        // is about as much evidence as there are players.
         let mut seen = Moments::default();
         (0..5).for_each(|_| seen.push(4.0, 1.0));
-        // Variance 10/9 * (10 * 4) / 40^2 = 1/36 against 0.25/40 = 1/160 for
-        // independent runs: worth 9 runs, but never fewer than the players.
+        // Variance 10/9 * (10 * 4) / 40^2 = 1/36, against 0.25/40 = 1/160 for independent runs. So
+        // the runs are worth 9, but never fewer than the players.
         assert_eq!(effective(0.5, 40.0, 10.0, &seen), 10.0);
-        // Half see it in 3 runs, half in 1: variance 10/9 * 10 / 40^2 = 1/144,
-        // so the 40 runs are worth 40 * 144/160 = 36.
+        // Half of them see it in 3 runs, half in 1. The variance is 10/9 * 10 / 40^2 = 1/144, so
+        // the 40 runs are worth 40 * 144/160 = 36.
         let mut mixed = Moments::default();
         (0..10).for_each(|i| mixed.push(f64::from(1 + 2 * (i % 2)), 1.0));
         near(effective(0.5, 40.0, 10.0, &mixed), 36.0, 1e-12);
@@ -576,7 +574,7 @@ mod tests {
     fn quantiles_of_a_few_values() {
         let range = (1.0, 20.0);
         let twenty = dist((1..=20).map(f64::from));
-        // 5% of 20 is exactly one value; 0.05 * 20 rounds above 1.
+        // 5% of 20 is exactly one value, but 0.05 * 20 rounds above 1.
         assert_eq!(at(&twenty, 5.0, 20.0, range), 1.0);
         assert_eq!(at(&twenty, 25.0, 20.0, range), 5.0);
         assert_eq!(at(&twenty, 50.0, 20.0, range), 10.0);

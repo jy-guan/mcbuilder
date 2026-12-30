@@ -246,7 +246,7 @@ impl<'g> Run<'g> {
         Ok(values)
     }
 
-    /// [`Run::arguments`] into a buffer, replacing what it held.
+    /// Writes [`Run::arguments`] into a buffer, in place of what it held.
     fn evaluate(
         &self,
         call: &CompiledCall,
@@ -308,13 +308,13 @@ impl<'g> Run<'g> {
         Ok(())
     }
 
-    /// Lets a module weigh the outcomes of the node being run, filling
-    /// `weights`, and returns their total.
+    /// Lets a module weigh the outcomes of the current node. It fills `weights`, and returns their
+    /// total.
     #[inline(never)]
     pub(super) fn weigh_by_module(&mut self, chance: &ModuleChance) -> Result<f64, Error> {
         let rule = &chance.rule;
-        // A kept buffer: allocating one each time slowed ten threads by half.
-        // It is lost if something fails, which ends the run.
+        // A buffer that stays. A new buffer each time made ten threads half as fast. It is lost if
+        // something fails, which ends the run.
         let mut values = std::mem::take(&mut self.values);
         self.evaluate(rule, None, &mut values)?;
         self.weights.clear();
@@ -411,7 +411,7 @@ fn failed(rule: &CompiledCall, message: impl std::fmt::Display) -> Error {
     problem(&rule.origin, format!("module '{}': {message}", rule.name))
 }
 
-/// Resolving the effects that modules queue. The errors say what is wrong.
+/// Resolves the effects that modules queue. The errors say what is wrong.
 impl Model {
     fn variable_named(&self, name: &str) -> Result<(usize, &Kind), String> {
         let found = self.variables.get_full(name);

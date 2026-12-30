@@ -10,7 +10,7 @@ use super::run::{Run, pick};
 use super::{Action, ChoiceNode, Model, NodeId, Policy, PolicyId, Scores, Snapshot};
 use crate::error::Error;
 
-/// What the streams of a choice node that are not for playing are for.
+/// The purposes of the streams of a choice node other than play.
 const MOMENT: &str = "options: which visit is tested";
 const CONTINUATION: &str = "options: what follows the moment";
 const OWN: &str = "options: the choice of a random policy";
@@ -23,8 +23,7 @@ struct Kept {
     open: u32,
     /// Decides which of them is kept.
     rolls: Option<Stream>,
-    /// The run just before that visit; it stays from earlier runs, to be
-    /// written over.
+    /// The run just before that visit. It stays from earlier runs, and the next one overwrites it.
     snapshot: Option<Snapshot>,
 }
 
@@ -118,10 +117,10 @@ impl<'g> Moments<'g> {
     /// Takes the option at `place` of the moment at choice node `index`, and
     /// lets the policy finish the run, which is returned.
     ///
-    /// What follows is the same for every option of the moment, and has nothing
-    /// to do with what followed in the run that the moment came from. That run
-    /// decided which of its visits was picked: one that goes well has more to
-    /// pick from. So its own random numbers would make every average wrong.
+    /// The continuation is the same for every option of the moment. It has nothing to do with what
+    /// followed in the run that had the moment. That run decided which of its visits to pick: a run
+    /// that goes well has more to pick from. So its own random numbers would make every average
+    /// wrong.
     pub fn take(&mut self, index: usize, place: usize) -> Result<&Run<'g>, Error> {
         self.resume(index);
         self.trial.take_at(place)?;
@@ -157,9 +156,9 @@ impl<'g> Moments<'g> {
 }
 
 impl<'g> Run<'g> {
-    /// Whether the choice node the run is at offers at least two different
-    /// options. It changes nothing of the run. A node that cannot be worked
-    /// out is not open: running it will say why.
+    /// Whether the current choice node of the run offers at least two different options. It changes
+    /// nothing of the run. A node with an error in this step is not open: the run of it will say
+    /// why.
     fn is_open(&mut self, id: NodeId) -> bool {
         let model = self.model;
         let total = match &model.nodes[id.0].action {
@@ -231,8 +230,8 @@ impl<'g> Run<'g> {
                         let own = options.iter().position(|option| option.1 == best);
                         Some(own.unwrap_or(options.len()))
                     }
-                    // Each copy and passing are as likely as each other: a
-                    // copy of each item first, then an item by its copies.
+                    // Each copy and a pass are as likely as each other: a copy of each item first,
+                    // then an item by its copies.
                     _ => {
                         let mut weights = Vec::with_capacity(items.len() + 1);
                         for of_item in &items {
@@ -257,8 +256,8 @@ impl<'g> Run<'g> {
         })
     }
 
-    /// Runs the choice node the run is at, taking the option at `place`
-    /// whatever the policy would do. Nothing has been rolled for the visit.
+    /// Runs the current choice node of the run with the option at `place`, for any policy. The
+    /// visit has no roll yet.
     fn take_at(&mut self, place: usize) -> Result<(), Error> {
         let model = self.model;
         let id = self.snapshot.node;

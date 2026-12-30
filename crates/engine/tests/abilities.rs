@@ -1,5 +1,5 @@
-//! Items with abilities, the items a collection starts with, moving items, and
-//! drawing from a collection.
+//! Items with abilities, the items at the start of a collection, moves of items, and draws from a
+//! collection.
 
 mod common;
 
@@ -53,7 +53,7 @@ fn scored(pick: &str) -> String {
     )
 }
 
-/// The chance of ending with exactly these in a collection.
+/// The chance of an end with exactly these in a collection.
 fn chance(model: &Model, solution: &Solution, collection: &str, items: &[&str]) -> f64 {
     solution.chance(|end| held(model, &end.state, collection) == items)
 }
@@ -132,7 +132,7 @@ d: { attrs: { w: 1 }, abilities: { play: { if: \"energy > 5\", do: [] } } }
     }
     .build();
     let solution = random(&model);
-    // Only `a` and passing.
+    // Only `a` and a pass.
     close(
         solution.chance(|end| number(&model, &end.state, "x") == 1.0),
         0.5,

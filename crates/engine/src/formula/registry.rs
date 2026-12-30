@@ -62,10 +62,9 @@ pub(super) struct Registered {
     pub uses: Vec<Use>,
 }
 
-/// The Rust code a project may use: functions that its formulas call, besides
-/// the built-in ones, and [modules](crate::module). The default one holds the
-/// built-in modules: `separate` and `together` for stacking, and `table` and
-/// `spatial` for chance nodes.
+/// The Rust code that a project may use: functions for its formulas, besides the built-in ones, and
+/// [modules](crate::module). The default one holds the built-in modules. These are `separate` and
+/// `together` for stacking, and `table` and `spatial` for chance nodes.
 ///
 /// A function must be pure: the same arguments always give the same result,
 /// and it uses no randomness, so that runs can be reproduced. Rules that need
@@ -93,15 +92,14 @@ impl Default for Registry {
 impl Registry {
     /// Adds a function that formulas call as `name(...)`.
     ///
-    /// The result of each call is checked: an error, a result of the wrong
-    /// type, a text not listed in `returns` or a number that is not finite
-    /// makes the formula fail.
+    /// The engine checks the result of each call. The formula fails on an error or a result of the
+    /// wrong type. It also fails on a text that `returns` does not list, or a number that is not
+    /// finite.
     ///
     /// # Panics
     ///
-    /// These are mistakes in the program rather than in a project: `name` is
-    /// not a valid name, belongs to formulas or is already registered, or
-    /// `returns` lists no texts.
+    /// These are mistakes in the program, not in a project. `name` is not a valid name, belongs to
+    /// formulas or is already registered, or `returns` lists no texts.
     pub fn register(
         &mut self,
         name: &str,
@@ -133,10 +131,9 @@ impl Registry {
     ///
     /// # Panics
     ///
-    /// `name` is not a valid name, belongs to formulas or is already
-    /// registered, or the module's inputs, or the fields within them, have a
-    /// bad or repeated name. Also if they take names of outcomes and it has a
-    /// use other than [`Use::Chance`].
+    /// `name` is not a valid name, belongs to formulas or is already registered. Or an input of the
+    /// module, or a field within one, has a bad or repeated name. Or the inputs take names of
+    /// outcomes and the module has a use other than [`Use::Chance`].
     pub fn register_module(&mut self, name: &str, module: impl Module + 'static) {
         self.check_new(name, "module");
         let inputs = module.inputs();

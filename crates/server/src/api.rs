@@ -380,7 +380,7 @@ async fn cancel(
 #[serde(deny_unknown_fields)]
 #[cfg_attr(any(test, feature = "ts"), derive(ts_rs::TS))]
 pub(crate) struct OpenRequest {
-    /// From the start; empty for the start itself.
+    /// From the start. It is empty for the start itself.
     path: Vec<PathStep>,
 }
 
@@ -422,7 +422,7 @@ async fn open(
         })
         .collect();
     let turn = Arc::clone(&app.opening).lock_owned().await;
-    // Taken only now, so that those waiting do not hold on to an old tree.
+    // The code takes it only now, so that requests in the queue do not hold on to an old tree.
     let tree = app.jobs.tree(job.id()).ok_or_else(|| {
         let message = "this tree is no longer kept; make it again";
         Refused::new(StatusCode::GONE, message)

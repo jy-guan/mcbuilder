@@ -21,7 +21,7 @@ pub(crate) fn load_project(registry: &Registry, folder: &Path) -> Loaded {
 
 fn read_file(folder: &Path, file: &str) -> Result<String, String> {
     let path = folder.join(file);
-    // Reading a pipe or device could block for ever.
+    // A read of a pipe or device could block for ever.
     let metadata = fs::metadata(&path).map_err(|e| e.to_string())?;
     if !metadata.is_file() {
         return Err("not a file".to_string());
@@ -37,9 +37,8 @@ pub(crate) fn serve(
     port: u16,
     threads: Option<NonZeroUsize>,
 ) -> bool {
-    // Its contents may be wrong, as they are shown until they are fixed.
-    // A folder with only the old main file is served, so that loading can say
-    // to rename it.
+    // Its contents may be wrong, because the app shows them until you fix them. A folder with only
+    // the old main file also gets a server, so that the load can say to rename the file.
     let main = |file| folder.join(file).is_file();
     if !main("project.yaml") && !main("game.yaml") {
         let folder = folder.display();
@@ -49,7 +48,7 @@ pub(crate) fn serve(
     let read = move |file: &str| read_file(&folder, file);
     let listening = |address| {
         let line = format!("Listening on http://{address}\n");
-        // Whoever started it may be waiting to read this.
+        // The process that started it may wait to read this.
         print(&line);
     };
     let served = mcbuilder_server::serve(registry, read, port, threads_or_all(threads), listening);
@@ -68,9 +67,9 @@ pub(crate) fn threads_or_all(threads: Option<NonZeroUsize>) -> NonZeroUsize {
 
 /// Returns whether the command succeeded, as [`schema`] does.
 ///
-/// Schemas that already exist are refreshed even if the project is invalid, so
-/// that one mistake does not leave the editor rejecting newly added names.
-/// Nothing is created, which keeps this command safe to run in CI.
+/// A project with errors still gets new versions of its current schemas. So one mistake does not
+/// leave the editor to reject newly added names. This creates nothing, which keeps this command
+/// safe to run in CI.
 pub(crate) fn validate(registry: &Registry, folder: &Path) -> bool {
     let loaded = load_project(registry, folder);
     let schemas = loaded.schemas();

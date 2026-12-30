@@ -20,11 +20,11 @@ use crate::runtime::{
 /// runs with and without items all counted.
 const CHUNK: u64 = 1024;
 
-/// How many standard errors above the smallest combo kept a pair's own has to
-/// be for screening to keep it with a chance of about 90%.
+/// The screen keeps a pair with a chance of about 90% if its own combo is this far above the
+/// smallest kept one. The unit is the standard error.
 const Z_90: f64 = 1.2815515655446004;
 
-/// What `combos` does besides playing the runs of its plan.
+/// What `combos` does besides the runs of its plan.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ComboSettings {
     /// Runs with which every pair is tried first.
@@ -44,7 +44,7 @@ pub struct CombosReport {
     pub seed: u64,
     /// Runs of each policy with which the reported pairs are measured.
     pub runs: u64,
-    /// Runs with which every pair was tried first; 0 without screening.
+    /// Runs for the first try of every pair. 0 without a screen.
     pub screen: u64,
     pub top: u64,
     pub measure: Measure,
@@ -64,26 +64,23 @@ pub struct CombosReport {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct CombosPolicy {
     pub policy: Option<String>,
-    /// Runs that got the items, when measuring.
+    /// Runs that got the items, in the measure stage.
     pub granted: u64,
-    /// The measure in those runs with neither item; `None` if there were none.
+    /// The measure in those runs with neither item. `None` if there were none.
     pub normal: Option<Mean>,
-    /// `None` without screening, or if no pair left out made a difference in
-    /// it.
+    /// `None` without a screen, or if no pair that it left out made a difference in it.
     pub could_miss: Option<CouldMiss>,
-    /// The highest combo first; empty if no run got the items in screening.
+    /// The highest combo first. It is empty if no run got the items in the screen.
     pub pairs: Vec<Combo>,
 }
 
-/// The smallest combos that screening would probably have kept: weaker ones
-/// may be missing from the pairs.
+/// The smallest combos that the screen would probably keep. The pairs may lack weaker ones.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct CouldMiss {
     /// The smallest above 0.
     pub above: f64,
-    /// The smallest below 0; `None` if `top` is 1, which keeps none of the
-    /// lowest.
+    /// The smallest below 0. It is `None` if `top` is 1, which keeps none of the lowest.
     pub below: Option<f64>,
 }
 
@@ -93,8 +90,7 @@ pub struct CouldMiss {
 pub struct Combo {
     /// In file order.
     pub items: [String; 2],
-    /// `both - A - B + neither`; `None`, as are `both` and `alone`, if no run
-    /// got the items.
+    /// `both - A - B + neither`. It is `None`, as are `both` and `alone`, if no run got the items.
     pub combo: Option<Difference>,
     /// From a run with neither.
     pub both: Option<Difference>,
@@ -121,7 +117,7 @@ pub struct ComboRunError {
     /// The policy's name.
     pub name: Option<String>,
     pub run: u64,
-    /// The seed of the run, which is not the one asked for in screening.
+    /// The seed of the run, which differs from the requested one in the screen.
     pub seed: u64,
     pub screening: bool,
     /// The items it was given: none, one or two.
@@ -425,8 +421,8 @@ fn pairs_of(items: u64) -> u64 {
     items * items.saturating_sub(1) / 2
 }
 
-/// The runs that each stage is planned to play from each of its runs: every arm
-/// in screening, if there is one, and at most those of `top` pairs afterwards.
+/// The planned number of runs for each stage, from each of its runs. The screen has every arm, if
+/// there is a screen. The later stage has at most those of `top` pairs.
 fn planned(items: u64, top: u64) -> (u64, u64) {
     let pairs = pairs_of(items);
     let kept = top.min(pairs);
@@ -644,14 +640,14 @@ impl Model {
                 }
             })
             .collect();
-        // The highest first; the sort keeps file order among ties.
+        // The highest first. The sort keeps file order among ties.
         let combo = |pair: &Combo| pair.combo.as_ref().map_or(0.0, |c| c.difference);
         pairs.sort_by(|a, b| combo(b).total_cmp(&combo(a)));
         let normal = some.then(|| {
             let (found, n) = (tally.neither, granted as f64);
             let mean = if boolean {
-                // The share of runs, as `run` works it out, which a running
-                // mean only comes close to.
+                // The share of runs, as `run` calculates it. A mean that updates run by run only
+                // comes close to it.
                 (found.mean * n).round() / n
             } else {
                 found.mean

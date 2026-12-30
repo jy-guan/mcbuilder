@@ -260,8 +260,8 @@ fn a_combo_as_large_as_could_miss_is_kept_about_nine_times_in_ten() {
     }
 }
 
-/// Six items any one of which wins 0.3 more, and two no more, so each pair of
-/// the six has a combo of -0.3; `p` and `q` together win 0.1 more.
+/// Each one of six items alone adds 0.3 to the chance of a win, and two add no more. So each pair
+/// of the six has a combo of -0.3. `p` and `q` together add 0.1 more.
 fn overlapping() -> Project {
     let mut items = "p: { tags: [p] }\nq: { tags: [q] }\n".to_string();
     for strong in 0..6 {
@@ -371,7 +371,7 @@ fn intervals_of_a_win_that_never_happens_are_not_empty() {
     let normal = found.normal.as_ref().unwrap();
     assert_eq!(normal.mean, 0.0);
     assert!(normal.high.unwrap() > 0.0);
-    // Three pairs, so no screening.
+    // Three pairs, so no screen.
     assert_eq!((report.screen, found.could_miss), (0, None));
     for pair in &found.pairs {
         for found in [&pair.combo, &pair.both] {
@@ -380,7 +380,7 @@ fn intervals_of_a_win_that_never_happens_are_not_empty() {
             assert!(found.low.unwrap() < 0.0 && found.high.unwrap() > 0.0);
         }
     }
-    // Screening cannot say what it could have missed either.
+    // A screen cannot say what it could have missed either.
     let report = combos(&model, 1, 200, 10, 1);
     assert_eq!(report.policies[0].could_miss, None);
 }
@@ -506,7 +506,7 @@ fn a_run_that_never_gets_there_counts_only_for_what_is_held() {
     };
     for project in [full, never] {
         let model = project.build();
-        // Without screening every pair is listed; with it, none.
+        // Without a screen, the report lists every pair. With it, none.
         let report = combos(&model, 1, 10, 10, 10);
         let found = &report.policies[0];
         assert_eq!((found.granted, &found.normal), (0, &None));
@@ -671,7 +671,7 @@ fn a_traced_run_is_given_what_fits() {
         };
         (trace.steps.iter().position(grant), trace.ungiven)
     };
-    // The second visit of the shop is where two first fit; one item waits too.
+    // Two items first fit at the second visit of the shop. One item waits too.
     let second = given(&["a", "b"]).0.unwrap();
     assert_eq!(given(&["a"]).0, Some(second));
     assert!(second > 2, "{second}");
@@ -835,7 +835,7 @@ fn progress_ends_at_the_work_and_it_can_be_stopped() {
     }
     .build();
     for (model, top, work) in [
-        // 5 items: 16 runs in screening, then at most 1 + min(5, 4) + 2.
+        // 5 items: 16 runs in the screen, then at most 1 + min(5, 4) + 2.
         (&model, 2, 100 * 16 + 500 * 7),
         (&model, 10, 500 * 16),
         // 3 items: 7, then 1 + 2 + 1.
@@ -883,7 +883,7 @@ fn a_failed_run_says_what_it_was_given_and_how_to_see_it() {
         ("2 - count(owned, 'b') - count(owned, 'c')", &["b", "c"]),
     ] {
         let model = failing(formula).build();
-        // With screening, whose seed is another, and without.
+        // With a screen, which has another seed, and without one.
         for top in [1, 10] {
             let fail = |threads| {
                 let plan = plan(None, 2, 5000, threads);

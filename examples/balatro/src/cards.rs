@@ -1,6 +1,6 @@
-//! Poker with a set of cards as a mask: bit `suit * 13 + rank`, with ranks
-//! from 0 for a 2 to 12 for an ace, and suits in the order spades, hearts,
-//! clubs, diamonds. Nothing here allocates, except to show cards.
+//! Poker with a set of cards as a mask. The bit of a card is `suit * 13 + rank`. Ranks go from 0
+//! for a 2 to 12 for an ace, and suits are spades, hearts, clubs and diamonds. Nothing here
+//! allocates, except to show cards.
 
 /// All 52 cards.
 pub const DECK: u64 = (1 << 52) - 1;
@@ -171,7 +171,7 @@ pub fn aces(set: u64) -> u32 {
     (set & (RANK0 << ACE)).count_ones()
 }
 
-/// The highest hand that 1 to 5 of these cards make; `None` without any.
+/// The highest hand that 1 to 5 of these cards make. `None` without any.
 pub fn best(held: u64) -> Option<Hand> {
     if held == 0 {
         return None;
@@ -183,8 +183,7 @@ pub fn best(held: u64) -> Option<Hand> {
     let three = a & b & (c | d) | c & d & (a | b);
     let four = a & b & c & d;
 
-    // The highest straight flush, and the flush worth most; the earliest suit
-    // wins a tie.
+    // The highest straight flush, and the flush worth most. The earliest suit wins a tie.
     let mut run: Option<(usize, u64)> = None;
     let mut flush: Option<(u32, u64)> = None;
     for (s, held) in [a, b, c, d].into_iter().enumerate() {
@@ -239,8 +238,7 @@ pub fn best(held: u64) -> Option<Hand> {
     Some(Hand::new(Kind::HighCard, take(held, top(any), 1)))
 }
 
-/// The best hand, and the lowest other cards played along with it to make five
-/// played; they do not score.
+/// The best hand, and the lowest other cards that go with it to make five. These do not score.
 pub fn play(held: u64) -> Option<(Hand, u64)> {
     let hand = best(held)?;
     let room = 5 - hand.scoring.count_ones();
@@ -254,7 +252,7 @@ pub fn kept(held: u64, aim: Aim) -> u64 {
     }
     match aim {
         Aim::Kind => {
-            // The two largest groups of equal ranks; the higher rank wins a tie.
+            // The two largest groups of equal ranks. The higher rank wins a tie.
             let (mut first, mut second) = ((1, 0), (1, 0));
             for rank in (0..13).rev() {
                 let group = ((held & (RANK0 << rank)).count_ones(), rank);

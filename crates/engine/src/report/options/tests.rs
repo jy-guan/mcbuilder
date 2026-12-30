@@ -18,8 +18,8 @@ fn tower() -> Model {
     Model::new(&loaded.into_project().unwrap(), &registry).unwrap()
 }
 
-/// The exact chance of winning from a position, the mean floor reached, and the
-/// variances of one continuation's.
+/// The exact chance of a win from a position, the mean floor, and the variances of one
+/// continuation.
 fn exact(model: &Model, from: Snapshot) -> [f64; 4] {
     let solution = model.solve(from, 100_000_000).unwrap();
     assert_eq!(solution.unfinished, 0.0);
@@ -86,8 +86,8 @@ fn tower_options_are_worth_what_the_exact_solver_says() {
         assert_eq!(&measures[..2], ["win", "floor_reached"]);
         let choices = &report.policies[0].choices;
 
-        // The moments first, and the positions after their options, so that the
-        // solving, which takes longest, can be shared between threads.
+        // The moments come first, then the positions after their options, so that several threads
+        // can share the solve, which takes longest.
         let mut moments = Moments::new(&model, policy, seed);
         let mut positions = HashMap::new();
         let mut tests = Vec::new();

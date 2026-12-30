@@ -12,9 +12,8 @@ use super::run::Run;
 use super::{Model, PolicyId};
 use crate::error::Error;
 
-/// About as many runs as are folded together by one thread. It must not depend
-/// on the number of threads, since it decides the order in which floating-point
-/// sums are added.
+/// About as many runs as one thread folds together. It must not depend on the number of threads,
+/// because it decides the order of the floating-point sums.
 const CHUNK: u64 = 1024;
 
 /// What to simulate.
@@ -41,7 +40,7 @@ impl Plan {
 /// The first run that failed, and why.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Failure {
-    /// The lowest number of a failing run.
+    /// The lowest number of a run that failed.
     pub run: u64,
     /// What went wrong in it.
     pub error: Error,
@@ -105,11 +104,10 @@ pub(crate) enum Halt<E> {
     Failed(E),
 }
 
-/// The results of chunks, merged in pairs as they are finished. The pairs are
-/// those of a binary tree over the chunk numbers, so which results are merged
-/// does not depend on the order in which they arrive.
+/// The results of chunks, merged in pairs when they finish. The pairs are those of a binary tree
+/// over the chunk numbers. So the merged results do not depend on the order in which they arrive.
 struct Tree<T> {
-    /// Results waiting for their sibling, by level and place in that level.
+    /// Results that wait for their sibling, by level and place in that level.
     waiting: Mutex<HashMap<(u32, u64), T>>,
 }
 
@@ -150,7 +148,7 @@ impl<T> Tree<T> {
     }
 }
 
-// Nothing that can panic is done while it is locked, save running out of memory.
+// Nothing under this lock can panic, except when memory runs out.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -159,12 +157,13 @@ impl Model {
     /// Simulates the campaigns of `plan.players` players and collects their
     /// results. Players beyond those whose runs can be numbered are left out.
     ///
-    /// Players are taken in chunks that do not depend on the number of threads.
-    /// Each chunk starts from `init`, `each` adds every finished run to it in
-    /// order, and `merge` joins neighbouring chunks, the second into the first.
-    /// So the result, floating-point sums included, is the same on any number
-    /// of threads. A player's runs are all in one chunk, one after another:
-    /// the last has a number that is one less than a multiple of the campaign.
+    /// Players go in chunks that do not depend on the number of threads. Each chunk starts from
+    /// `init`. `each` adds every finished run to it in order. `merge` joins adjacent chunks, the
+    /// second into the first. So the result, floating-point sums included, is the same on any
+    /// number of threads.
+    ///
+    /// All runs of a player are in one chunk, one after another. The number of the last one is one
+    /// less than a multiple of the campaign.
     ///
     /// `observer` is told the progress, and can stop the simulation, which then
     /// gives no results even if some are complete.
@@ -188,12 +187,11 @@ impl Model {
         })
     }
 
-    /// [`Model::simulate`], with runs that the caller plays: `play` is given a
-    /// run at its start, to finish and add to the result, along with what
-    /// `worker` made for its thread.
+    /// [`Model::simulate`], with runs that the caller plays. `play` gets a run at its start, to
+    /// finish and add to the result. It also gets what `worker` made for its thread.
     ///
-    /// The error is that of the lowest failing run, with its number, or `None`
-    /// if the simulation was stopped.
+    /// The error is that of the lowest run that failed, with its number. It is `None` if the caller
+    /// stopped the simulation.
     pub(crate) fn simulate_with<'g, T: Send, W, E: Send>(
         &'g self,
         plan: &Plan,
@@ -225,7 +223,7 @@ impl Model {
         let per_chunk = (chunk_runs / campaign).max(1);
         let chunks = players.div_ceil(per_chunk);
         let next = AtomicU64::new(0);
-        // The lowest failing run so far. Runs above it are not needed.
+        // The lowest run that failed so far. Runs above it are not necessary.
         let lowest = AtomicU64::new(u64::MAX);
         let stopped = AtomicBool::new(false);
         let tree = Tree {

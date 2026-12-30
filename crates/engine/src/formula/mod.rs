@@ -1,8 +1,8 @@
-//! Formulas: parsing, type checking and evaluation. See "Formulas" in
+//! Formulas: how to parse them, check their types and evaluate them. See "Formulas" in
 //! `docs/FORMAT.md`.
 //!
-//! A formula is checked and turned into Rust closures once, by a [`Compiler`].
-//! Evaluating a [`Compiled`] formula then looks up no names and takes no locks.
+//! A [`Compiler`] checks a formula and turns it into Rust closures once. To evaluate a [`Compiled`]
+//! formula then looks up no names and takes no locks.
 
 mod compile;
 mod eval;
@@ -276,8 +276,8 @@ impl<'a> Compiler<'a> {
         self.texts.iter().map(|text| &**text)
     }
 
-    /// The state a run starts in: the `start` of each variable and collection,
-    /// with each copy's counters at their starting values.
+    /// The state at the start of a run: the `start` of each variable and collection, with the
+    /// counters of each copy at their start values.
     pub fn start_state(&mut self) -> State {
         let project = self.project;
         let variables = project
@@ -354,10 +354,9 @@ impl<'a> Compiler<'a> {
         }
     }
 
-    /// Checks and compiles the use of a module in place `used`, where `item`
-    /// means `scope` and a chance node has `outcomes`. The error lists what is
-    /// wrong and where; it is empty if that depends on a file which could not
-    /// be read.
+    /// Checks and compiles the use of a module in place `used`, where `item` means `scope` and a
+    /// chance node has `outcomes`. The error lists what is wrong and where. It is empty if that
+    /// depends on a file which could not be read.
     pub(crate) fn compile_call(
         &mut self,
         call: &ModuleCall,
@@ -631,7 +630,7 @@ impl<'a> Compiler<'a> {
 /// What [`Compiler::compile_call`] has gathered so far.
 struct Building<'a> {
     scope: Scope,
-    /// Those of the chance node; none elsewhere.
+    /// Those of the chance node. There are none elsewhere.
     outcomes: &'a [&'a str],
     leaves: Vec<Leaf>,
     problems: Vec<(Origin, String)>,
