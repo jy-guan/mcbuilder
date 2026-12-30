@@ -50,6 +50,18 @@ impl Snapshot {
         self.steps = other.steps;
     }
 
+    /// The same position and state after `steps` steps, without what does not decide how the run
+    /// goes on.
+    pub(crate) fn bare(&self, steps: u32) -> Self {
+        Self {
+            seed: 0,
+            run: 0,
+            visits: Vec::new(),
+            steps,
+            ..self.clone()
+        }
+    }
+
     /// The policy that makes the run's choices.
     pub fn policy(&self) -> Option<PolicyId> {
         self.policy

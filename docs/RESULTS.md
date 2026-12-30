@@ -247,7 +247,10 @@ of a graph in place of the step of the call.
 
 **Nodes and chains.** A node of the tree is the runs that share a path so far. Its children are the
 different next steps that they took. If all the runs of a child take the same next step, that step
-is on the same line. So a line is a chain of steps.
+is on the same line. So a line is a chain of steps. Where a policy has [exact
+chances](#exact-chances), a step is on the line only if every way of every such policy takes it, and
+no way reaches the step limit first. So a line splits where the exact chances show a way that no
+run took.
 
 The path of a node joins the chains of its line and of the lines above it in the indents, with
 ` > `. It comes after the path that you opened, and `--open` takes it. A path may stop in the middle
@@ -269,7 +272,9 @@ of a chain. The empty path is the start, where the steps that every run begins w
   hold.
 
 The children are in order of chance. Each child counts with its highest chance among the policies.
-The report shows children until, for every policy, they hold 90% of the node's runs. It shows one at
+The chance of a policy is its exact one where it has one, and else the share of its runs. Among
+equal chances, the child with the higher share of runs comes first, then the name. The report shows
+children until, for every policy, they hold 90% of the node's runs. It shows one at
 least and eight at most. It also shows a single last child, instead of a count of one other child. A
 line such as `12 others: 4.0%, 3.1%` counts the rest, with one share for each policy.
 
@@ -287,11 +292,88 @@ number is that of the policy minus that of the first one, with a 95% interval.
   the normal interval of a difference of two means, which needs two runs on each side. There are
   none if a policy has no run there, or without the signal.
 
+### Exact chances
+
+A sample has an error, but the engine can often calculate the chances. It then follows every way to
+the next step, as `mcb exact` does, and merges equal states. The exact numbers stand beside those of
+the runs, which do not change.
+
+For each policy at a node, the engine has a *spread*: the states that runs can stand in there, each
+with its chance. Its *basis* says where the spread comes from:
+
+| Basis | Meaning |
+| --- | --- |
+| Start | The spread follows from the start of a run, through every step of the path |
+| Shared | The spread cannot be followed from the start. But all the runs of the policy at a node of the path are in one state, so a new spread starts from that state. The node can differ from the one you open |
+| None | There is no spread. A reason says why |
+
+A module that rolls its own dice cannot be followed, and neither can more states than the limit of
+`--most` (200,000 by default). The limit holds for each policy and for each way to the next step. It
+also holds for each solve. A node where the next step cannot be followed has no exact numbers.
+
+The number of steps of a run only matters for the [step limit](FORMAT.md#projectyaml). So states that
+differ only in that number merge, and take the largest number. This keeps the spreads small. A state
+with fewer steps reaches the limit no sooner than one with more. So while no way reaches the limit,
+the chances are exact. Where a way does reach it, the engine works out the spread again from its
+start, and keeps the numbers of steps apart. This can need more states.
+
+The same holds for the state that the runs share, which takes the largest number of steps of theirs.
+The engine does not know the chance of each number there, so it cannot keep them apart. So if the
+runs differ in their numbers of steps, and a way from there can reach the step limit, this gives no
+exact numbers. The basis is None, there and below, until a later node qualifies again.
+
+The exact numbers of a node are these:
+
+- **Chance of this step** and **of arrival**. The second is exact only with the basis Start.
+- **What follows.** The solver goes on from the spread to the end. It gives the share of each outcome
+  and end, and the mean of each metric at `run_end`. If there are too many states, it gives the
+  reason instead.
+- **Unfinished.** The chance of no next step within the step limit.
+
+At every node with exact numbers, the exact chances of all its children and `unfinished` add up
+to 1.
+
+**A child that no run took** has 0 runs and an exact chance above 0. It is in the list like the
+others, and you can open it. Its node and those below have only exact numbers.
+
+In the text, `= 79.84%` is an exact chance, beside the sampled numbers: `79.8% (79.0–80.6) 7,980 =
+79.84%`. A child that no run took reads `0 runs = 0.0123%`. With several policies, a tree can be too
+wide for this. Then the exact chances are on the lines below, in the same columns. Exact chances
+have up to 5 significant digits. A line under the heading of the node gives the basis of each
+policy.
+
+### The JSON of a tree
+
 The JSON has `project`, `seed`, `runs`, `policies`, `unfolded` and `node`. A node has `path`,
 `chain` (at the start only), `policies`, `children`, `others` and `gaps`. `children` has all of
 them, each with `chain`, `leaf`, `shown`, its own `policies` and, if it is open, `node`. `progress`
 names the metric of the `progress` signal. A step of a folded `call` also has `graph`, which is the
 one that `--unfold` would take.
+
+The exact numbers are in these fields:
+
+```yaml
+policies:                     # of a node
+  - exact:
+      basis: { kind: start, states: 412 }
+      # or { kind: shared, at: [...], why: "...", runs: 7980, states: 3 }
+      # or { kind: none, why: "..." }
+      here: 0.7984            # only with the basis start
+      unfinished: 0.0         # 0 without a spread
+      follows:                # only if the solver finishes
+        ends: [{ node: win, outcome: win, share: 0.1 }]
+        outcomes: [{ outcome: win, share: 0.1 }]
+        metrics: [{ metric: floor_reached, type: number, mean: 2.9 }]
+        unfinished: 0.0
+        states: 1200
+      unsolved: "..."         # why `follows` is missing
+children:
+  - policies:
+      - exact: { step: 0.7984, here: 0.7984 }   # only if the parent has a spread
+others:
+  policies:
+    - exact: 0.04             # the exact share of the children not shown
+```
 
 ### How accurate it is
 

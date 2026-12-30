@@ -1,9 +1,10 @@
 //! Results for a person to read.
 
 use mcbuilder_engine::report::{
-    Chance, ChoiceReport, Combo, CombosPolicy, CombosReport, Difference, ExactReport, ExactSummary,
-    Measure, MetricReport, OptionsReport, Quantiles, Report, Signals, Spread, StateHere, Summary,
-    TestedChoice, TreeInfo, TreeStep, ValueShare, Waits,
+    Chance, ChildPolicy, ChoiceReport, Combo, CombosPolicy, CombosReport, Difference, ExactBasis,
+    ExactReport, ExactSummary, HIGHER_LIMIT, Measure, MetricReport, NodePolicy, OptionsReport,
+    Quantiles, Report, Signals, Spread, StateHere, Summary, TestedChoice, TreeInfo, TreeStep,
+    ValueShare, Waits,
 };
 use mcbuilder_engine::runtime::{Counters, Odds, Trace, Value, What};
 
@@ -17,6 +18,8 @@ const VALUES: usize = 12;
 #[derive(Default)]
 struct Table {
     rows: Vec<Row>,
+    /// Whether to move exact chances to rows of their own when the table is too wide.
+    split: bool,
 }
 
 enum Row {
@@ -30,15 +33,28 @@ impl Table {
     }
 
     fn write(&self, out: &mut String) {
-        let mut widths: Vec<usize> = Vec::new();
+        let split = self.split && self.width() > SPLIT;
+        let mut rows = Vec::with_capacity(self.rows.len());
         for row in &self.rows {
+            match row {
+                Row::Cells(cells) if split => {
+                    let (sampled, exact) = split_exact(cells);
+                    rows.push(Row::Cells(sampled));
+                    rows.extend(exact.map(Row::Cells));
+                }
+                Row::Cells(cells) => rows.push(Row::Cells(cells.clone())),
+                Row::Line(line) => rows.push(Row::Line(line.clone())),
+            }
+        }
+        let mut widths: Vec<usize> = Vec::new();
+        for row in &rows {
             let Row::Cells(cells) = row else { continue };
             widths.resize(widths.len().max(cells.len()), 0);
             for (width, cell) in widths.iter_mut().zip(cells) {
                 *width = (*width).max(cell.chars().count());
             }
         }
-        for row in &self.rows {
+        for row in &rows {
             let line = match row {
                 Row::Line(line) => line.clone(),
                 Row::Cells(cells) => {
@@ -57,6 +73,39 @@ impl Table {
             out.push('\n');
         }
     }
+
+    /// The width that the cells take.
+    fn width(&self) -> usize {
+        let mut widths: Vec<usize> = Vec::new();
+        for row in &self.rows {
+            let Row::Cells(cells) = row else { continue };
+            widths.resize(widths.len().max(cells.len()), 0);
+            for (width, cell) in widths.iter_mut().zip(cells) {
+                *width = (*width).max(cell.chars().count());
+            }
+        }
+        widths.iter().map(|width| width + 2).sum()
+    }
+}
+
+/// Splits each cell at its exact chance, which goes to a row of its own. `None` if no cell has one.
+fn split_exact(cells: &[String]) -> (Vec<String>, Option<Vec<String>>) {
+    let parts: Vec<(&str, Option<&str>)> = cells
+        .iter()
+        .map(|cell| match cell.split_once(" = ") {
+            Some((sampled, exact)) => (sampled, Some(exact)),
+            None => (cell.as_str(), None),
+        })
+        .collect();
+    let sampled = parts.iter().map(|part| part.0.to_string()).collect();
+    let exact = parts.iter().any(|part| part.1.is_some()).then(|| {
+        let exact = |part: &(&str, Option<&str>)| {
+            part.1
+                .map_or_else(String::new, |exact| format!("= {exact}"))
+        };
+        parts.iter().map(exact).collect()
+    });
+    (sampled, exact)
 }
 
 /// A whole number with its thousands separated.
@@ -77,6 +126,16 @@ fn thousands(digits: &str) -> String {
 
 /// A number to about 4 significant digits, whole numbers in full.
 fn number(value: f64) -> String {
+    digits(value, 4)
+}
+
+/// An exact chance as a percentage, to about 5 significant digits.
+fn exact_percent(share: f64) -> String {
+    format!("{}%", digits(share * 100.0, 5))
+}
+
+/// A number to about `figures` significant digits, whole numbers in full.
+fn digits(value: f64, figures: i32) -> String {
     let size = value.abs();
     if !value.is_finite() {
         return "-".to_string();
@@ -87,7 +146,7 @@ fn number(value: f64) -> String {
     let decimals = if value.fract() == 0.0 {
         0
     } else {
-        (3 - size.log10().floor() as i32).max(0) as usize
+        (figures - 1 - size.log10().floor() as i32).max(0) as usize
     };
     let mut digits = format!("{size:.decimals$}");
     if digits.contains('.') {
@@ -982,6 +1041,9 @@ pub(crate) fn trace(trace: &Trace) -> String {
 /// The width that the lines of a tree aim to stay within.
 const WIDTH: usize = 100;
 
+/// A tree wider than this has its exact chances on lines of their own.
+const SPLIT: usize = 120;
+
 /// The most items of a collection that are named.
 const HELD: usize = 5;
 
@@ -1004,6 +1066,118 @@ fn chance(chance: &Chance) -> String {
         one_decimal(chance.high),
         count(chance.runs)
     )
+}
+
+/// A chance of runs, and the exact one beside it. Without runs, only the exact one is of use.
+fn beside(sampled: &Chance, found: Option<f64>) -> String {
+    match found {
+        Some(share) if sampled.runs == 0 => format!("0 runs = {}", exact_percent(share)),
+        Some(share) => format!("{} = {}", chance(sampled), exact_percent(share)),
+        None => chance(sampled),
+    }
+}
+
+/// The cell of a step of a child.
+fn step_cell(numbers: &ChildPolicy) -> String {
+    let found = numbers.exact.map(|e| e.step);
+    match &numbers.step {
+        Some(step) if step.runs > 0 => beside(step, found),
+        Some(step) if found.is_some_and(|share| share > 0.0) => beside(step, found),
+        _ => "not taken".to_string(),
+    }
+}
+
+/// What the exact numbers of a node follow from, for one policy.
+fn basis(held: &NodePolicy) -> Vec<String> {
+    let exact = &held.exact;
+    let states = |states: usize| {
+        let noun = if states == 1 { "state" } else { "states" };
+        format!("{} {noun}", count(states as u64))
+    };
+    let mut lines = vec![match &exact.basis {
+        // An empty spread: the policy never takes the path.
+        ExactBasis::Start { states: 0 } | ExactBasis::Shared { states: 0, .. } => {
+            "Exact: no run can get here".to_string()
+        }
+        ExactBasis::Start { states: found } => {
+            format!("Exact from the start, {}", states(*found))
+        }
+        ExactBasis::Shared { at, why, runs, .. } => {
+            let at = if at.is_empty() {
+                "the start".to_string()
+            } else {
+                TreeStep::path_text(at)
+            };
+            let all = if *runs == 1 {
+                "the only run was".to_string()
+            } else {
+                format!("all {} runs were", count(*runs))
+            };
+            format!("Exact from {at}, where {all} in one state: {}", raised(why))
+        }
+        ExactBasis::None { why } => format!("Not exact: {}", raised(why)),
+    }];
+    if exact.unfinished > 0.0 {
+        lines.push(format!(
+            "No next step within the step limit: {}",
+            exact_percent(exact.unfinished)
+        ));
+    }
+    lines
+}
+
+/// Whether the spread is not empty. Where it is, the basis says all there is.
+fn reachable(held: &NodePolicy) -> bool {
+    !matches!(
+        held.exact.basis,
+        ExactBasis::Start { states: 0 } | ExactBasis::Shared { states: 0, .. }
+    )
+}
+
+/// A reason why numbers are not exact, with how to raise the limit of states if it is that.
+fn raised(why: &str) -> String {
+    why.replace(
+        HIGHER_LIMIT,
+        &format!("{HIGHER_LIMIT} (raise it with --most)"),
+    )
+}
+
+/// Why what follows is not exact, for each policy that has a reason. It is said once if it is the
+/// same for all.
+fn unsolved(policies: &[NodePolicy], names: &[Option<String>]) -> Vec<String> {
+    let line = |why: &str| format!("What follows is not exact: {}", raised(why));
+    let mut found = policies.iter().filter(|held| reachable(held));
+    let first = found.next().and_then(|held| held.exact.unsolved.as_ref());
+    if let Some(why) = first
+        && found.all(|held| held.exact.unsolved.as_ref() == Some(why))
+    {
+        return vec![line(why)];
+    }
+    let each = policies.iter().zip(names);
+    let each = each.filter(|(held, _)| reachable(held));
+    each.filter_map(|(held, name)| {
+        let why = line(held.exact.unsolved.as_ref()?);
+        Some(match name {
+            Some(name) => format!("{name}: {why}"),
+            None => why,
+        })
+    })
+    .collect()
+}
+
+/// Words on lines of at most [`WIDTH`], all but the first indented.
+fn prose(out: &mut String, text: &str) {
+    let mut line = String::new();
+    for word in text.split(' ') {
+        if !line.trim().is_empty() && line.chars().count() + 1 + word.chars().count() > WIDTH {
+            out.push_str(&format!("{line}\n"));
+            line = "  ".to_string();
+        } else if !line.is_empty() {
+            line.push(' ');
+        }
+        line.push_str(word);
+    }
+    out.push_str(&format!("{line}\n"));
 }
 
 /// Parts joined by `separator` on lines of at most [`WIDTH`], each indented.
@@ -1083,10 +1257,7 @@ fn branches(lines: &mut Vec<Branch>, node: &Node, level: usize, depth: u32) {
     let indent = "  ".repeat(level);
     let children = node.opened.children.iter().zip(&node.below);
     for (child, below) in children.filter(|(child, _)| child.shown) {
-        let cells = child.policies.iter().map(|p| match &p.step {
-            Some(step) if step.runs > 0 => chance(step),
-            _ => "not taken".to_string(),
-        });
+        let cells = child.policies.iter().map(step_cell);
         let label = format!("{indent}{}", TreeStep::path_text(&child.chain));
         lines.push(Branch::Cells(label, cells.collect()));
         if let Some(below) = below {
@@ -1118,7 +1289,7 @@ fn branches(lines: &mut Vec<Branch>, node: &Node, level: usize, depth: u32) {
 
 /// Writes lines with the cells in columns after the labels. A label too long
 /// for that has a line of its own, and its cells follow on the next.
-fn columns(out: &mut String, lines: &[Branch]) {
+fn columns(out: &mut String, lines: &[Branch], split: bool) {
     let mut widths: Vec<usize> = Vec::new();
     let mut label_width = 0;
     for line in lines {
@@ -1132,6 +1303,20 @@ fn columns(out: &mut String, lines: &[Branch]) {
         }
     }
     let cells_width: usize = widths.iter().map(|width| width + 2).sum();
+    if split && cells_width + 24 > SPLIT {
+        let mut apart = Vec::with_capacity(lines.len());
+        for line in lines {
+            match line {
+                Branch::Line(text) => apart.push(Branch::Line(text.clone())),
+                Branch::Cells(label, cells) => {
+                    let (sampled, exact) = split_exact(cells);
+                    apart.push(Branch::Cells(label.clone(), sampled));
+                    apart.extend(exact.map(|exact| Branch::Cells(String::new(), exact)));
+                }
+            }
+        }
+        return columns(out, &apart, false);
+    }
     let label_width = label_width.min(WIDTH.saturating_sub(cells_width).max(24));
     for line in lines {
         let text = match line {
@@ -1152,6 +1337,60 @@ fn columns(out: &mut String, lines: &[Branch]) {
         };
         out.push_str(text.trim_end());
         out.push('\n');
+    }
+}
+
+/// A row for each outcome and metric of how the runs of a node end.
+fn follows_rows(table: &mut Table, policies: &[NodePolicy]) {
+    // Every policy that gets here has the same outcomes and metrics.
+    let sampled = policies.iter().find_map(|p| p.follows.as_ref());
+    let solved = policies.iter().find_map(|p| p.exact.follows.as_ref());
+    let outcomes: Vec<&Option<String>> = match (sampled, solved) {
+        (Some(follows), _) => follows.outcomes.iter().map(|o| &o.outcome).collect(),
+        (None, Some(follows)) => follows.outcomes.iter().map(|o| &o.outcome).collect(),
+        (None, None) => Vec::new(),
+    };
+    let metrics: Vec<&String> = match (sampled, solved) {
+        (Some(follows), _) => follows.metrics.iter().map(|m| &m.metric).collect(),
+        (None, Some(follows)) => follows.metrics.iter().map(|m| &m.metric).collect(),
+        (None, None) => Vec::new(),
+    };
+    let with_exact = |found: String, exact: Option<String>| match exact {
+        Some(exact) => format!("{found} = {exact}"),
+        None => found,
+    };
+    for (index, name) in outcomes.into_iter().enumerate() {
+        let mut row = vec![outcome(name).to_string()];
+        row.extend(policies.iter().map(|p| {
+            let found = p.follows.as_ref().map_or("-".to_string(), |follows| {
+                let o = &follows.outcomes[index];
+                share(o.share, o.low, o.high)
+            });
+            let solved = p.exact.follows.as_ref();
+            with_exact(
+                found,
+                solved.map(|f| exact_percent(f.outcomes[index].share)),
+            )
+        }));
+        table.row(row);
+    }
+    for (index, metric) in metrics.into_iter().enumerate() {
+        let mut row = vec![format!("{metric} (mean)")];
+        row.extend(policies.iter().map(|p| {
+            let found = p.follows.as_ref().map_or("-".to_string(), |follows| {
+                let m = &follows.metrics[index];
+                match (m.low, m.high) {
+                    (Some(low), Some(high)) => {
+                        format!("{} [{}, {}]", number(m.mean), number(low), number(high))
+                    }
+                    _ => number(m.mean),
+                }
+            });
+            let solved = p.exact.follows.as_ref();
+            let mean = solved.and_then(|f| f.metrics[index].mean);
+            with_exact(found, mean.map(|mean| digits(mean, 5)))
+        }));
+        table.row(row);
     }
 }
 
@@ -1187,46 +1426,31 @@ pub(crate) fn tree(info: &TreeInfo, node: &Node, depth: u32) -> String {
         let chain = TreeStep::path_text(&opened.chain);
         out.push_str(&format!("Every run first takes: {chain}\n"));
     }
+    for (held, name) in opened.policies.iter().zip(&info.policies) {
+        for line in basis(held) {
+            match name {
+                Some(name) => prose(&mut out, &format!("{name}: {line}")),
+                None => prose(&mut out, &line),
+            }
+        }
+    }
+    for line in unsolved(&opened.policies, &info.policies) {
+        prose(&mut out, &line);
+    }
     out.push('\n');
 
-    let mut table = Table::default();
+    let mut table = Table {
+        split: true,
+        ..Table::default()
+    };
     let mut head = vec![String::new()];
     head.extend(names.iter().cloned());
     table.row(head);
     let policies = &opened.policies;
     let mut here = vec!["get here".to_string()];
-    here.extend(policies.iter().map(|p| chance(&p.here)));
+    here.extend(policies.iter().map(|p| beside(&p.here, p.exact.here)));
     table.row(here);
-    // Every policy that gets here has the same outcomes and metrics.
-    if let Some(follows) = policies.iter().find_map(|p| p.follows.as_ref()) {
-        for (index, o) in follows.outcomes.iter().enumerate() {
-            let mut row = vec![outcome(&o.outcome).to_string()];
-            row.extend(policies.iter().map(|p| match &p.follows {
-                Some(follows) => {
-                    let o = &follows.outcomes[index];
-                    share(o.share, o.low, o.high)
-                }
-                None => "-".to_string(),
-            }));
-            table.row(row);
-        }
-        for (index, metric) in follows.metrics.iter().enumerate() {
-            let mut row = vec![format!("{} (mean)", metric.metric)];
-            row.extend(policies.iter().map(|p| match &p.follows {
-                Some(follows) => {
-                    let m = &follows.metrics[index];
-                    match (m.low, m.high) {
-                        (Some(low), Some(high)) => {
-                            format!("{} [{}, {}]", number(m.mean), number(low), number(high))
-                        }
-                        _ => number(m.mean),
-                    }
-                }
-                None => "-".to_string(),
-            }));
-            table.row(row);
-        }
-    }
+    follows_rows(&mut table, policies);
     table.write(&mut out);
     for gap in &opened.gaps {
         let progress = info.progress.as_deref().unwrap_or("progress");
@@ -1271,12 +1495,12 @@ pub(crate) fn tree(info: &TreeInfo, node: &Node, depth: u32) -> String {
         return out;
     }
     out.push_str(
-        "\nThe chance of each step (95% interval) and its runs. A node's path is its line and \
-         those\nit is indented under, joined with \" > \".\n\n",
+        "\nThe chance of each step (95% interval) and its runs, and after \"=\" its exact \
+         chance.\nA node's path is its line and those it is indented under, joined with \" > \".\n\n",
     );
     let mut lines = vec![Branch::Cells(String::new(), names)];
     branches(&mut lines, node, 0, depth);
-    columns(&mut out, &lines);
+    columns(&mut out, &lines, true);
     out
 }
 

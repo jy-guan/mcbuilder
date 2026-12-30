@@ -440,3 +440,27 @@ fn solving_twice_gives_the_same_result() {
     let model = fight();
     assert_eq!(solve(&model), solve(&model));
 }
+
+#[test]
+fn a_solve_from_a_spread_of_one_state_is_that_from_the_state() {
+    let model = build(&coinflip());
+    let start = model.start(None, 0, 0).into_snapshot();
+    let mut run = model.start(None, 0, 0);
+    for _ in 0..6 {
+        run.step().unwrap();
+    }
+    let later = run.into_snapshot();
+    for snapshot in [&start, &later] {
+        let alone = model.solve(snapshot.clone(), 1000).unwrap();
+        let spread = [(snapshot.clone(), 1.0)];
+        assert_eq!(model.solve_spread(&spread, 1000).unwrap(), alone);
+    }
+    // Two states with different numbers of steps, each with its chance.
+    let found = model
+        .solve_spread(&[(start.clone(), 0.25), (later.clone(), 0.75)], 1000)
+        .unwrap();
+    let won = |solution: Solution| solution.chance(|end| model.outcome(end.node) == Some("win"));
+    let expected = 0.25 * won(model.solve(start, 1000).unwrap())
+        + 0.75 * won(model.solve(later, 1000).unwrap());
+    assert!((won(found) - expected).abs() < 1e-12);
+}

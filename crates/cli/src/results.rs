@@ -81,6 +81,8 @@ pub(crate) struct TreeOptions {
     pub runs: NonZeroU64,
     pub seed: u64,
     pub threads: Option<NonZeroUsize>,
+    /// The most states of the exact numbers.
+    pub most: usize,
     /// The path of the node to open.
     pub open: Option<String>,
     pub unfold: Vec<String>,
@@ -113,6 +115,7 @@ pub(crate) fn tree(registry: &Registry, folder: &Path, options: &TreeOptions) ->
         runs: options.runs,
         threads: threads_or_all(options.threads),
         unfold: options.unfold.clone(),
+        states: options.most,
         ..TreeSettings::new(policies)
     };
     // For the command that traces a failed run.

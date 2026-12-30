@@ -152,6 +152,10 @@ In `tower`, the path above is one line at the start, under `big_spender`.
 **Fold.** A called graph that counts as one step, and shows only its outcome. In `tower`, `fight`
 starts as a fold, and `--unfold fight` shows each swing. [The tree](docs/RESULTS.md#the-tree).
 
+**Exact chance.** The chance that the engine calculates, not one that it finds from the runs. In
+`tower`, the first fight ends `cleared` with an exact chance beside the sampled one.
+[Exact chances](docs/RESULTS.md#exact-chances).
+
 ## Projects
 
 A project is a folder with a `project.yaml`. [The format](docs/FORMAT.md) describes it.

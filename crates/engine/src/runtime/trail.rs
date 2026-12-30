@@ -103,6 +103,28 @@ impl Rules {
     }
 }
 
+impl Rules {
+    /// The outermost `call` of a folded graph among these, and how deep the calls were just after
+    /// it.
+    fn inside(&self, calls: &[NodeId]) -> Option<(NodeId, usize)> {
+        let found = calls.iter().position(|call| self.folds[call.0]);
+        found.map(|index| (calls[index], index + 1))
+    }
+
+    /// Whether a run that stands at this snapshot is at a stop: just before the node of its next
+    /// step. The run has not ended.
+    pub(super) fn stops_at(&self, model: &Model, snapshot: &Snapshot) -> bool {
+        let inside = self.inside(&snapshot.calls).is_some();
+        self.stop(model, snapshot.node, inside, snapshot.calls.len())
+    }
+
+    fn stop(&self, model: &Model, node: NodeId, inside: bool, calls: usize) -> bool {
+        // An `end` of the start graph that returns to a caller is no step.
+        let returns = calls > 0 && matches!(model.nodes[node.0].action, Action::End { .. });
+        !inside && self.stops[node.0] && !returns
+    }
+}
+
 impl Snapshot {
     /// About the memory that a copy of it takes.
     pub(crate) fn size(&self) -> usize {
@@ -238,10 +260,36 @@ pub(super) struct Trail {
 }
 
 impl Trail {
+    pub(super) fn new(rules: &Arc<Rules>) -> Self {
+        Self {
+            rules: Arc::clone(rules),
+            inside: None,
+            step: None,
+        }
+    }
+
+    /// Stands at a snapshot, as if the run had got there.
+    pub(super) fn stand(&mut self, snapshot: &Snapshot) {
+        self.inside = self.rules.inside(&snapshot.calls);
+        self.step = None;
+    }
+
+    /// The step noted since the last call, if any.
+    pub(super) fn take_step(&mut self) -> Option<StepKey> {
+        self.step.take()
+    }
+
     fn note(&mut self, node: NodeId, way: Way) {
         if self.inside.is_none() && self.rules.stops[node.0] {
             self.step = Some((node, way));
         }
+    }
+
+    /// Notes what a `draw` added.
+    pub(super) fn note_drawn(&mut self, model: &Model, node: NodeId, drawn: &[ItemId]) {
+        let drawn: Vec<u32> = drawn.iter().map(|&ItemId(item)| item as u32).collect();
+        let drawn = model.by_name(drawn);
+        self.note(node, Way::Items(drawn));
     }
 }
 
@@ -295,10 +343,8 @@ impl Run<'_> {
     #[inline(never)]
     pub(super) fn trail_drawn(&mut self, id: NodeId, draw: &Draw, kept: usize) {
         let drawn = &self.snapshot.state.collections[draw.into][kept..];
-        let drawn: Vec<u32> = drawn.iter().map(|&ItemId(item)| item as u32).collect();
-        let drawn = self.model.by_name(drawn);
         if let Some(trail) = &mut self.trail {
-            trail.note(id, Way::Items(drawn));
+            trail.note_drawn(self.model, id, drawn);
         }
     }
 }
@@ -315,11 +361,7 @@ impl<'g> Walker<'g> {
         run.keep_apart();
         // Metrics and choices are of no use here.
         run.recording = false;
-        run.trail = Some(Box::new(Trail {
-            rules: Arc::clone(rules),
-            inside: None,
-            step: None,
-        }));
+        run.trail = Some(Box::new(Trail::new(rules)));
         Self { run }
     }
 
@@ -365,9 +407,7 @@ impl<'g> Walker<'g> {
             let calls = self.run.snapshot.calls.len();
             let model = self.run.model;
             let trail = self.trail();
-            // An `end` of the start graph that returns to a caller is no step.
-            let returns = calls > 0 && matches!(model.nodes[node.0].action, Action::End { .. });
-            if trail.inside.is_none() && trail.rules.stops[node.0] && !returns {
+            if trail.rules.stop(model, node, trail.inside.is_some(), calls) {
                 break;
             }
             self.run.step()?;

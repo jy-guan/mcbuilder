@@ -8,7 +8,7 @@ use std::sync::Arc;
 use mcbuilder_engine::module::{EffectCall, Input, Module, Use};
 use mcbuilder_engine::project::Scalar;
 use mcbuilder_engine::report::{
-    Chance, Difference, Opened, Spread, Tree, TreeError, TreeSettings, TreeStep,
+    Chance, Difference, ExactBasis, Opened, Spread, Tree, TreeError, TreeSettings, TreeStep,
 };
 use mcbuilder_engine::runtime::{Model, PolicyId};
 use mcbuilder_engine::{Registry, load};
@@ -77,6 +77,8 @@ fn coverage(seeds: u64) -> f64 {
             runs: NonZeroU64::new(2000).unwrap(),
             unfold: vec!["fight".to_string()],
             threads: NonZeroUsize::new(4).unwrap(),
+            // The exact numbers are not looked at.
+            states: 1000,
             ..TreeSettings::new(vec![model.policy("random")])
         };
         let tree = model.tree(settings, |_| {}).unwrap();
@@ -123,6 +125,8 @@ fn each_policy_has_the_numbers_of_its_own_tree() {
             let settings = TreeSettings {
                 runs: NonZeroU64::new(500).unwrap(),
                 unfold: unfold.iter().map(ToString::to_string).collect(),
+                // As the merged one has.
+                states: 1000,
                 ..TreeSettings::new(vec![policy])
             };
             let alone = model.tree(settings, |_| {}).unwrap();
@@ -685,4 +689,132 @@ fn gaps_are_empty_where_there_is_nothing_to_compare() {
     let gap = open(&build(&model, both, 100), "").gaps.remove(0);
     assert!(gap.here.is_some());
     assert_eq!((gap.win, gap.progress), (None, None));
+}
+
+#[test]
+fn a_node_where_the_runs_share_a_state_after_dice_is_exact_from_there() {
+    let mut registry = Registry::default();
+    registry.register_module("roll", Roll);
+    // The dice decide `x`, which is then lost, so that every run stands in one state.
+    let small = Small {
+        nodes: "  a: { type: effect, do: [{ module: roll }, { set: x, to: 0 }], next: b }
+  b:
+    type: chance
+    outcomes: { once: { weight: 1, next: c }, twice: { weight: 3, next: c } }
+  c:
+    type: chance
+    outcomes:
+      won: { weight: 1, next: d, do: [{ add: x, by: 1 }] }
+      lost: { weight: 4, next: e }
+  d: { type: end, outcome: win }
+  e: { type: end, outcome: loss }
+",
+        ..Small::default()
+    };
+    let model = Arc::new(small.build_with(&registry));
+    let tree = tree(&model, 1000, &[]);
+    let root = open(&tree, "");
+    let exact = &root.policies[0].exact;
+    let ExactBasis::Shared {
+        at,
+        why,
+        runs,
+        states,
+    } = &exact.basis
+    else {
+        panic!("{:?}", exact.basis);
+    };
+    assert_eq!((at.len(), *runs, *states), (0, 1000, 1));
+    assert!(why.contains("roll"), "{why}");
+    assert_eq!(exact.here, None);
+    let shares: Vec<f64> = root
+        .children
+        .iter()
+        .map(|c| c.policies[0].exact.unwrap().step)
+        .collect();
+    assert_eq!(shares, [0.75, 0.25]);
+    assert!(
+        root.children
+            .iter()
+            .all(|c| c.policies[0].exact.unwrap().here.is_none())
+    );
+
+    // The solver from the state of a run at `b`.
+    let mut run = model.start(None, 1, 0);
+    run.step().unwrap();
+    let solution = model.solve(run.into_snapshot(), 100).unwrap();
+    let won = solution.chance(|end| model.outcome(end.node) == Some("win"));
+    let follows = exact.follows.as_ref().unwrap();
+    close(follows.outcomes[0].share, won);
+}
+
+#[test]
+fn a_child_that_no_run_took_is_listed_with_its_exact_chance_and_opens() {
+    let small = Small {
+        nodes: "  a: { type: chance, outcomes: { on: { weight: 1, next: b } } }
+  b:
+    type: chance
+    outcomes: { common: { weight: 9999, next: c }, rare: { weight: 1, next: d } }
+  c: { type: end, outcome: win }
+  d: { type: chance, outcomes: { l: { weight: 1, next: e }, r: { weight: 3, next: e } } }
+  e: { type: end, outcome: loss }
+",
+        ..Small::default()
+    };
+    let model = Arc::new(small.build());
+    let tree = tree(&model, 100, &[]);
+    let root = open(&tree, "");
+    // Every run took the same way, but the chain splits where one did not.
+    assert_eq!(
+        chains(&root),
+        ["main.b: common > main.c: win", "main.b: rare"]
+    );
+    let rare = &root.children[1];
+    let numbers = &rare.policies[0];
+    assert_eq!((numbers.step.unwrap().runs, numbers.here.runs), (0, 0));
+    close(numbers.exact.unwrap().step, 1e-4);
+    close(numbers.exact.unwrap().here.unwrap(), 1e-4);
+    assert!(!rare.leaf);
+    let node = open(&tree, "main.b: rare");
+    let held = &node.policies[0];
+    assert_eq!(
+        (held.here.runs, &held.follows, &held.state),
+        (0, &None, &None)
+    );
+    close(held.exact.here.unwrap(), 1e-4);
+    assert_eq!(held.exact.follows.as_ref().unwrap().outcomes[1].share, 1.0);
+    assert_eq!(
+        chains(&node),
+        ["main.d: r > main.e: loss", "main.d: l > main.e: loss"]
+    );
+    let below = open(&tree, "main.b: rare > main.d: r");
+    assert_eq!(below.children.len(), 1);
+    close(below.policies[0].exact.here.unwrap(), 0.75e-4);
+    // A way that nothing reaches is still refused.
+    let error = tree.open(&path("main.b: common > main.d: l"), |_| {});
+    assert!(matches!(error, Err(TreeError::Untaken { taken }) if taken.len() == 1));
+}
+
+#[test]
+fn a_module_that_rolls_dice_leaves_the_chances_sampled_and_says_so() {
+    let tree = tree(&built("target"), 500, &[]);
+    let root = open(&tree, "");
+    // The choice rolls nothing, so its chances are exact, but what follows is not.
+    for held in &root.policies {
+        assert!(matches!(held.exact.basis, ExactBasis::Start { states: 1 }));
+        assert_eq!(held.exact.follows, None);
+        assert!(held.exact.unsolved.as_ref().unwrap().contains("spatial"));
+    }
+    let node = open(&tree, "range.ready: flag");
+    for held in node.policies.iter().filter(|p| p.here.runs > 0) {
+        let ExactBasis::None { why } = &held.exact.basis else {
+            panic!("{:?}", held.exact.basis);
+        };
+        assert!(why.contains("spatial"), "{why}");
+    }
+    assert!(
+        node.children
+            .iter()
+            .all(|c| c.policies.iter().all(|p| p.exact.is_none()))
+    );
 }

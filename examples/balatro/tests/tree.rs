@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use mcbuilder_engine::load;
+use mcbuilder_engine::report::ExactBasis;
 use mcbuilder_engine::runtime::Model;
 
 use crate::common::{all_policies, ends_add_up, leaves, plan, tree};
@@ -52,4 +53,21 @@ fn folded_the_chain_of_blinds_gives_the_blinds_beaten_of_a_report() {
             .collect();
         assert_eq!(found, expected, "{:?}", policy.policy);
     }
+}
+
+#[test]
+fn the_shuffle_leaves_the_chances_sampled_and_says_so() {
+    let tree = tree(&balatro(), 200, &[]);
+    let root = tree.open(&[], |_| {}).unwrap();
+    for held in &root.policies {
+        let ExactBasis::None { why } = &held.exact.basis else {
+            panic!("{:?}", held.exact.basis);
+        };
+        assert!(why.contains("poker_deal"), "{why}");
+    }
+    assert!(
+        root.children
+            .iter()
+            .all(|c| c.policies.iter().all(|p| p.exact.is_none()))
+    );
 }

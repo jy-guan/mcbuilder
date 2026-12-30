@@ -26,6 +26,13 @@ describe('numbers, as mcb run writes them', () => {
     [Infinity, '-'],
   ])('%s is %s', (value, text) => expect(format.number(value)).toBe(text));
 
+  it('writes exact chances with more figures, as mcb tree does', () => {
+    expect(format.exact(0.68256)).toBe('68.256%');
+    expect(format.exact(0.7984)).toBe('79.84%');
+    expect(format.exact(1 - 1e-16)).toBe('100%');
+    expect(format.exact(0.000123)).toBe('0.0123%');
+  });
+
   it('writes shares and means with their intervals', () => {
     expect(format.share(0.11283, 0.1109, 0.1148)).toBe('11.28% (11.09 to 11.48)');
     expect(format.mean(2.9, 2.89, 2.91, false)).toBe('2.9 (2.89 to 2.91)');

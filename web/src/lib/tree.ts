@@ -1,7 +1,14 @@
 // Finds things in a tree: paths, colours, and which lines are open. No statistics are calculated
 // here.
 
-import type { Chance, Child, Opened, TreeStep } from '../api/types.ts';
+import type {
+  Chance,
+  Child,
+  ExactNode,
+  ExactStep,
+  Opened,
+  TreeStep,
+} from '../api/types.ts';
 import * as format from './format.ts';
 
 export type Path = TreeStep[];
@@ -68,16 +75,61 @@ export function counted(chance: Chance, of: number): string {
 /** Whether a policy has any run that takes a step. */
 export const takes = (step: Chance | null): step is Chance => step !== null && step.runs > 0;
 
+/** What is said of the exact chances of a child, if it has any. */
+function exactly(found: ExactStep | undefined): string[] {
+  if (!found) return [];
+  const step = `exact ${format.exact(found.step)}`;
+  return found.here === undefined ? [step] : [step, `exact here ${format.exact(found.here)}`];
+}
+
+/** Whether a cell says that the policy took a step, or could. */
+export const possible = (found: ExactStep | undefined): found is ExactStep =>
+  found !== undefined && found.step > 0;
+
+/** What the exact numbers of a node follow from, as `mcb tree` says it. */
+export function basisText({ basis }: ExactNode): string {
+  const states = (count: number) => `${format.count(count)} ${count === 1 ? 'state' : 'states'}`;
+  // An empty spread: the policy never takes the path.
+  if (basis.kind !== 'none' && basis.states === 0) return 'Exact: no run can get here';
+  if (basis.kind === 'start') return `Exact from the start, ${states(basis.states)}`;
+  if (basis.kind === 'none') return `Not exact: ${basis.why}`;
+  const at = basis.at.length === 0 ? 'the start' : pathText(basis.at);
+  const all =
+    basis.runs === 1 ? 'the only run was' : `all ${format.count(basis.runs)} runs were`;
+  return `Exact from ${at}, where ${all} in one state: ${basis.why}`;
+}
+
+/**
+ * Why what follows is not exact, for each policy that has a reason. It is said once if it is the
+ * same for all.
+ */
+export function unsolvedText(all: { policy: string | null; exact: ExactNode }[]): string[] {
+  const line = (why: string) => `What follows is not exact: ${why}`;
+  // Where no run can get, the basis says all there is.
+  const policies = all.filter(({ exact }) => exact.basis.kind === 'none' || exact.basis.states > 0);
+  const first = policies[0]?.exact.unsolved;
+  if (first !== undefined && policies.every((p) => p.exact.unsolved === first)) return [line(first)];
+  return policies.flatMap(({ policy, exact }) => {
+    if (exact.unsolved === undefined) return [];
+    return [policy === null ? line(exact.unsolved) : `${policy}: ${line(exact.unsolved)}`];
+  });
+}
+
 /** What the accessible name of a line says of one policy. */
 export function described(
   policy: string | null,
   step: Chance | null,
   here: Chance,
   parent: number,
+  exact?: ExactStep,
 ): string {
   const about = policy === null ? '' : `${policy}: `;
-  if (!takes(step)) return `${about}not taken`;
-  return `${about}step ${counted(step, parent)}; here ${interval(here)}`;
+  if (!takes(step)) {
+    const found = possible(exact) ? exactly(exact) : [];
+    return [`${about}not taken`, ...found].join(', ');
+  }
+  const found = [`step ${counted(step, parent)}; here ${interval(here)}`, ...exactly(exact)];
+  return `${about}${found.join(', ')}`;
 }
 
 /** The tooltip of a line's cell. */
@@ -87,9 +139,10 @@ export function tooltip(
   here: Chance,
   parent: number,
   runs: number,
+  exact?: ExactStep,
 ): string {
   const taken = takes(step) ? `This step: ${counted(step, parent)}` : 'This step: not taken';
-  const lines = [taken, `Getting here: ${counted(here, runs)}`];
+  const lines = [taken, `Getting here: ${counted(here, runs)}`, ...exactly(exact)];
   return (policy === null ? lines : [policy, ...lines]).join('\n');
 }
 

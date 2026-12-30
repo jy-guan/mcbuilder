@@ -5,14 +5,16 @@
 //! runs one node for every state in the layer, which gives the next layer. So
 //! the step limit applies exactly as it does in a simulation.
 
+use std::collections::BTreeMap;
 use std::fmt;
-use std::hash::{Hash, Hasher};
 use std::mem;
 
 use indexmap::IndexMap;
 
 use super::random::Dice;
 use super::run::{Open, Run, Snapshot};
+use super::spread::{Position, Reach};
+use super::trail::Trail;
 use super::{Draw, Model, NodeId};
 use crate::error::Error;
 use crate::formula::{ItemId, State};
@@ -91,42 +93,6 @@ impl From<Error> for Unsolved {
     }
 }
 
-/// A snapshot as a key. Only its node, calls and state count, with numbers
-/// compared by their bits: -0 is never stored, and NaN never occurs.
-struct Position(Snapshot);
-
-impl Position {
-    fn bits(&self) -> impl Iterator<Item = u64> {
-        self.0.state.variables.iter().map(|value| value.to_bits())
-    }
-}
-
-impl PartialEq for Position {
-    fn eq(&self, other: &Self) -> bool {
-        self.0.node == other.0.node
-            && self.0.calls == other.0.calls
-            && self.bits().eq(other.bits())
-            && self.0.state.collections == other.0.state.collections
-            && self.0.state.stacks == other.0.state.stacks
-            && self.0.state.counters == other.0.state.counters
-    }
-}
-
-impl Eq for Position {}
-
-impl Hash for Position {
-    fn hash<H: Hasher>(&self, hasher: &mut H) {
-        self.0.node.hash(hasher);
-        self.0.calls.hash(hasher);
-        self.bits().for_each(|bits| bits.hash(hasher));
-        self.0.state.collections.hash(hasher);
-        self.0.state.stacks.hash(hasher);
-        // How many there are follows from the collections.
-        let counters = self.0.state.counters.iter().flatten();
-        counters.for_each(|value| value.to_bits().hash(hasher));
-    }
-}
-
 /// States run between calls of a progress function.
 const PROGRESS: usize = 100_000;
 
@@ -141,6 +107,8 @@ struct Search<'g> {
     unfinished: f64,
     /// States run, and those of the layer being run.
     states: usize,
+    /// The solver wants no steps, so this is always empty.
+    trail: Option<Box<Trail>>,
 }
 
 impl Search<'_> {
@@ -161,78 +129,143 @@ impl Search<'_> {
         }
         Ok(())
     }
+}
 
-    /// Runs one node of a state, and reaches everything that can follow.
-    fn follow(&mut self, mut snapshot: Snapshot, chance: f64) -> Result<(), Unsolved> {
-        let model = self.model;
-        let id = snapshot.node;
-        snapshot.steps += 1;
-        let mut run = exact(model, snapshot);
-        match run.act(id).map_err(|error| stopped(&run, error))? {
-            Open::Nothing => self.reach(run.snapshot, chance),
-            Open::Outcomes(outcomes, total) | Open::Choice(outcomes, total) => {
-                let (from, weights) = (run.snapshot, run.weights);
-                for (outcome, weight) in outcomes.iter().zip(weights) {
-                    let share = chance * (weight / total);
-                    // A weight of 0, or a chance too small to represent.
-                    if share == 0.0 {
-                        continue;
-                    }
-                    let mut branch = exact(model, from.clone());
-                    let taken = branch.take(outcome);
-                    taken.map_err(|error| stopped(&branch, error))?;
-                    self.reach(branch.snapshot, share)?;
+impl Reach for Search<'_> {
+    fn trail(&mut self) -> &mut Option<Box<Trail>> {
+        &mut self.trail
+    }
+
+    fn reach(&mut self, snapshot: Snapshot, chance: f64) -> Result<(), Unsolved> {
+        Search::reach(self, snapshot, chance)
+    }
+
+    /// Nothing drawn at the last step is ever looked at.
+    fn skips_the_last_draw(&mut self, chance: f64) -> bool {
+        self.unfinished += chance;
+        true
+    }
+}
+
+/// Runs one node of a state, and reaches everything that can follow. The state has a step left.
+pub(super) fn follow<R: Reach>(
+    model: &Model,
+    mut snapshot: Snapshot,
+    chance: f64,
+    to: &mut R,
+) -> Result<(), Unsolved> {
+    let id = snapshot.node;
+    snapshot.steps += 1;
+    let mut run = exact(model, snapshot);
+    run.trail = to.trail().take();
+    let open = run.act(id).map_err(|error| stopped(&run, error))?;
+    if matches!(open, Open::Nothing) && run.trail.is_some() {
+        run.trail_moved(id);
+    }
+    *to.trail() = run.trail.take();
+    match open {
+        Open::Nothing => to.reach(run.snapshot, chance),
+        Open::Outcomes(outcomes, total) | Open::Choice(outcomes, total) => {
+            let (from, weights) = (run.snapshot, run.weights);
+            for (index, (outcome, weight)) in outcomes.iter().zip(weights).enumerate() {
+                let share = chance * (weight / total);
+                // A weight of 0, or a chance too small to represent.
+                if share == 0.0 {
+                    continue;
                 }
-                Ok(())
+                let mut branch = exact(model, from.clone());
+                branch.trail = to.trail().take();
+                if branch.trail.is_some() {
+                    branch.trail_way(id, index);
+                }
+                let taken = branch.take(outcome);
+                taken.map_err(|error| stopped(&branch, error))?;
+                *to.trail() = branch.trail.take();
+                to.reach(branch.snapshot, share)?;
             }
-            Open::Pick(choice, total) => {
-                let (from, weights) = (run.snapshot, run.weights);
-                for (picked, weight) in weights.iter().enumerate() {
-                    let share = chance * (weight / total);
-                    if share == 0.0 {
-                        continue;
-                    }
-                    let mut branch = exact(model, from.clone());
-                    let taken = branch.take_pick(choice, picked);
-                    taken.map_err(|error| stopped(&branch, error))?;
-                    self.reach(branch.snapshot, share)?;
+            Ok(())
+        }
+        Open::Pick(choice, total) => {
+            let (from, weights) = (run.snapshot, run.weights);
+            for (picked, weight) in weights.iter().enumerate() {
+                let share = chance * (weight / total);
+                if share == 0.0 {
+                    continue;
                 }
-                Ok(())
+                let mut branch = exact(model, from.clone());
+                branch.trail = to.trail().take();
+                if branch.trail.is_some() {
+                    branch.trail_picked(id, choice.from, picked);
+                }
+                let taken = branch.take_pick(choice, picked);
+                taken.map_err(|error| stopped(&branch, error))?;
+                *to.trail() = branch.trail.take();
+                to.reach(branch.snapshot, share)?;
             }
-            Open::Draw(draw) => {
-                let room = run.room(draw);
-                let (mut snapshot, mut weights) = (run.snapshot, run.weights);
-                snapshot.node = draw.next;
-                // Nothing drawn at the last step is ever looked at.
-                if snapshot.steps >= model.limit {
-                    self.unfinished += chance;
-                    return Ok(());
+            Ok(())
+        }
+        Open::Draw(draw) => {
+            let room = run.room(draw);
+            let (mut snapshot, mut weights) = (run.snapshot, run.weights);
+            snapshot.node = draw.next;
+            if snapshot.steps >= model.limit && to.skips_the_last_draw(chance) {
+                return Ok(());
+            }
+            let drawn = Drawn {
+                model,
+                id,
+                draw,
+                kept: snapshot.state.collections[draw.into].len(),
+            };
+            match draw.from {
+                Some(from) => {
+                    let mut pile = alike(&snapshot.state, from, &weights);
+                    drawn.from(from, &mut snapshot, &mut pile, room, chance, to)
                 }
-                match draw.from {
-                    Some(from) => {
-                        let mut pile = alike(&snapshot.state, from, &weights);
-                        self.draws_from(draw, from, &mut snapshot, &mut pile, room, chance)
-                    }
-                    None => self.draws(draw, &mut snapshot, &mut weights, room, chance),
-                }
+                None => drawn.items(&mut snapshot, &mut weights, room, chance, to),
             }
         }
+    }
+}
+
+/// A draw being followed: the node, and how many items the collection held before.
+struct Drawn<'g> {
+    model: &'g Model,
+    id: NodeId,
+    draw: &'g Draw,
+    kept: usize,
+}
+
+impl Drawn<'_> {
+    /// Reaches one set of drawn items.
+    fn reach<R: Reach>(
+        &self,
+        snapshot: &Snapshot,
+        chance: f64,
+        to: &mut R,
+    ) -> Result<(), Unsolved> {
+        if let Some(trail) = to.trail() {
+            let drawn = &snapshot.state.collections[self.draw.into][self.kept..];
+            trail.note_drawn(self.model, self.id, drawn);
+        }
+        to.reach(snapshot.clone(), chance)
     }
 
     /// Reaches every order in which `left` more items can be drawn, one at a
     /// time.
-    fn draws(
-        &mut self,
-        draw: &Draw,
+    fn items<R: Reach>(
+        &self,
         snapshot: &mut Snapshot,
         weights: &mut [f64],
         left: u32,
         chance: f64,
+        to: &mut R,
     ) -> Result<(), Unsolved> {
         let total: f64 = weights.iter().sum();
         if left == 0 || total == 0.0 {
-            return self.reach(snapshot.clone(), chance);
+            return self.reach(snapshot, chance, to);
         }
+        let into = self.draw.into;
         for item in 0..weights.len() {
             let weight = weights[item];
             let share = chance * (weight / total);
@@ -241,31 +274,32 @@ impl Search<'_> {
             }
             weights[item] = 0.0;
             let counters = &self.model.new_counters[item];
-            let place = snapshot.state.collections[draw.into].len();
-            snapshot.state.push(draw.into, ItemId(item), counters);
-            self.draws(draw, snapshot, weights, left - 1, share)?;
-            snapshot.state.remove(draw.into, place);
+            let place = snapshot.state.collections[into].len();
+            snapshot.state.push(into, ItemId(item), counters);
+            self.items(snapshot, weights, left - 1, share, to)?;
+            snapshot.state.remove(into, place);
             weights[item] = weight;
         }
         Ok(())
     }
 
-    /// [`Search::draws`] from a collection. Copies of an item are followed
+    /// [`Drawn::items`] from a collection. Copies of an item are followed
     /// once, with their weights added, as they lead to the same states.
-    fn draws_from(
-        &mut self,
-        draw: &Draw,
+    fn from<R: Reach>(
+        &self,
         from: usize,
         snapshot: &mut Snapshot,
         pile: &mut [Copies],
         left: u32,
         chance: f64,
+        to: &mut R,
     ) -> Result<(), Unsolved> {
         let weight = |copies: &Copies| copies.weight * f64::from(copies.left);
         let total: f64 = pile.iter().map(weight).sum();
         if left == 0 || total == 0.0 {
-            return self.reach(snapshot.clone(), chance);
+            return self.reach(snapshot, chance, to);
         }
+        let into = self.draw.into;
         for index in 0..pile.len() {
             let share = chance * (weight(&pile[index]) / total);
             if share == 0.0 {
@@ -277,10 +311,10 @@ impl Search<'_> {
             let found = snapshot.state.first_like(from, item, &counters);
             let place = found.expect("a copy of the item");
             snapshot.state.remove(from, place);
-            let drawn = snapshot.state.collections[draw.into].len();
-            snapshot.state.push(draw.into, item, &counters);
-            self.draws_from(draw, from, snapshot, pile, left - 1, share)?;
-            snapshot.state.remove(draw.into, drawn);
+            let drawn = snapshot.state.collections[into].len();
+            snapshot.state.push(into, item, &counters);
+            self.from(from, snapshot, pile, left - 1, share, to)?;
+            snapshot.state.remove(into, drawn);
             snapshot.state.insert(from, place, item, &counters);
             pile[index].left += 1;
         }
@@ -360,6 +394,26 @@ impl Model {
         &self,
         from: Snapshot,
         most: usize,
+        progress: impl FnMut(usize),
+    ) -> Result<Solution, Unsolved> {
+        self.solve_from([(from, 1.0)], most, progress)
+    }
+
+    /// [`Model::solve`] from several snapshots, each with its chance. Each of them joins the
+    /// others that have taken as many steps, so that the step limit stays exact. The chances of the
+    /// ends and of `unfinished` add up to the total of the chances given.
+    pub fn solve_spread(
+        &self,
+        from: &[(Snapshot, f64)],
+        most: usize,
+    ) -> Result<Solution, Unsolved> {
+        self.solve_from(from.iter().cloned(), most, |_| {})
+    }
+
+    fn solve_from(
+        &self,
+        from: impl IntoIterator<Item = (Snapshot, f64)>,
+        most: usize,
         mut progress: impl FnMut(usize),
     ) -> Result<Solution, Unsolved> {
         let mut search = Search {
@@ -369,30 +423,46 @@ impl Model {
             ends: IndexMap::new(),
             unfinished: 0.0,
             states: 0,
+            trail: None,
         };
-        let steps = from.steps;
-        let start = Snapshot {
-            seed: 0,
-            run: 0,
-            visits: Vec::new(),
-            ..from
-        };
-        search.reach(start, 1.0)?;
+        // Those that wait for the layer of their own number of steps.
+        let mut later: BTreeMap<u32, Vec<(Snapshot, f64)>> = BTreeMap::new();
+        for (snapshot, chance) in from {
+            let start = Snapshot {
+                seed: 0,
+                run: 0,
+                visits: Vec::new(),
+                ..snapshot
+            };
+            if start.finished || start.steps >= self.limit {
+                search.reach(start, chance)?;
+            } else {
+                later.entry(start.steps).or_default().push((start, chance));
+            }
+        }
         let mut followed = 0;
+        let mut steps = 0;
         // Every state of a layer has taken the same number of steps.
-        for _ in steps..self.limit {
+        loop {
             if search.layer.is_empty() {
-                break;
+                let Some(&next) = later.keys().next() else {
+                    break;
+                };
+                steps = next;
+            }
+            for (snapshot, chance) in later.remove(&steps).unwrap_or_default() {
+                search.reach(snapshot, chance)?;
             }
             let layer = mem::take(&mut search.layer);
             search.states += layer.len();
             for (position, chance) in layer {
-                search.follow(position.0, chance)?;
+                follow(self, position.0, chance, &mut search)?;
                 followed += 1;
                 if followed % PROGRESS == 0 {
                     progress(followed);
                 }
             }
+            steps += 1;
         }
         progress(followed);
         let ends = search

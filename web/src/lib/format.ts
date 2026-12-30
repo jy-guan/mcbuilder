@@ -46,15 +46,25 @@ function scientific(value: number): string {
 
 /** A number to about 4 significant digits, whole numbers in full. */
 export function number(value: number | null | undefined): string {
+  return figured(value, 4);
+}
+
+/** [`number`] to about `figures` significant digits. */
+export function figured(value: number | null | undefined, figures: number): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return '-';
   const size = Math.abs(value);
   if (size >= 1e15 || (size !== 0 && size < 1e-4)) return scientific(value);
-  const decimals = Number.isInteger(value) ? 0 : Math.max(0, 3 - Math.floor(Math.log10(size)));
+  const decimals = Number.isInteger(value) ? 0 : Math.max(0, figures - 1 - Math.floor(Math.log10(size)));
   let digits = roundHalfEven(size.toFixed(100), decimals);
   if (digits.includes('.')) digits = digits.replace(/0+$/, '').replace(/\.$/, '');
   const [whole = '', part] = digits.split('.');
   const sign = value < 0 ? '-' : '';
   return `${sign}${thousands(whole)}${part === undefined ? '' : `.${part}`}`;
+}
+
+/** An exact chance as a percentage, to about 5 significant digits, as `mcb tree` shows it. */
+export function exact(share: number): string {
+  return `${figured(share * 100, 5)}%`;
 }
 
 export function percent(share: number | null | undefined): string {

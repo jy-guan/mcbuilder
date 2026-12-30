@@ -130,14 +130,18 @@ path:                                      # from the start; empty for the start
 ```
 
 The path is that of `mcb tree --open`, with the steps that every run begins with. The server refuses
-unknown fields. The answer, with status 200, is the node: `path`, `chain` (at the start only),
-`policies`, `children`, `others` and `gaps`, as in [`mcb tree`](RESULTS.md#the-tree). A step of a
-folded call also has `graph`, the one that `unfold` would show.
+unknown fields. A path that no run takes can be opened if the [exact
+chances](RESULTS.md#exact-chances) reach it. Its node then has no runs, and only exact numbers. The
+server has no setting for the limit of states, and uses the default.
+
+The answer, with status 200, is the node: `path`, `chain` (at the start only), `policies`,
+`children`, `others` and `gaps`, as in [`mcb tree`](RESULTS.md#the-tree). A step of a folded call
+also has `graph`, the one that `unfold` would show.
 
 | Status | When |
 | --- | --- |
 | 404 | There is no such job |
-| 422 | The server cannot read the request, or the job is not a tree. Or a path names an unknown node, or no run takes the path. In the last case, `taken` is the longest start of the path that runs take, as a list of steps |
+| 422 | The server cannot read the request, or the job is not a tree. Or a path names an unknown node, or a path that no run takes and no spread reaches. Then `taken` lists the longest start of it that is reached |
 | 409 | The job has not ended |
 | 410 | The job did not finish, or its tree is no longer kept |
 | 500 | A run failed, or a module panicked, with its message |

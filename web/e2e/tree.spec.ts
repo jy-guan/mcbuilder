@@ -1,9 +1,9 @@
-import { appendFileSync, cpSync, mkdtempSync, rmSync } from 'node:fs';
+import { appendFileSync, cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import * as format from '../src/lib/format.ts';
-import { described, interval, pathText, takes } from '../src/lib/tree.ts';
+import { basisText, described, interval, pathText, takes, unsolvedText } from '../src/lib/tree.ts';
 import {
   example,
   MCB,
@@ -69,8 +69,8 @@ function names(node: PrintedNode, runs: number): string[] {
       [
         pathText(child.chain),
         ...node.policies.map((policy, i) => {
-          const { step, here } = child.policies[i]!;
-          return described(policy.policy, step, here, policy.here.runs);
+          const { step, here, exact } = child.policies[i]!;
+          return described(policy.policy, step, here, policy.here.runs, exact);
         }),
       ].join('; '),
     )
@@ -417,6 +417,149 @@ test('marks a tree of files that have changed as out of date', async ({ page }) 
     await page.getByRole('button', { name: 'Make the tree' }).click();
     await expect(stale).toBeHidden();
     await expect(items(page, 2)).not.toHaveCount(0);
+  } finally {
+    await server?.stop();
+    server = null;
+    rmSync(project, { recursive: true, force: true });
+  }
+});
+
+const basisNote = (page: Page) => page.getByRole('note', { name: 'Exact numbers' });
+
+/** The lines under the heading of the panel, as `mcb tree --json` has them. */
+async function showsBasis(page: Page, node: PrintedNode) {
+  const basis = node.policies.map(
+    (p) => `${p.policy === null ? '' : `${p.policy}: `}${basisText(p.exact)}`,
+  );
+  await expect(basisNote(page).locator('p')).toHaveText([...basis, ...unsolvedText(node.policies)]);
+}
+
+/** A colour scheme's check that the ticks are the text colour and no series colour. */
+async function tickColour(page: Page) {
+  const tick = page.locator('.node-tick').first();
+  const [mark, text] = await Promise.all([
+    tick.evaluate((e) => getComputedStyle(e).backgroundColor),
+    page.locator('body').evaluate((e) => getComputedStyle(e).color),
+  ]);
+  expect(mark).toBe(text);
+  return mark;
+}
+
+test('shows the exact chances that mcb tree prints for tower, light and dark', async ({ page }) => {
+  const settings = { seed: 1, runs: 2000, policies: ['random', 'big_spender'] };
+  await open(page, example('tower'), MCB, '#/tree?policy=random&policy=big_spender');
+  await make(page, settings.runs);
+  const root = printedTree(example('tower'), settings).node;
+  expect((await labels(items(page, 1))).slice(1)).toEqual(names(root, settings.runs));
+  expect(names(root, settings.runs)[0]).toContain('; big_spender: step ');
+  expect(names(root, settings.runs)[0]).toContain('exact here ');
+  await items(page, 1).first().click();
+  await showsBasis(page, root);
+
+  let node = root;
+  let parent = root;
+  let path = [...root.path, ...root.chain];
+  for (let level = 1; level <= 3; level++) {
+    const line = items(page, level).nth(level === 1 ? 1 : 0);
+    await line.getByRole('button', { name: 'Open' }).click();
+    path = [...path, ...node.children[0]!.chain];
+    parent = node;
+    node = printedTree(example('tower'), { ...settings, open: pathText(path) }).node;
+    await expect(items(page, level + 1)).toHaveCount(names(node, settings.runs).length);
+    expect(await labels(items(page, level + 1))).toEqual(names(node, settings.runs));
+  }
+  await items(page, 3).first().click();
+  await showsBasis(page, node);
+  const numbers = parent.children[0]!.policies;
+  const counted = (c: { share: number; low: number; high: number; runs: number }, of: number) =>
+    `${interval(c)}${format.count(c.runs)} of ${format.count(of)}`;
+  await holds(page, 'How likely', settings.policies, [
+    [
+      'This step',
+      numbers.map(
+        ({ step, exact }, i) =>
+          `${counted(step!, parent.policies[i]!.here.runs)}${format.exact(exact!.step)}`,
+      ),
+    ],
+    [
+      'Getting here',
+      numbers.map(({ here, exact }) => `${counted(here, settings.runs)}${format.exact(exact!.here!)}`),
+    ],
+  ]);
+  const solved = node.policies.some((p) => p.exact.follows);
+  const headers = page.getByRole('table', { name: 'Outcomes' }).getByRole('columnheader');
+  await expect(headers.filter({ hasText: 'Exact' })).toHaveCount(solved ? 1 : 0);
+  await expect(items(page, 4).first().locator('.node-tick')).toHaveCount(2);
+
+  const light = await tickColour(page);
+  await page.getByRole('radiogroup', { name: 'Colours' }).getByText('Dark').click();
+  expect(await tickColour(page)).not.toBe(light);
+  await fits(page);
+  await page.setViewportSize({ width: 380, height: 800 });
+  await fits(page);
+});
+
+test('shows the exact chances of coinflip', async ({ page }) => {
+  await open(page, example('coinflip'), MCB, '#/tree');
+  await make(page, 2000);
+  const root = printedTree(example('coinflip'), { seed: 1, runs: 2000 }).node;
+  expect((await labels(items(page, 1))).slice(1)).toEqual(names(root, 2000));
+  await showsBasis(page, root);
+  await expect(basisNote(page)).toHaveText('Exact from the start, 1 state');
+  const win = rowsOf(page, 'Outcomes').filter({ hasText: 'win' });
+  await expect(win.locator('td').last()).toHaveText('68.256%');
+});
+
+test('says why target is not exact', async ({ page }) => {
+  await open(page, example('target'), MCB, '#/tree?policy=');
+  await make(page, 500);
+  const settings = { seed: 1, runs: 500 };
+  const root = printedTree(example('target'), settings).node;
+  await items(page, 1).first().click();
+  await showsBasis(page, root);
+  await expect(basisNote(page)).toContainText("module 'spatial' uses randomness");
+  await items(page, 1).nth(1).click();
+  const path = pathText(root.children[0]!.chain);
+  const node = printedTree(example('target'), { ...settings, open: path }).node;
+  await showsBasis(page, node);
+  await expect(basisNote(page).getByText(/Not exact: .*spatial/).first()).toBeVisible();
+});
+
+test('lists and opens a way that no run took', async ({ page }) => {
+  const project = mkdtempSync(join(tmpdir(), 'mcbuilder-e2e-'));
+  try {
+    writeFileSync(
+      join(project, 'project.yaml'),
+      'version: 1\nname: Rare\nstart: main\ninclude: { state: state.yaml, graphs: main.yaml }\n',
+    );
+    writeFileSync(join(project, 'state.yaml'), 'variables:\n  x: { type: number, start: 0 }\n');
+    writeFileSync(
+      join(project, 'main.yaml'),
+      `id: main
+entry: a
+nodes:
+  a:
+    type: chance
+    outcomes: { common: { weight: 9999, next: b }, rare: { weight: 1, next: c } }
+  b: { type: end, outcome: win }
+  c: { type: chance, outcomes: { l: { weight: 1, next: d }, r: { weight: 3, next: d } } }
+  d: { type: end, outcome: loss }
+`,
+    );
+    await open(page, project);
+    await make(page, 100);
+    const rare = items(page, 1).nth(2);
+    await expect(rare).toHaveAccessibleName('main.a: rare; not taken, exact 0.01%, exact here 0.01%');
+    await rare.scrollIntoViewIfNeeded();
+    await expect(rare.locator('.node-cell')).toHaveText('not taken= 0.01%');
+    await rare.getByRole('button', { name: 'Open' }).click();
+    await expect(items(page, 2)).toHaveCount(2);
+    await rare.click();
+    await expect(basisNote(page)).toHaveText('Exact from the start, 1 state');
+    await expect(page.getByText('No run gets here.')).toBeVisible();
+    await expect(
+      rowsOf(page, 'Outcomes').filter({ hasText: 'loss' }).locator('td').last(),
+    ).toHaveText('100%');
   } finally {
     await server?.stop();
     server = null;

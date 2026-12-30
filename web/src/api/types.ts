@@ -103,7 +103,11 @@ step: Chance | null,
 /**
  * The chance of arrival there: of all runs. Its `runs` are those of the child.
  */
-here: Chance, };
+here: Chance, 
+/**
+ * The exact chances, where the policy has a spread at the parent.
+ */
+exact?: ExactStep, };
 
 /**
  * What a policy did at one `choice` node.
@@ -247,6 +251,110 @@ errors?: Array<ProjectMistake>,
  * For a path that no run takes, the longest part of it that runs do.
  */
 taken?: Array<TreeStep>, };
+
+/**
+ * What the exact numbers of a node follow from.
+ */
+export type ExactBasis = { "kind": "start", 
+/**
+ * How many states the spread here has.
+ */
+states: number, } | { "kind": "shared", 
+/**
+ * The path of that node.
+ */
+at: Array<TreeStep>, 
+/**
+ * Why the start does not work.
+ */
+why: string, 
+/**
+ * The runs of that node.
+ */
+runs: number, 
+/**
+ * How many states the spread here has.
+ */
+states: number, } | { "kind": "none", why: string, };
+
+/**
+ * The chance of an end at a node.
+ */
+export type ExactEnd = { node: string, outcome: string | null, share: number, };
+
+/**
+ * How the runs of a node end, worked out exactly from its spread. The chances are of the runs
+ * there.
+ */
+export type ExactFollows = { 
+/**
+ * Every `end` node of the start graph, in file order.
+ */
+ends: Array<ExactEnd>, outcomes: Array<ExactOutcome>, 
+/**
+ * Each metric recorded at `run_end`.
+ */
+metrics: Array<ExactMetric>, 
+/**
+ * The chance of no finish within the step limit.
+ */
+unfinished: number, 
+/**
+ * How many states were followed.
+ */
+states: number, };
+
+/**
+ * The exact mean of a metric over the runs of a node.
+ */
+export type ExactMetric = { metric: string, 
+/**
+ * `number` or `boolean`.
+ */
+type: "number" | "boolean", 
+/**
+ * `None` if no run finishes.
+ */
+mean: number | null, };
+
+/**
+ * The exact numbers of one policy at a node.
+ */
+export type ExactNode = { basis: ExactBasis, 
+/**
+ * The chance of arrival here, of all runs. Only with a basis from the start.
+ */
+here?: number, 
+/**
+ * The chance, from here, of reaching the step limit before the next step. 0 without a spread.
+ */
+unfinished: number, 
+/**
+ * How the runs here end. `None` without a spread, or if it cannot be worked out.
+ */
+follows?: ExactFollows, 
+/**
+ * Why `follows` is missing, when there is a spread.
+ */
+unsolved?: string, };
+
+/**
+ * The chance of an outcome.
+ */
+export type ExactOutcome = { outcome: string | null, share: number, };
+
+/**
+ * The exact chance of a child, for one policy.
+ */
+export type ExactStep = { 
+/**
+ * The chance of the whole chain, of the parent's runs.
+ */
+step: number, 
+/**
+ * The chance of arrival there, of all runs. Only with a basis from the start.
+ */
+here?: number, };
 
 /**
  * How long players take to see an outcome.
@@ -446,7 +554,7 @@ here: Chance,
 /**
  * `None` if no run of this policy gets here, as is `state`.
  */
-follows: Follows | null, state: StateHere | null, };
+follows: Follows | null, state: StateHere | null, exact: ExactNode, };
 
 /**
  * The body of a request to open a node.
@@ -543,7 +651,11 @@ export type OtherPolicy = { runs: number,
 /**
  * Of the runs of the node. `None` if the policy has none there.
  */
-share: number | null, };
+share: number | null, 
+/**
+ * The exact share of those not shown, where the policy has a spread at the node.
+ */
+exact?: number, };
 
 /**
  * The children that are not shown.

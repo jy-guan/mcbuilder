@@ -19,6 +19,7 @@ mod random;
 mod run;
 mod simulate;
 mod solve;
+mod spread;
 mod trace;
 mod trail;
 
@@ -36,6 +37,7 @@ pub(crate) use self::run::{env, problem};
 pub(crate) use self::simulate::Halt;
 pub use self::simulate::{Failure, Observer, Plan, SimulateError};
 pub use self::solve::{End, Solution, Unsolved};
+pub(crate) use self::spread::{Expansion, Position, Spread};
 pub use self::trace::{Counters, Entry, Odds, Step, Trace, Value, What};
 pub(crate) use self::trail::{Rules, StepKey, Walker};
 use crate::formula::{Compiled, CompiledCall, ItemId, State};

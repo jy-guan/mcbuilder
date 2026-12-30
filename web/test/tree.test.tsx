@@ -8,6 +8,7 @@ import type { Chance, Child, Job, Opened, TreeStep } from '../src/api/types.ts';
 import { formatHash, parseHash } from '../src/lib/hash.ts';
 import { check, DEFAULTS, formOf } from '../src/lib/settings.ts';
 import {
+  basisText,
   childPath,
   CLOSED,
   close,
@@ -17,6 +18,7 @@ import {
   reopen,
   slots,
   tooltip,
+  unsolvedText,
 } from '../src/lib/tree.ts';
 
 // What Mantine asks of a browser and jsdom lacks.
@@ -63,6 +65,7 @@ function opened(
       here: chance(100, 100),
       follows: { ends: [], outcomes: [], metrics: [] },
       state: { variables: [], collections: [], statuses: [] },
+      exact: { basis: { kind: 'none', why: 'it rolls dice' }, unfinished: 0 },
     })),
     children: children.map(
       (c): Child => ({
@@ -160,6 +163,43 @@ describe('a line', () => {
     expect(tooltip('p', null, chance(0, 100), 0, 100)).toBe(
       'p\nThis step: not taken\nGetting here: 0% (0–0), 0 of 100',
     );
+  });
+
+  it('says the exact chances beside the sampled ones', () => {
+    const exact = { step: 0.7984, here: 0.312 };
+    expect(described('p', chance(50, 100), chance(31, 100), 100, exact)).toBe(
+      'p: step 50% (50–50), 50 of 100; here 31% (31–31), exact 79.84%, exact here 31.2%',
+    );
+    expect(described('p', chance(0, 100), chance(0, 100), 100, { step: 1e-4 })).toBe(
+      'p: not taken, exact 0.01%',
+    );
+    expect(described('p', chance(0, 100), chance(0, 100), 100, { step: 0 })).toBe('p: not taken');
+    expect(tooltip('p', null, chance(0, 100), 0, 100, { step: 0.25 })).toContain('\nexact 25%');
+  });
+
+  it('says what the exact numbers follow from', () => {
+    const none = { unfinished: 0 };
+    const start = { ...none, basis: { kind: 'start', states: 1 } } as const;
+    expect(basisText(start)).toBe('Exact from the start, 1 state');
+    const shared = {
+      ...none,
+      basis: { kind: 'shared' as const, at: [step('x')], why: 'dice', runs: 7980, states: 3 },
+    };
+    expect(basisText(shared)).toBe(
+      'Exact from main.a: x, where all 7,980 runs were in one state: dice',
+    );
+    expect(basisText({ ...none, basis: { kind: 'none', why: 'dice' } })).toBe('Not exact: dice');
+  });
+
+  it('says why what follows is not exact once if it is so for all', () => {
+    const of = (policy: string, unsolved?: string) => ({
+      policy,
+      exact: { unfinished: 0, unsolved, basis: { kind: 'start', states: 1 } } as const,
+    });
+    expect(unsolvedText([of('a', 'big'), of('b', 'big')])).toEqual([
+      'What follows is not exact: big',
+    ]);
+    expect(unsolvedText([of('a', 'big'), of('b')])).toEqual(['a: What follows is not exact: big']);
   });
 });
 

@@ -131,6 +131,9 @@ enum Command {
         /// Threads to use. Without it, one for each processor.
         #[arg(long, value_name = "N")]
         threads: Option<NonZeroUsize>,
+        /// The most states that the exact numbers of one policy hold at once.
+        #[arg(long, default_value = "200000", value_name = "N")]
+        most: usize,
         /// The node to open, as `graph.node: way > graph.node: way`. Without it, the start.
         #[arg(long, value_name = "PATH")]
         open: Option<String>,
@@ -275,6 +278,7 @@ pub fn run_with(registry: Registry) {
             runs,
             seed,
             threads,
+            most,
             open,
             unfold,
             depth,
@@ -285,6 +289,7 @@ pub fn run_with(registry: Registry) {
                 runs,
                 seed,
                 threads,
+                most,
                 open,
                 unfold,
                 depth,

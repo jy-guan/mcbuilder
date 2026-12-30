@@ -449,6 +449,8 @@ pub fn tree(model: &Arc<Model>, runs: u64, unfold: &[&str]) -> Tree {
         runs: NonZeroU64::new(runs).unwrap(),
         threads: NonZeroUsize::new(4).unwrap(),
         unfold: unfold.iter().map(ToString::to_string).collect(),
+        // Few, as the walks open thousands of nodes and do not look at the exact numbers.
+        states: 1000,
         ..TreeSettings::new(all_policies(model))
     };
     model.tree(settings, |_| {}).unwrap()
@@ -468,6 +470,10 @@ pub fn leaves(tree: &Tree) -> Vec<(Vec<TreeStep>, Vec<u64>)> {
         }
         for child in node.children {
             let path = [&start[..], &child.chain].concat();
+            // Those that only a spread reaches hold no runs, and may be without end.
+            if child.policies.iter().all(|p| p.here.runs == 0) {
+                continue;
+            }
             if child.leaf {
                 let runs = child.policies.iter().map(|p| p.here.runs).collect();
                 leaves.push((path, runs));

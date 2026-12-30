@@ -718,6 +718,31 @@ build, `balatro` at 10,000 runs, as a fold, in seconds:
 
 The server keeps only one tree in memory: the newest one. It opens at most one node at a time.
 
+**Step 18, measured.** A separate Python calculation gives the chance of every path of `tower` and
+`coinflip`. The exact chances of the tree equal it at every node that has them: 104 nodes and
+policies of `tower` and 38 of `coinflip`. The largest difference is 1.5e-15. The sampled numbers
+of every example are the same as before, and `mcb exact` gives the same output.
+
+The tree follows the states of each policy from the start. It merges states that differ only in
+their number of steps, and keeps the largest. This changes no chance unless a run can reach the
+step limit, and then the tree keeps them apart again. The states of `tower` still grow fast,
+because a fight leaves its variables behind. At the default limit of 200,000 states, `random` has
+exact numbers at 34 of its 46 nodes, and the three policies at 126 of 138. With `--most 2000000`,
+all nodes have them, in 13.8 s. What follows is seldom exact on `tower`: from the start, it needs
+more than 5,000,000 states. On `target`, the start is exact and the shot is not, because
+`spatial` rolls dice. On `balatro`, nothing is exact, because of the deal. Times through the
+server, release build, 10,000 runs, in seconds:
+
+| | One policy | All of them |
+| --- | --- | --- |
+| `tower`: open the start | 0.003 | 0.007 |
+| `tower`: open a node 3 deep, one level at a time / cold | 0.046 / 0.048 | 0.067 / 0.085 |
+| `tower`, `fight` unfolded: open a node 10 deep, one level at a time / cold | 0.042 / 0.044 | 0.046 / 0.050 |
+| `balatro`: open a node 12 blinds deep, cold | 0.09 | 0.49 |
+
+The exact numbers add about 0.04 s to each open on `tower`, mostly for the solve of what follows.
+They add nothing measurable on `balatro`.
+
 **Not in milestone 3:** trees of campaigns, groups of runs by a formula, and edit functions.
 
 ## Later milestones

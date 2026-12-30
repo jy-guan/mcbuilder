@@ -4,6 +4,7 @@
 mod bins;
 mod choices;
 mod combos;
+mod exact;
 mod options;
 mod signals;
 mod stats;
@@ -20,6 +21,7 @@ pub use self::choices::{ChoiceReport, OptionCount};
 pub use self::combos::{
     Combo, ComboRunError, ComboSettings, CombosError, CombosPolicy, CombosReport, CouldMiss, Held,
 };
+pub use self::exact::{ExactBasis, ExactFollows, ExactMetric, ExactNode, ExactStep, HIGHER_LIMIT};
 pub use self::options::{
     Mean, Measure, OptionResult, OptionsError, OptionsPolicy, OptionsReport, TestedChoice,
     TestedOption, TrialError,
@@ -34,8 +36,8 @@ pub use self::tree::{
 use crate::error::Error;
 pub use crate::runtime::Value;
 use crate::runtime::{
-    Failure, Metric, Model, NodeId, Observer, Plan, PolicyId, Record, Run, SimulateError, Unsolved,
-    env, problem,
+    End, Failure, Metric, Model, NodeId, Observer, Plan, PolicyId, Record, Run, SimulateError,
+    Unsolved, env, problem,
 };
 
 /// The most groups a metric may have.
@@ -260,6 +262,7 @@ pub struct ExactPolicy {
 
 /// The chance of an outcome.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ExactOutcome {
     pub outcome: Option<String>,
     pub share: f64,
@@ -267,6 +270,7 @@ pub struct ExactOutcome {
 
 /// The chance of an end at a node.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ExactEnd {
     pub node: String,
     pub outcome: Option<String>,
@@ -391,6 +395,60 @@ impl Layout {
             outcome_of,
             end_at,
         }
+    }
+}
+
+/// What the ends of a solution add up to.
+struct Totals {
+    /// The chance of each `end` node of the layout.
+    ends: Vec<f64>,
+    /// The chance of each outcome of the layout.
+    outcomes: Vec<f64>,
+    /// Each metric recorded at `run_end`, with its position among the metrics.
+    metrics: Vec<(usize, Recorded)>,
+}
+
+impl Totals {
+    fn new(model: &Model, layout: &Layout, solved: &[End]) -> Result<Self, Unsolved> {
+        let count = layout.outcomes.len();
+        let mut ends = vec![0.0; layout.ends.len()];
+        let mut outcomes = vec![0.0; count];
+        let mut metrics: Vec<(usize, Recorded)> = model
+            .end_metrics
+            .iter()
+            .map(|&index| (index, Recorded::new(count)))
+            .collect();
+        for end in solved {
+            let at = layout.end_at[end.node.0];
+            let outcome = layout.outcome_of[at];
+            ends[at] += end.chance;
+            outcomes[outcome] += end.chance;
+            if end.chance == 0.0 {
+                continue;
+            }
+            for (index, recorded) in &mut metrics {
+                let metric = &model.metrics[*index];
+                let env = env(&end.state);
+                let value = |formula: &crate::runtime::Formula| {
+                    let value = formula.code.eval(&env);
+                    let value = value.map_err(|fault| fault.at(&formula.origin));
+                    value.map(|value| value + 0.0).map_err(Unsolved::Failed)
+                };
+                let recording = value(&metric.value)?;
+                let group = match &metric.by {
+                    Some(by) => recorded.group(key(value(by)?)),
+                    None => None,
+                };
+                for cell in [Some(0), Some(1 + outcome), group].into_iter().flatten() {
+                    recorded.cells[cell].add(recording, end.chance);
+                }
+            }
+        }
+        Ok(Self {
+            ends,
+            outcomes,
+            metrics,
+        })
     }
 }
 
@@ -969,42 +1027,12 @@ impl Model {
             .solve_with(start, most, progress)
             .map_err(ExactError::Unsolved)?;
         let layout = Layout::new(self);
-        let outcomes = layout.outcomes.len();
-        let mut ends = vec![0.0; layout.ends.len()];
-        let mut shares = vec![0.0; outcomes];
-        let mut metrics: Vec<(usize, Recorded)> = self
-            .end_metrics
-            .iter()
-            .map(|&index| (index, Recorded::new(outcomes)))
-            .collect();
-        for end in &solution.ends {
-            let at = layout.end_at[end.node.0];
-            let outcome = layout.outcome_of[at];
-            ends[at] += end.chance;
-            shares[outcome] += end.chance;
-            if end.chance == 0.0 {
-                continue;
-            }
-            for (index, recorded) in &mut metrics {
-                let metric = &self.metrics[*index];
-                let env = env(&end.state);
-                let value = |formula: &crate::runtime::Formula| {
-                    let value = formula.code.eval(&env);
-                    let value = value.map_err(|fault| fault.at(&formula.origin));
-                    value
-                        .map(|value| value + 0.0)
-                        .map_err(|error| ExactError::Unsolved(Unsolved::Failed(error)))
-                };
-                let recording = value(&metric.value)?;
-                let group = match &metric.by {
-                    Some(by) => recorded.group(key(value(by)?)),
-                    None => None,
-                };
-                for cell in [Some(0), Some(1 + outcome), group].into_iter().flatten() {
-                    recorded.cells[cell].add(recording, end.chance);
-                }
-            }
-        }
+        let totals = Totals::new(self, &layout, &solution.ends).map_err(ExactError::Unsolved)?;
+        let Totals {
+            ends,
+            outcomes: shares,
+            metrics,
+        } = totals;
         let metrics = metrics.iter().map(|(index, recorded)| {
             metric_report(self, &layout, *index, recorded, |cell| {
                 (Some(cell.moments.weight), cell.spread(1e-12, 0.0))

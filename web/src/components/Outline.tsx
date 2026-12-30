@@ -10,6 +10,7 @@ import {
   described,
   LISTED,
   pathText,
+  possible,
   stepText,
   takes,
   tooltip,
@@ -56,24 +57,33 @@ function Cell({
   one,
   share,
   note,
+  exact,
   tip: text,
 }: {
   one: Shown;
   /** `null` where the policy has no run. */
   share: number | null;
   note?: string;
+  /** The exact chance of the step, where there is one. */
+  exact?: number;
   tip: string;
 }) {
   const tip = useTip();
   return (
     <span className="node-cell" style={coloured(one.slot)} {...tip(text)}>
       {share === null ? (
-        <span className="quiet">not taken</span>
+        <>
+          <span className="quiet">not taken</span>
+          {exact !== undefined && <span className="node-exact">= {format.exact(exact)}</span>}
+        </>
       ) : (
         <>
           <span className="node-share">
             <span className="node-track">
               <span className="node-bar" style={{ width: `${share * 100}%` }} />
+              {exact !== undefined && (
+                <span className="node-tick" style={{ left: `${exact * 100}%` }} />
+              )}
             </span>
             {format.percent(share)}
           </span>
@@ -279,8 +289,10 @@ export function Outline({ root, runs, shown, rows, view, onChange, onUnfold }: P
           const each = shown.map((one) => {
             const share = others.policies[one.index]!.share;
             const about = one.policy === null ? '' : `${one.policy}: `;
+            const exact = others.policies[one.index]!.exact;
             const text = share === null ? 'none' : format.percent(share);
-            return { one, share, text: `${about}${text}` };
+            const also = exact === undefined ? '' : `, exact ${format.exact(exact)}`;
+            return { one, share, exact, text: `${about}${text}${also}` };
           });
           return (
             <div
@@ -293,8 +305,8 @@ export function Outline({ root, runs, shown, rows, view, onChange, onUnfold }: P
                 {label}
               </span>
               <span className="node-cells">
-                {each.map(({ one, share, text }) => (
-                  <Cell key={one.index} one={one} share={share} tip={text} />
+                {each.map(({ one, share, exact, text }) => (
+                  <Cell key={one.index} one={one} share={share} exact={exact} tip={text} />
                 ))}
               </span>
             </div>
@@ -308,7 +320,7 @@ export function Outline({ root, runs, shown, rows, view, onChange, onUnfold }: P
         });
         const label = [
           pathText(chain),
-          ...cells.map((c) => described(c.one.policy, c.step, c.here, c.parent)),
+          ...cells.map((c) => described(c.one.policy, c.step, c.here, c.parent, c.exact)),
         ].join('; ');
         const whole = view.chains.has(row.key) || chain.length <= 3;
         const graphs = [...new Set(chain.flatMap((step) => step.graph ?? []))];
@@ -354,13 +366,14 @@ export function Outline({ root, runs, shown, rows, view, onChange, onUnfold }: P
               </span>
             </span>
             <span className="node-cells">
-              {cells.map(({ one, step, here, parent }) => (
+              {cells.map(({ one, step, here, parent, exact }) => (
                 <Cell
                   key={one.index}
                   one={one}
                   share={takes(step) ? step.share : null}
                   note={ofAll(here)}
-                  tip={tooltip(one.policy, step, here, parent, runs)}
+                  exact={takes(step) ? exact?.step : possible(exact) ? exact.step : undefined}
+                  tip={tooltip(one.policy, step, here, parent, runs, exact)}
                 />
               ))}
             </span>

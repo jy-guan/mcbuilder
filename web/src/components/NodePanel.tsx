@@ -2,9 +2,25 @@
 
 import { Button, Code, CopyButton, Loader, Table } from '@mantine/core';
 import { useState, type ReactNode } from 'react';
-import type { Chance, Difference, Follows, Opened, Spread, TreeInfo } from '../api/types.ts';
+import type {
+  Chance,
+  Difference,
+  ExactFollows,
+  Follows,
+  Opened,
+  Spread,
+  TreeInfo,
+} from '../api/types.ts';
 import * as format from '../lib/format.ts';
-import { interval, pathText, takes, type Path, type Row } from '../lib/tree.ts';
+import {
+  basisText,
+  interval,
+  pathText,
+  takes,
+  unsolvedText,
+  type Path,
+  type Row,
+} from '../lib/tree.ts';
 import { Swatch, type Shown } from './Outline.tsx';
 import { TwoLines } from './TwoLines.tsx';
 
@@ -36,6 +52,8 @@ interface Thing {
   name: string;
   /** What one policy has of it, by its place in the report. */
   cell: (index: number) => ReactNode;
+  /** The exact value that one policy has of it, where there is one. */
+  exact?: (index: number) => ReactNode;
 }
 
 /**
@@ -55,11 +73,15 @@ function ByPolicy({
   rows: Thing[];
 }) {
   const only = shown.length === 1 ? shown[0]! : null;
+  const exact = rows.some((row) => shown.some((one) => row.exact?.(one.index) !== undefined));
+  const found = (row: Thing, index: number) =>
+    exact && <Table.Td className="exact">{row.exact?.(index) ?? '-'}</Table.Td>;
   return (
     <Table className="numbers" aria-label={label} horizontalSpacing="xs">
       <colgroup>
         <col className="first" />
         <col />
+        {exact && <col className="exact" />}
       </colgroup>
       <Table.Thead>
         <Table.Tr>
@@ -71,6 +93,7 @@ function ByPolicy({
           ) : (
             <Table.Th colSpan={2}>{head}</Table.Th>
           )}
+          {exact && <Table.Th>Exact</Table.Th>}
         </Table.Tr>
       </Table.Thead>
       {only ? (
@@ -79,6 +102,7 @@ function ByPolicy({
             <Table.Tr key={i}>
               <Table.Th scope="row">{row.name}</Table.Th>
               <Table.Td>{row.cell(only.index)}</Table.Td>
+              {found(row, only.index)}
             </Table.Tr>
           ))}
         </Table.Tbody>
@@ -86,7 +110,7 @@ function ByPolicy({
         rows.map((row, i) => (
           <Table.Tbody key={i}>
             <Table.Tr className="group">
-              <Table.Th scope="rowgroup" colSpan={2}>
+              <Table.Th scope="rowgroup" colSpan={exact ? 3 : 2}>
                 {row.name}
               </Table.Th>
             </Table.Tr>
@@ -96,6 +120,7 @@ function ByPolicy({
                   <Name one={one} />
                 </Table.Th>
                 <Table.Td>{row.cell(one.index)}</Table.Td>
+                {found(row, one.index)}
               </Table.Tr>
             ))}
           </Table.Tbody>
@@ -116,11 +141,17 @@ function Part({ title, children }: { title: string; children: ReactNode }) {
 
 function outcomes(shown: Shown[], node: Opened, progress: string | null) {
   // Every policy that gets here has the same outcomes, metrics and ends.
-  const all = node.policies.find((p) => p.follows)?.follows;
+  const sampled = node.policies.find((p) => p.follows)?.follows;
+  const solved = node.policies.find((p) => p.exact.follows)?.exact.follows;
+  const all = sampled ?? solved;
   if (!all) return null;
   const of = (read: (follows: Follows) => string) => (index: number) => {
     const follows = node.policies[index]!.follows;
     return follows ? <TwoLines text={read(follows)} /> : '-';
+  };
+  const exact = (read: (follows: ExactFollows) => string) => (index: number) => {
+    const follows = node.policies[index]!.exact.follows;
+    return follows ? read(follows) : undefined;
   };
   const metrics = all.metrics
     .map((metric, index) => ({ metric, index }))
@@ -137,6 +168,7 @@ function outcomes(shown: Shown[], node: Opened, progress: string | null) {
             const o = f.outcomes[i]!;
             return format.share(o.share, o.low, o.high);
           }),
+          exact: exact((f) => format.exact(f.outcomes[i]!.share)),
         }))}
       />
       {metrics.length > 0 && (
@@ -149,6 +181,11 @@ function outcomes(shown: Shown[], node: Opened, progress: string | null) {
             cell: of((f) => {
               const m = f.metrics[index]!;
               return format.mean(m.mean, m.low, m.high, m.type === 'boolean');
+            }),
+            exact: exact((f) => {
+              const m = f.metrics[index]!;
+              if (m.mean === null) return '-';
+              return m.type === 'boolean' ? format.exact(m.mean) : format.figured(m.mean, 5);
             }),
           }))}
         />
@@ -163,9 +200,30 @@ function outcomes(shown: Shown[], node: Opened, progress: string | null) {
             const e = f.ends[i]!;
             return format.share(e.share, e.low, e.high);
           }),
+          exact: exact((f) => format.exact(f.ends[i]!.share)),
         }))}
       />
     </>
+  );
+}
+
+/** What the exact numbers follow from, a line for each policy. */
+function Basis({ node, shown }: { node: Opened; shown: Shown[] }) {
+  return (
+    <div className="basis" role="note" aria-label="Exact numbers">
+      {shown.map((one) => (
+        <p key={one.index}>
+          <Name one={one} />
+          {one.policy !== null && ': '}
+          {basisText(node.policies[one.index]!.exact)}
+        </p>
+      ))}
+      {unsolvedText(node.policies).map((line) => (
+        <p key={line} className="quiet">
+          {line}
+        </p>
+      ))}
+    </div>
   );
 }
 
@@ -229,7 +287,7 @@ function Items({ node, shown, index }: { node: Opened; shown: Shown[]; index: nu
 
 function State({ node, shown }: { node: Opened; shown: Shown[] }) {
   const all = node.policies.find((p) => p.state)?.state;
-  if (!all) return null;
+  if (!all) return <p className="quiet">No run gets here.</p>;
   const statuses = [
     ...new Set(node.policies.flatMap((p) => p.state?.statuses.map((s) => s.status) ?? [])),
   ];
@@ -332,6 +390,10 @@ export function NodePanel({ info, shown, path, node, error, line }: Props) {
         const parent = row.parent.policies[index]!.here.runs;
         return takes(step) ? <Counted chance={step} of={parent} /> : 'not taken';
       },
+      exact: (index) => {
+        const found = row.child.policies[index]!.exact;
+        return found && format.exact(found.step);
+      },
     });
   }
   chances.push({
@@ -339,6 +401,10 @@ export function NodePanel({ info, shown, path, node, error, line }: Props) {
     cell: (index) => {
       const here = row?.child.policies[index]!.here ?? node?.policies[index]!.here;
       return here ? <Counted chance={here} of={info.runs} /> : '-';
+    },
+    exact: (index) => {
+      const found = row ? row.child.policies[index]!.exact?.here : node?.policies[index]!.exact.here;
+      return found === undefined ? undefined : format.exact(found);
     },
   });
   return (
@@ -360,6 +426,7 @@ export function NodePanel({ info, shown, path, node, error, line }: Props) {
       )}
       {error !== undefined && <p role="alert">{error}</p>}
       {!node && error === undefined && <Loader size="sm" aria-label="Opening" />}
+      {node && <Basis node={node} shown={shown} />}
       <Part title="How likely">
         <ByPolicy label="How likely" head="Chance" shown={shown} rows={chances} />
       </Part>

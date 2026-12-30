@@ -947,3 +947,45 @@ fn a_tree_of_two_policies_has_a_line_for_the_gap_between_them() {
     // Every run gets to the start under both.
     assert!(line.ends_with(", here points 0 [0, 0]"), "{line}");
 }
+
+#[test]
+fn a_tree_has_the_exact_chances_beside_the_sampled_ones_or_says_why_not() {
+    let run = |arguments: &[&str], project: &str| {
+        let output = mcb(arguments, project);
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        text(&output.stdout)
+    };
+    let found = run(&["tree", "--runs", "500", "--depth", "1"], "coinflip");
+    assert!(
+        found.contains("\nExact from the start, 1 state\n"),
+        "{found}"
+    );
+    assert!(found.contains("= 68.256%"), "{found}");
+    assert!(found.contains("= 60%"), "{found}");
+    let found = run(
+        &["tree", "--runs", "500", "--depth", "1", "--most", "1"],
+        "tower",
+    );
+    assert!(
+        found.contains("random: Not exact: there are more than 1 states"),
+        "{found}"
+    );
+    assert!(!found.contains(" = "), "{found}");
+    // The limit has digit groups, and only the text says how to raise it.
+    let small = ["tree", "--runs", "500", "--depth", "1", "--most", "1000"];
+    let found = run(&small, "tower");
+    let why = "there are more than 1,000 states to follow";
+    assert!(found.contains(why), "{found}");
+    assert!(found.contains("(raise it with --most)"), "{found}");
+    let found = run(&[&small[..], &["--json"]].concat(), "tower");
+    assert!(found.contains(why), "{found}");
+    assert!(!found.contains("raise it"), "{found}");
+    // Three policies are too wide for the exact chances to stand beside the others.
+    let found = run(&["tree", "--runs", "10000", "--depth", "1"], "tower");
+    assert!(
+        found
+            .lines()
+            .any(|line| line.trim_start().starts_with("= ")),
+        "{found}"
+    );
+}

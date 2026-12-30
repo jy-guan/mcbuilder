@@ -883,6 +883,7 @@ table.counts tbody th {
 }
 
 .node-track {
+  position: relative;
   flex: none;
   width: 2.75rem;
   height: 8px;
@@ -895,6 +896,22 @@ table.counts tbody th {
   height: 100%;
   background: var(--series);
   border-radius: 0 4px 4px 0;
+}
+
+/* The exact chance, over the sampled bar. It reads on every series colour. */
+.node-tick {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--mantine-color-text);
+  box-shadow: 0 0 0 1px var(--mantine-color-body);
+}
+
+.node-exact {
+  color: var(--quiet);
+  font-size: 0.75rem;
 }
 
 .node-note {
@@ -924,6 +941,28 @@ table.counts tbody th {
 
 .node-panel col.first {
   width: 42%;
+}
+
+.node-panel col.exact {
+  width: 24%;
+}
+
+/* With the exact chances, the names have less room. */
+.node-panel table:has(col.exact) col.first {
+  width: 34%;
+}
+
+.node-panel table.numbers td.exact {
+  white-space: nowrap;
+}
+
+.basis {
+  margin-top: 0.75rem;
+}
+
+.basis p {
+  margin: 0 0 0.35rem;
+  overflow-wrap: anywhere;
 }
 
 .node-panel th,
