@@ -1,4 +1,4 @@
-//! The steps of a run, as the tree of [`Game::tree`] sees them.
+//! The steps of a run, as the tree of [`Model::tree`] sees them.
 //!
 //! A step is the way a run took out of a node that has more than one. Like a
 //! trace's [`Log`](super::trace::Log), a [`Trail`] is carried by a [`Run`] only
@@ -6,14 +6,14 @@
 //!
 //! Graphs are folded unless named, apart from the start graph. A call into a
 //! folded graph is one step, taken on return, and nothing run inside it is one.
-//! Which nodes add a step follows from the game alone ([`Rules`]), so a run can
+//! Which nodes add a step follows from the model alone ([`Rules`]), so a run can
 //! be stopped just before its next one, saved, and carried on from there.
 
 use std::mem::{size_of, size_of_val};
 use std::sync::Arc;
 
 use super::run::{Run, Snapshot};
-use super::{Action, Draw, Game, NodeId, PolicyId, Return};
+use super::{Action, Draw, Model, NodeId, PolicyId, Return};
 use crate::error::Error;
 use crate::formula::ItemId;
 
@@ -36,7 +36,7 @@ pub(crate) type StepKey = (NodeId, Way);
 /// A way that no run takes, for a name that stands for none.
 const NO_WAY: Way = Way::Index(u32::MAX);
 
-/// What of a game decides its steps, for one choice of graphs to unfold.
+/// What of a model decides its steps, for one choice of graphs to unfold.
 pub(crate) struct Rules {
     /// The nodes that add a step, when reached outside every folded graph.
     stops: Vec<bool>,
@@ -49,9 +49,9 @@ pub(crate) struct Rules {
 impl Rules {
     /// Unfolds these graphs. An error gives one that there is not, and those
     /// there are.
-    pub fn new(game: &Game, unfold: &[String]) -> Result<Self, (String, Vec<String>)> {
+    pub fn new(model: &Model, unfold: &[String]) -> Result<Self, (String, Vec<String>)> {
         let mut graphs: Vec<&str> = Vec::new();
-        for node in &game.nodes {
+        for node in &model.nodes {
             if !graphs.contains(&node.graph.as_str()) {
                 graphs.push(&node.graph);
             }
@@ -60,13 +60,13 @@ impl Rules {
             let known = graphs.iter().map(ToString::to_string).collect();
             return Err((unknown.clone(), known));
         }
-        let start = &game.nodes[game.entry.0].graph;
+        let start = &model.nodes[model.entry.0].graph;
         let folded = |graph: &String| graph != start && !unfold.contains(graph);
-        let items = || game.items.iter().map(|item| item.name.clone());
-        let mut stops = Vec::with_capacity(game.nodes.len());
-        let mut folds = vec![false; game.nodes.len()];
-        let mut names = Vec::with_capacity(game.nodes.len());
-        for (index, node) in game.nodes.iter().enumerate() {
+        let items = || model.items.iter().map(|item| item.name.clone());
+        let mut stops = Vec::with_capacity(model.nodes.len());
+        let mut folds = vec![false; model.nodes.len()];
+        let mut names = Vec::with_capacity(model.nodes.len());
+        for (index, node) in model.nodes.iter().enumerate() {
             let open = !folded(&node.graph);
             let mut listed = Vec::new();
             let stop = match &node.action {
@@ -84,10 +84,10 @@ impl Rules {
                 }
                 Action::Draw(_) => open,
                 Action::Call { entry, next } => {
-                    let called = &game.nodes[entry.0].graph;
+                    let called = &model.nodes[entry.0].graph;
                     folds[index] = folded(called);
                     if let Return::ByOutcome(targets) = next {
-                        listed = game.outcome_names(called, targets.len());
+                        listed = model.outcome_names(called, targets.len());
                     }
                     open && folds[index] && listed.len() > 1
                 }
@@ -124,7 +124,7 @@ impl Snapshot {
     }
 }
 
-impl Game {
+impl Model {
     /// The outcomes of a graph, in the order of their positions.
     fn outcome_names(&self, graph: &str, count: usize) -> Vec<String> {
         let mut names = vec![String::new(); count];
@@ -140,7 +140,7 @@ impl Game {
         names
     }
 
-    /// The graphs that [`Game::tree`] can unfold, in the order of the project:
+    /// The graphs that [`Model::tree`] can unfold, in the order of the project:
     /// all but the start graph, which is never folded.
     pub fn unfoldable(&self) -> Vec<String> {
         let start = &self.nodes[self.entry.0].graph;
@@ -252,12 +252,12 @@ impl Run<'_> {
     /// made.
     #[inline(never)]
     pub(super) fn trail_moved(&mut self, id: NodeId) {
-        let game = self.game;
+        let model = self.model;
         let snapshot = &self.snapshot;
         let Some(trail) = &mut self.trail else {
             return;
         };
-        match &game.nodes[id.0].action {
+        match &model.nodes[id.0].action {
             Action::Check { .. } => trail.note(id, Way::Index(snapshot.node.0 as u32)),
             Action::Call { .. } if trail.inside.is_none() && trail.rules.folds[id.0] => {
                 trail.inside = Some((id, snapshot.calls.len()));
@@ -288,7 +288,7 @@ impl Run<'_> {
     #[inline(never)]
     pub(super) fn trail_picked(&mut self, id: NodeId, from: usize, place: usize) {
         let held = &self.snapshot.state.collections[from];
-        let pass = self.game.items.len();
+        let pass = self.model.items.len();
         let item = held.get(place).map_or(pass, |item| item.0);
         self.trail_way(id, item);
     }
@@ -298,7 +298,7 @@ impl Run<'_> {
     pub(super) fn trail_drawn(&mut self, id: NodeId, draw: &Draw, kept: usize) {
         let drawn = &self.snapshot.state.collections[draw.into][kept..];
         let drawn: Vec<u32> = drawn.iter().map(|&ItemId(item)| item as u32).collect();
-        let drawn = self.game.by_name(drawn);
+        let drawn = self.model.by_name(drawn);
         if let Some(trail) = &mut self.trail {
             trail.note(id, Way::Items(drawn));
         }
@@ -312,8 +312,8 @@ pub(crate) struct Walker<'g> {
 }
 
 impl<'g> Walker<'g> {
-    pub fn new(game: &'g Game, rules: &Arc<Rules>) -> Self {
-        let mut run = game.start(None, 0, 0);
+    pub fn new(model: &'g Model, rules: &Arc<Rules>) -> Self {
+        let mut run = model.start(None, 0, 0);
         run.keep_apart();
         // Metrics and choices are of no use here.
         run.recording = false;
@@ -365,10 +365,10 @@ impl<'g> Walker<'g> {
     fn run_to_stop(&mut self) -> Result<(), Error> {
         while let Some(node) = self.run.snapshot.position() {
             let calls = self.run.snapshot.calls.len();
-            let game = self.run.game;
+            let model = self.run.model;
             let trail = self.trail();
             // An `end` of the start graph that returns to a caller is no step.
-            let returns = calls > 0 && matches!(game.nodes[node.0].action, Action::End { .. });
+            let returns = calls > 0 && matches!(model.nodes[node.0].action, Action::End { .. });
             if trail.inside.is_none() && trail.rules.stops[node.0] && !returns {
                 break;
             }

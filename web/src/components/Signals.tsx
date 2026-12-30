@@ -15,7 +15,7 @@ const QUANTILES = ['0.05', '0.25', '0.5', '0.75', '0.95'] as const;
 function missing(names: Names, fields: (keyof Names)[]): string | null {
   const left = fields.filter((field) => names[field] === null).map((field) => `\`${field}\``);
   if (left.length === 0) return null;
-  return `To see this, add ${left.join(' and ')} to \`signals\` in game.yaml.`;
+  return `To see this, add ${left.join(' and ')} to \`signals\` in project.yaml.`;
 }
 
 /** Text with the names in backticks written as code. */
@@ -60,7 +60,7 @@ export function Signals({ report }: { report: Report }) {
           <Text>
             Signals say how close losses are, where runs end, how long the wait between wins is, how
             much the policy matters and how strong the player is at each level. To see them, add a
-            `signals` block to game.yaml with `win`, `progress`, `margin`, `near` and `power`.
+            `signals` block to project.yaml with `win`, `progress`, `margin`, `near` and `power`.
           </Text>
         </p>
       ) : (
@@ -100,7 +100,7 @@ function Losses({ report, names }: Props) {
         <>
           {names.near === null ? (
             <p className="quiet">
-              <Text>To see the share of near misses, add `near` to `signals` in game.yaml.</Text>
+              <Text>To see the share of near misses, add `near` to `signals` in project.yaml.</Text>
             </p>
           ) : (
             <ul className="rows" aria-label="Near misses">
@@ -235,7 +235,7 @@ function Waits({ report, names }: Props) {
 function Gaps({ report, names }: Props) {
   const lack =
     names.win === null && names.progress === null
-      ? 'To see this, add `win` or `progress` to `signals` in game.yaml.'
+      ? 'To see this, add `win` or `progress` to `signals` in project.yaml.'
       : report.gaps.length === 0
         ? 'This needs two policies.'
         : null;

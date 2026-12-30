@@ -6,7 +6,7 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::thread;
 
-use mcbuilder_engine::model::Project;
+use mcbuilder_engine::project::Project;
 use mcbuilder_engine::{Error, Loaded, Registry, SchemaFile, load};
 
 use crate::output::{complain, print, say};
@@ -38,9 +38,12 @@ pub(crate) fn serve(
     threads: Option<NonZeroUsize>,
 ) -> bool {
     // Its contents may be wrong, as they are shown until they are fixed.
-    if !folder.join("game.yaml").is_file() {
+    // A folder with only the old main file is served, so that loading can say
+    // to rename it.
+    let main = |file| folder.join(file).is_file();
+    if !main("project.yaml") && !main("game.yaml") {
         let folder = folder.display();
-        complain!("error: there is no project in {folder}: it has no game.yaml");
+        complain!("error: there is no project in {folder}: it has no project.yaml");
         return false;
     }
     let read = move |file: &str| read_file(&folder, file);

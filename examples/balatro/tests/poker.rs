@@ -2,8 +2,8 @@
 
 use std::num::{NonZeroU64, NonZeroUsize};
 
-use mcbuilder_engine::model::Scalar;
-use mcbuilder_engine::runtime::{Game, Snapshot, What};
+use mcbuilder_engine::project::Scalar;
+use mcbuilder_engine::runtime::{Model, Snapshot, What};
 use mcbuilder_engine::{Loaded, load};
 use mcbuilder_example_balatro::cards::DECK;
 
@@ -19,21 +19,21 @@ fn read(file: &str) -> String {
         .replace("\r\n", "\n")
 }
 
-/// `game.yaml` without its metrics and the `signals` that name them, for
+/// `project.yaml` without its metrics and the `signals` that name them, for
 /// projects that drop the outcome and state these need.
-fn without_signals(game: &str) -> String {
-    let game = &game[..game.find("signals:").unwrap()];
+fn without_signals(text: &str) -> String {
+    let text = &text[..text.find("signals:").unwrap()];
     let metrics = "  metrics: metrics.yaml\n";
-    assert!(game.contains(metrics));
-    game.replace(metrics, "")
+    assert!(text.contains(metrics));
+    text.replace(metrics, "")
 }
 
-fn build(loaded: Loaded) -> Game {
+fn build(loaded: Loaded) -> Model {
     let registry = mcbuilder_example_balatro::registry();
-    Game::new(&loaded.into_project().unwrap(), &registry).unwrap()
+    Model::new(&loaded.into_project().unwrap(), &registry).unwrap()
 }
 
-fn project(edit: impl Fn(&str, String) -> String) -> Game {
+fn project(edit: impl Fn(&str, String) -> String) -> Model {
     build(load(&mcbuilder_example_balatro::registry(), |file| {
         Ok(edit(file, read(file)))
     }))
@@ -42,9 +42,9 @@ fn project(edit: impl Fn(&str, String) -> String) -> Game {
 /// The project with one `run` node that does `effects`, and nothing else.
 /// `state` is put over the variables of the same names; an empty line removes
 /// one.
-fn doing(effects: &str, state: &[(&str, &str)]) -> Game {
+fn doing(effects: &str, state: &[(&str, &str)]) -> Model {
     project(|file, text| match file {
-        "game.yaml" => without_signals(&text).replace(
+        "project.yaml" => without_signals(&text).replace(
             "[graphs/run.yaml, graphs/round.yaml, graphs/shop.yaml]",
             "[graphs/run.yaml]",
         ),
@@ -79,17 +79,17 @@ fn a_first_deal_has_a_flush_as_often_as_counted() {
         / ways(52, 8);
     assert!((chance - 0.0696).abs() < 0.00005, "{chance}");
 
-    let game = doing(&format!("{SHUFFLE}, {DEAL}"), &[]);
+    let model = doing(&format!("{SHUFFLE}, {DEAL}"), &[]);
     let runs = 200_000;
     let flushes = simulate(
-        &game,
+        &model,
         None,
         1,
         runs,
         NonZeroUsize::new(8).unwrap(),
         || 0u64,
         |count, snapshot| {
-            *count += u64::from(number(&game, snapshot.state(), "suited") >= 5.0);
+            *count += u64::from(number(&model, snapshot.state(), "suited") >= 5.0);
         },
         |count, part| *count += part,
     )
@@ -98,26 +98,26 @@ fn a_first_deal_has_a_flush_as_often_as_counted() {
     assert!((flushes as f64 / runs as f64 - chance).abs() <= 4.0 * error);
 }
 
-fn set(game: &Game, snapshot: &Snapshot, name: &str) -> u64 {
-    number(game, snapshot.state(), name) as u64
+fn set(model: &Model, snapshot: &Snapshot, name: &str) -> u64 {
+    number(model, snapshot.state(), name) as u64
 }
 
 #[test]
 fn a_round_never_shows_a_card_twice() {
-    let game = project(|_, text| text);
+    let model = project(|_, text| text);
     let (mut rounds, mut plays, mut digs) = (0, 0, 0);
-    for policy in game.policies() {
+    for policy in model.policies() {
         for n in 0..200 {
-            let mut run = game.start(game.policy(policy), 1, n);
+            let mut run = model.start(model.policy(policy), 1, n);
             // The cards that have left the hand this round.
             let (mut used, mut held, mut deck) = (0, 0, 0);
             let (mut shuffled, mut discards) = (false, 0.0);
             while run.step().unwrap() {
-                let now = set(&game, run.snapshot(), "held");
-                let left = set(&game, run.snapshot(), "deck");
+                let now = set(&model, run.snapshot(), "held");
+                let left = set(&model, run.snapshot(), "deck");
                 if left == DECK && now == 0 {
                     (used, held, deck, shuffled) = (0, 0, DECK, true);
-                    discards = number(&game, run.snapshot().state(), "discards_left");
+                    discards = number(&model, run.snapshot().state(), "discards_left");
                     rounds += 1;
                     continue;
                 }
@@ -135,7 +135,7 @@ fn a_round_never_shows_a_card_twice() {
                 if new != 0 {
                     assert_eq!(now.count_ones(), 8.min((now | deck).count_ones()));
                 }
-                let discards_left = number(&game, run.snapshot().state(), "discards_left");
+                let discards_left = number(&model, run.snapshot().state(), "discards_left");
                 match gone {
                     0 => {}
                     _ if discards_left < discards => digs += 1,
@@ -153,7 +153,7 @@ fn a_round_never_shows_a_card_twice() {
 fn a_pair_of_aces_scores_64() {
     // A♠ A♥ 9♥ 7♠ 4♦ 2♣.
     let held: u64 = [12, 25, 20, 5, 41, 26].iter().map(|bit| 1u64 << bit).sum();
-    let game = project(|file, text| match file {
+    let model = project(|file, text| match file {
         // The round from the node that plays the hand.
         "graphs/round.yaml" => {
             let from = text.find("  shuffle:\n").unwrap();
@@ -168,11 +168,11 @@ fn a_pair_of_aces_scores_64() {
              b: {{ type: call, graph: round, next: {{ beaten: z, lost: z }} }}\n  \
              z: {{ type: end }}\n"
         ),
-        "game.yaml" => without_signals(&text).replace(", graphs/shop.yaml", ""),
+        "project.yaml" => without_signals(&text).replace(", graphs/shop.yaml", ""),
         "policies.yaml" => "random: { type: random }\n".to_string(),
         _ => text,
     });
-    let trace = game.trace(None, 1, 0, NonZeroU64::MIN);
+    let trace = model.trace(None, 1, 0, NonZeroU64::MIN);
     assert_eq!(trace.error, None);
     let entries = || trace.steps.iter().flat_map(|step| &step.events);
     let notes: Vec<&str> = entries()
@@ -182,21 +182,21 @@ fn a_pair_of_aces_scores_64() {
         })
         .collect();
     assert_eq!(notes, ["played pair A♠ A♥, with 2♣ 4♦ 7♠"]);
-    let mut run = game.start(None, 1, 0);
+    let mut run = model.start(None, 1, 0);
     run.finish().unwrap();
     let state = run.snapshot().state();
-    assert_eq!(number(&game, state, "score"), 64.0);
-    assert_eq!(number(&game, state, "held"), f64::from(1u32 << 20));
+    assert_eq!(number(&model, state, "score"), 64.0);
+    assert_eq!(number(&model, state, "held"), f64::from(1u32 << 20));
 }
 
 #[test]
 fn deals_and_discards_say_what_they_did() {
     let discard = "{ module: poker_discard, with: { aim: \"'kind'\" } }";
-    let game = doing(
+    let model = doing(
         &format!("{SHUFFLE}, {DEAL}, {discard}, {DEAL}, {DEAL}"),
         &[],
     );
-    let trace = game.trace(None, 1, 0, NonZeroU64::MIN);
+    let trace = model.trace(None, 1, 0, NonZeroU64::MIN);
     let notes: Vec<String> = trace.steps[0]
         .events
         .iter()
@@ -220,8 +220,8 @@ fn deals_and_discards_say_what_they_did() {
 
 #[track_caller]
 fn fails(effects: &str, state: &[(&str, &str)], expected: &str) {
-    let game = doing(effects, state);
-    let mut run = game.start(None, 1, 0);
+    let model = doing(effects, state);
+    let mut run = model.start(None, 1, 0);
     let error = run.finish().expect_err(expected).to_string();
     assert!(error.contains(expected), "{error}");
 }
@@ -265,12 +265,12 @@ fn what_is_wrong_is_reported() {
     fails(&format!("{SHUFFLE}, {DEAL}"), &[("suited", "")], "'suited'");
     // All 52 cards are a set.
     let line = "  held: { type: number, start: 4503599627370495 }\n";
-    let game = doing(PLAY, &[("held", line)]);
-    let mut run = game.start(None, 1, 0);
+    let model = doing(PLAY, &[("held", line)]);
+    let mut run = model.start(None, 1, 0);
     run.finish().unwrap();
     let state = run.snapshot().state();
     assert_eq!(
-        game.variable(state, "hand"),
+        model.variable(state, "hand"),
         Some(Scalar::Text("straight_flush".to_string()))
     );
 }

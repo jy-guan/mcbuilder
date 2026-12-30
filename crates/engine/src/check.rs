@@ -7,7 +7,7 @@ use indexmap::{IndexMap, IndexSet};
 use crate::error::{Error, suggestion};
 use crate::formula::{ItemId, Scope};
 use crate::load::{Broken, Kind};
-use crate::model::{
+use crate::project::{
     CallNext, Combos, Effect, Graph, Modifier, Node, NodeKind, Origin, Policy, Project, Ref,
     Scalar, Scores, Value, VarType,
 };

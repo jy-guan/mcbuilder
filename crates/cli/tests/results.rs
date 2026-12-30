@@ -183,7 +183,7 @@ fn a_failed_run_gives_the_command_that_explains_it() {
     fs::create_dir_all(&root).unwrap();
     let files = [
         (
-            "game.yaml",
+            "project.yaml",
             "version: 1\nstart: main\ninclude: { state: state.yaml, graphs: main.yaml }\n",
         ),
         (
@@ -362,7 +362,7 @@ fn run_writes_the_signals_between_the_outcomes_and_the_policies() {
     let start = with.find("\nLost runs:").unwrap();
     let end = with.find("\n=== random ===").unwrap();
     let expected = format!("{}{}", &with[..start], &with[end..]);
-    copy.edit("game.yaml", |text| {
+    copy.edit("project.yaml", |text| {
         text[..text.find("signals:").unwrap()].to_string()
     });
     assert_eq!(copy.run("5"), expected);
@@ -458,7 +458,7 @@ fn options_shows_a_boolean_metric_as_a_share_and_its_difference_in_points() {
     fs::create_dir_all(&root).unwrap();
     let files = [
         (
-            "game.yaml",
+            "project.yaml",
             "version: 1
 start: main
 include: { state: state.yaml, graphs: main.yaml, policies: policies.yaml, metrics: metrics.yaml }
@@ -513,7 +513,7 @@ nodes:
 fn a_failed_trial_gives_the_command_that_leads_up_to_it() {
     let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("a failing option");
     fs::create_dir_all(&root).unwrap();
-    let game = "version: 1
+    let main = "version: 1
 start: main
 include: { state: state.yaml, graphs: main.yaml, policies: policies.yaml, metrics: metrics.yaml }
 ";
@@ -528,7 +528,7 @@ nodes:
   b: { type: end }
 ";
     let files = [
-        ("game.yaml", game),
+        ("project.yaml", main),
         (
             "state.yaml",
             "variables:\n  x: { type: number, start: 0 }\n",
@@ -677,17 +677,17 @@ fn combos_writes_a_table_for_each_policy() {
 fn combo_project(name: &str, items: &str, graph: &str) -> PathBuf {
     let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
     fs::create_dir_all(&root).unwrap();
-    let game = "version: 1
+    let main = "version: 1
 start: main
 include: { state: state.yaml, items: items.yaml, graphs: main.yaml }
 combos: { into: owned, measure: x }
 ";
-    let game = game.replace(
+    let main = main.replace(
         "graphs: main.yaml",
         "graphs: main.yaml, metrics: metrics.yaml",
     );
     let files = [
-        ("game.yaml", game.as_str()),
+        ("project.yaml", main.as_str()),
         (
             "state.yaml",
             "variables:\n  x: { type: number, start: 0 }\ncollections:\n  owned: {}\n",

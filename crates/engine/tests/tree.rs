@@ -1,23 +1,23 @@
-//! [`Game::tree`]: the paths that runs take.
+//! [`Model::tree`]: the paths that runs take.
 
 mod common;
 
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::sync::Arc;
 
-use mcbuilder_engine::model::Scalar;
 use mcbuilder_engine::module::{EffectCall, Input, Module, Use};
+use mcbuilder_engine::project::Scalar;
 use mcbuilder_engine::report::{
     Chance, Difference, Opened, Spread, Tree, TreeError, TreeSettings, TreeStep,
 };
-use mcbuilder_engine::runtime::{Game, PolicyId};
+use mcbuilder_engine::runtime::{Model, PolicyId};
 use mcbuilder_engine::{Registry, load};
 
 use crate::common::{
     Small, X, all_policies, build, close, ends_add_up, example, leaves, nested, tree,
 };
 
-fn built(name: &str) -> Arc<Game> {
+fn built(name: &str) -> Arc<Model> {
     Arc::new(build(&example(name).into_project().unwrap()))
 }
 
@@ -60,7 +60,7 @@ const ON: [(&str, f64); 2] = [("miss", 0.3), ("hit", 0.5)];
 /// For each chance that the weights give at depths 1 to 3, how often the 95%
 /// interval of its estimate holds it, over `seeds` trees of 2,000 runs.
 fn coverage(seeds: u64) -> f64 {
-    let game = built("tower");
+    let model = built("tower");
     let swing = |way: &str| format!("fight.swing: {way} > fight.result: swing");
     // The paths opened, and the chance of getting to each.
     let mut nodes = vec![(String::new(), 1.0)];
@@ -77,9 +77,9 @@ fn coverage(seeds: u64) -> f64 {
             runs: NonZeroU64::new(2000).unwrap(),
             unfold: vec!["fight".to_string()],
             threads: NonZeroUsize::new(4).unwrap(),
-            ..TreeSettings::new(vec![game.policy("random")])
+            ..TreeSettings::new(vec![model.policy("random")])
         };
-        let tree = game.tree(settings, |_| {}).unwrap();
+        let tree = model.tree(settings, |_| {}).unwrap();
         for (at, here) in &nodes {
             let node = open(&tree, at);
             for (way, chance) in [("miss", 0.3), ("hit", 0.5), ("crit", 0.2)] {
@@ -117,15 +117,15 @@ fn intervals_hold_the_exact_chances_over_a_thousand_seeds() {
 #[test]
 fn each_policy_has_the_numbers_of_its_own_tree() {
     for (name, unfold) in [("tower", &[][..]), ("shop", &[]), ("tower", &["shop"])] {
-        let game = built(name);
-        let merged = tree(&game, 500, unfold);
-        for (index, policy) in all_policies(&game).into_iter().enumerate() {
+        let model = built(name);
+        let merged = tree(&model, 500, unfold);
+        for (index, policy) in all_policies(&model).into_iter().enumerate() {
             let settings = TreeSettings {
                 runs: NonZeroU64::new(500).unwrap(),
                 unfold: unfold.iter().map(ToString::to_string).collect(),
                 ..TreeSettings::new(vec![policy])
             };
-            let alone = game.tree(settings, |_| {}).unwrap();
+            let alone = model.tree(settings, |_| {}).unwrap();
             same_numbers(&merged, &alone, index);
         }
     }
@@ -167,16 +167,16 @@ fn same_numbers(merged: &Tree, alone: &Tree, index: usize) {
 
 #[test]
 fn threads_and_the_memory_for_snapshots_change_nothing() {
-    let game = built("tower");
+    let model = built("tower");
     let build = |threads: usize, memory: usize| {
         let settings = TreeSettings {
             runs: NonZeroU64::new(600).unwrap(),
             threads: NonZeroUsize::new(threads).unwrap(),
             memory,
             unfold: vec!["shop".to_string()],
-            ..TreeSettings::new(all_policies(&game))
+            ..TreeSettings::new(all_policies(&model))
         };
-        game.tree(settings, |_| {}).unwrap()
+        model.tree(settings, |_| {}).unwrap()
     };
     let plain = build(1, 256 << 20);
     // Room for a node or two, so that nodes are dropped.
@@ -216,9 +216,9 @@ impl Module for Roll {
     }
 }
 
-/// Every full path of a game without policies.
-fn paths(game: &Arc<Game>) -> Vec<String> {
-    let tree = tree(game, 200, &[]);
+/// Every full path of a model without policies.
+fn paths(model: &Arc<Model>) -> Vec<String> {
+    let tree = tree(model, 200, &[]);
     let mut paths: Vec<String> = leaves(&tree).iter().map(|leaf| text(&leaf.0)).collect();
     paths.sort();
     paths
@@ -235,12 +235,12 @@ fn a_draw_is_the_set_of_its_items_in_the_order_of_their_names() {
 ",
         ..Small::default()
     };
-    let game = Arc::new(small.build());
+    let model = Arc::new(small.build());
     assert_eq!(
-        paths(&game),
+        paths(&model),
         ["main.a: ant, mid, zed > main.b: nothing > main.c: end"]
     );
-    let tree = tree(&game, 10, &[]);
+    let tree = tree(&model, 10, &[]);
     // Names may be written in any order.
     let node = open(&tree, "main.a: zed, ant, mid");
     assert_eq!(text(&node.path), "main.a: ant, mid, zed");
@@ -271,16 +271,16 @@ fn checks_picks_and_ends_are_named_and_effects_are_not_steps() {
 ",
         ..Small::default()
     };
-    let game = Arc::new(small.build_with(&registry));
+    let model = Arc::new(small.build_with(&registry));
     assert_eq!(
-        paths(&game),
+        paths(&model),
         [
             "main.b: high > main.high: end",
             "main.b: low > main.low: apple > main.take: apple > main.won: win",
             "main.b: low > main.low: apple > main.take: pass > main.won: win",
         ]
     );
-    let tree = tree(&game, 200, &[]);
+    let tree = tree(&model, 200, &[]);
     let state = open(&tree, "main.b: low").policies[0]
         .state
         .clone()
@@ -299,12 +299,12 @@ fn checks_picks_and_ends_are_named_and_effects_are_not_steps() {
 
 #[test]
 fn a_folded_call_is_one_step_and_an_unfolded_one_shows_its_own() {
-    let game = Arc::new(build(&nested()));
+    let model = Arc::new(build(&nested()));
     assert_eq!(
-        paths(&game),
+        paths(&model),
         ["main.a: even > main.c: even", "main.a: odd > main.b: odd"]
     );
-    let unfolded = tree(&game, 200, &["count"]);
+    let unfolded = tree(&model, 200, &["count"]);
     let inside = |way: &str| {
         let checks = "count.enough: again > ".repeat(4);
         format!("{checks}count.enough: last > count.pick: {way} > main.")
@@ -325,7 +325,7 @@ fn a_folded_call_is_one_step_and_an_unfolded_one_shows_its_own() {
 }
 
 /// Ten outcomes, each as likely, then an end.
-fn ten() -> Arc<Game> {
+fn ten() -> Arc<Model> {
     let outcomes: Vec<String> = (0..10)
         .map(|i| format!("o{i}: {{ weight: 1, next: z }}"))
         .collect();
@@ -333,17 +333,17 @@ fn ten() -> Arc<Game> {
         "  a: {{ type: chance, outcomes: {{ {} }} }}\n  z: {{ type: end }}\n",
         outcomes.join(", ")
     );
-    Arc::new(common::game(X, &nodes))
+    Arc::new(common::model(X, &nodes))
 }
 
-fn shown(game: &Arc<Game>, cover: f64, most: usize) -> (usize, Opened) {
+fn shown(model: &Arc<Model>, cover: f64, most: usize) -> (usize, Opened) {
     let settings = TreeSettings {
         cover,
         most,
         runs: NonZeroU64::new(1000).unwrap(),
         ..TreeSettings::new(vec![None])
     };
-    let tree = game.tree(settings, |_| {}).unwrap();
+    let tree = model.tree(settings, |_| {}).unwrap();
     let node = tree.open(&[], |_| {}).unwrap();
     let shown = node.children.iter().take_while(|c| c.shown).count();
     assert_eq!(node.children.iter().filter(|c| c.shown).count(), shown);
@@ -353,8 +353,8 @@ fn shown(game: &Arc<Game>, cover: f64, most: usize) -> (usize, Opened) {
 
 #[test]
 fn the_likeliest_children_are_shown_and_the_rest_counted() {
-    let game = ten();
-    let (at_most, node) = shown(&game, 0.9, 8);
+    let model = ten();
+    let (at_most, node) = shown(&model, 0.9, 8);
     assert_eq!((at_most, node.children.len()), (8, 10));
     let hidden: u64 = node.children[8..]
         .iter()
@@ -370,18 +370,18 @@ fn the_likeliest_children_are_shown_and_the_rest_counted() {
     assert!(shares.is_sorted_by(|a, b| a >= b));
 
     // Until they hold half, for which fewer are enough.
-    let (half, node) = shown(&game, 0.5, 10);
+    let (half, node) = shown(&model, 0.5, 10);
     let held: u64 = node.children[..half]
         .iter()
         .map(|c| c.policies[0].here.runs)
         .sum();
     assert!(held >= 500 && held - node.children[half - 1].policies[0].here.runs < 500);
     // At least one, whatever the threshold.
-    assert_eq!(shown(&game, 0.0, 8).0, 1);
-    assert_eq!(shown(&game, 0.9, 0).0, 1);
-    assert_eq!(shown(&game, 1.0, 10).0, 10);
+    assert_eq!(shown(&model, 0.0, 8).0, 1);
+    assert_eq!(shown(&model, 0.9, 0).0, 1);
+    assert_eq!(shown(&model, 1.0, 10).0, 10);
     // Never "1 other": a lone child left over is shown instead.
-    let (all, node) = shown(&game, 0.9, 9);
+    let (all, node) = shown(&model, 0.9, 9);
     assert_eq!((all, node.others.children), (10, 0));
 }
 
@@ -398,8 +398,8 @@ q: { type: weighted, scores: { main.a: { zeta: \"0\", alpha: \"1\" } } }
 ",
         ..Small::default()
     };
-    let game = Arc::new(small.build());
-    let tree = tree(&game, 100, &[]);
+    let model = Arc::new(small.build());
+    let tree = tree(&model, 100, &[]);
     let root = open(&tree, "");
     assert_eq!(
         chains(&root),
@@ -422,8 +422,8 @@ q: { type: weighted, scores: { main.a: { zeta: \"0\", alpha: \"1\" } } }
 
 #[test]
 fn a_path_that_cannot_be_opened_says_why() {
-    let game = built("tower");
-    let tree = tree(&game, 100, &[]);
+    let model = built("tower");
+    let tree = tree(&model, 100, &[]);
     let fail = |at: &str| tree.open(&path(at), |_| {}).unwrap_err();
     assert_eq!(
         fail("climb.nowhere: x").to_string(),
@@ -452,9 +452,9 @@ fn a_path_that_cannot_be_opened_says_why() {
 
     let settings = TreeSettings {
         unfold: vec!["cellar".to_string()],
-        ..TreeSettings::new(all_policies(&game))
+        ..TreeSettings::new(all_policies(&model))
     };
-    let error = game.tree(settings, |_| {}).err().unwrap();
+    let error = model.tree(settings, |_| {}).err().unwrap();
     assert_eq!(
         error.to_string(),
         "no graph called 'cellar'; the project has: climb, fight, shop"
@@ -468,10 +468,10 @@ fn a_failed_run_gives_no_tree() {
   b: { type: effect, do: [{ set: x, to: \"1 / x\" }], next: c }
   c: { type: end }
 ";
-    let game = Arc::new(common::game(X, nodes));
+    let model = Arc::new(common::model(X, nodes));
     let settings = TreeSettings::new(vec![None::<PolicyId>]);
-    let error = game.tree(settings, |_| {}).err().unwrap();
-    let report = game.report(&common::plan(None, 1, 10_000, 1), |_| {});
+    let error = model.tree(settings, |_| {}).err().unwrap();
+    let report = model.report(&common::plan(None, 1, 10_000, 1), |_| {});
     let TreeError::Run(error) = error else {
         panic!("{error}");
     };
@@ -480,10 +480,10 @@ fn a_failed_run_gives_no_tree() {
 
 #[test]
 fn a_folded_call_says_which_graph_it_would_unfold() {
-    let game = built("tower");
+    let model = built("tower");
     // All but the start graph, which is never folded.
-    assert_eq!(game.unfoldable(), ["fight", "shop"]);
-    let tree = tree(&game, 100, &[]);
+    assert_eq!(model.unfoldable(), ["fight", "shop"]);
+    let tree = tree(&model, 100, &[]);
     let root = open(&tree, "");
     for child in &root.children {
         for step in &child.chain {
@@ -502,8 +502,8 @@ fn a_folded_call_says_which_graph_it_would_unfold() {
 
 /// After `l`, `sure` goes up and `either` goes either way; up wins with `x` 2,
 /// down loses with 1. After `r`, neither has a say, and `x` stays 0.
-fn gapped(signals: &str) -> Arc<Game> {
-    let game = format!(
+fn gapped(signals: &str) -> Arc<Model> {
+    let main = format!(
         "version: 1\nstart: main\n{signals}include: {{ state: state.yaml, graphs: main.yaml, \
          policies: policies.yaml, metrics: metrics.yaml }}\n"
     );
@@ -520,7 +520,7 @@ fn gapped(signals: &str) -> Arc<Game> {
 ";
     let loaded = load(&Registry::default(), |file| {
         Ok(match file {
-            "game.yaml" => game.clone(),
+            "project.yaml" => main.clone(),
             "state.yaml" => format!("variables:\n{X}"),
             "policies.yaml" => {
                 "sure: { type: weighted, scores: { main.b: { up: \"1\", down: \"0\" } } }
@@ -589,13 +589,13 @@ fn means_of(found: Option<Difference>, (m1, v1): (f64, f64), (m2, v2): (f64, f64
 
 #[test]
 fn gaps_are_those_worked_out_by_hand() {
-    let game = gapped("signals: { win: win, progress: done }\n");
-    let (sure, either) = (game.policy("sure"), game.policy("either"));
+    let model = gapped("signals: { win: win, progress: done }\n");
+    let (sure, either) = (model.policy("sure"), model.policy("either"));
     let settings = TreeSettings {
         runs: NonZeroU64::new(1000).unwrap(),
         ..TreeSettings::new(vec![either, sure])
     };
-    let tree = game.tree(settings, |_| {}).unwrap();
+    let tree = model.tree(settings, |_| {}).unwrap();
     assert_eq!(tree.info().progress.as_deref(), Some("done"));
     let n = 1000;
     let runs = |at: &str, policy: usize| open(&tree, at).policies[policy].here.runs;
@@ -645,17 +645,17 @@ fn gaps_are_those_worked_out_by_hand() {
 
 #[test]
 fn gaps_are_empty_where_there_is_nothing_to_compare() {
-    let game = gapped("signals: { win: win, progress: done }\n");
-    let either = game.policy("either");
-    let build = |game: &Arc<Game>, policies, runs| {
+    let model = gapped("signals: { win: win, progress: done }\n");
+    let either = model.policy("either");
+    let build = |model: &Arc<Model>, policies, runs| {
         let settings = TreeSettings {
             runs: NonZeroU64::new(runs).unwrap(),
             ..TreeSettings::new(policies)
         };
-        game.tree(settings, |_| {}).unwrap()
+        model.tree(settings, |_| {}).unwrap()
     };
     // The same player twice.
-    let tree = build(&game, vec![either, either], 500);
+    let tree = build(&model, vec![either, either], 500);
     for at in [
         "",
         "main.a: l",
@@ -672,17 +672,17 @@ fn gaps_are_empty_where_there_is_nothing_to_compare() {
         assert_eq!(gap.progress.as_ref().unwrap().difference, 0.0);
     }
     // One player has nobody to differ from.
-    assert!(open(&build(&game, vec![either], 100), "").gaps.is_empty());
+    assert!(open(&build(&model, vec![either], 100), "").gaps.is_empty());
     // One run says nothing of the spread of a mean.
-    let gap = open(&build(&game, vec![either, either], 1), "")
+    let gap = open(&build(&model, vec![either, either], 1), "")
         .gaps
         .remove(0);
     let progress = gap.progress.unwrap();
     assert_eq!((progress.low, progress.high), (None, None));
 
-    let game = gapped("");
-    let both = vec![game.policy("either"), game.policy("sure")];
-    let gap = open(&build(&game, both, 100), "").gaps.remove(0);
+    let model = gapped("");
+    let both = vec![model.policy("either"), model.policy("sure")];
+    let gap = open(&build(&model, both, 100), "").gaps.remove(0);
     assert!(gap.here.is_some());
     assert_eq!((gap.win, gap.progress), (None, None));
 }

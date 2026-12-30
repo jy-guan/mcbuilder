@@ -1,4 +1,4 @@
-//! [`Game::combos_report`], and runs that are given items.
+//! [`Model::combos_report`], and runs that are given items.
 
 mod common;
 
@@ -9,7 +9,7 @@ use mcbuilder_engine::report::{
     Combo, ComboRunError, ComboSettings, CombosError, CombosPolicy, CombosReport, CouldMiss,
     Difference,
 };
-use mcbuilder_engine::runtime::{Game, Observer, PolicyId, Step, What};
+use mcbuilder_engine::runtime::{Model, Observer, PolicyId, Step, What};
 use mcbuilder_engine::{Loaded, Registry, load};
 
 use crate::common::{Tower, close, plan};
@@ -24,7 +24,7 @@ struct Project {
     graphs: Vec<&'static str>,
     /// Lines of the `combos` block.
     combos: String,
-    /// The `signals` of `game.yaml`, if any.
+    /// The `signals` of `project.yaml`, if any.
     signals: &'static str,
     metrics: String,
 }
@@ -53,7 +53,7 @@ impl Project {
         let more: String = (0..self.graphs.len())
             .map(|i| format!(", g{i}.yaml"))
             .collect();
-        let game = format!(
+        let main = format!(
             "version: 1\nstart: main\nevents: [tick, bought]\n{}\
              include: {{ state: state.yaml, items: items.yaml, graphs: [main.yaml{more}], \
              policies: policies.yaml, metrics: metrics.yaml }}\ncombos:\n{}",
@@ -66,7 +66,7 @@ impl Project {
         );
         load(&Registry::default(), |file| {
             Ok(match file {
-                "game.yaml" => game.clone(),
+                "project.yaml" => main.clone(),
                 "state.yaml" => state.clone(),
                 "items.yaml" => self.items.clone(),
                 "policies.yaml" => "w: { type: random }\n".to_string(),
@@ -81,9 +81,9 @@ impl Project {
     }
 
     #[track_caller]
-    fn build(&self) -> Game {
+    fn build(&self) -> Model {
         let project = self.load().into_project().unwrap();
-        Game::new(&project, &Registry::default()).unwrap()
+        Model::new(&project, &Registry::default()).unwrap()
     }
 }
 
@@ -95,14 +95,14 @@ fn settings(screen: u64, top: u64) -> ComboSettings {
     }
 }
 
-fn all(game: &Game) -> Vec<Option<PolicyId>> {
-    game.policies().map(|name| game.policy(name)).collect()
+fn all(model: &Model) -> Vec<Option<PolicyId>> {
+    model.policies().map(|name| model.policy(name)).collect()
 }
 
 #[track_caller]
-fn combos(game: &Game, seed: u64, runs: u64, screen: u64, top: u64) -> CombosReport {
+fn combos(model: &Model, seed: u64, runs: u64, screen: u64, top: u64) -> CombosReport {
     let plan = plan(None, seed, runs, 4);
-    let report = game.combos_report(&plan, &all(game), &settings(screen, top), |_| {});
+    let report = model.combos_report(&plan, &all(model), &settings(screen, top), |_| {});
     report.unwrap()
 }
 
@@ -174,12 +174,12 @@ fn a_planted_pair_is_first_and_the_rest_are_nothing() {
             combos: format!("  into: owned\n  measure: {measure}\n"),
             ..planted(0.25, 8, 2, 0.0, 0.2)
         };
-        let game = project.build();
+        let model = project.build();
         // Seeds at which the intervals of all other pairs hold 0, and at which
         // that of the planted pair holds its value.
         let (mut nothing, mut value_held) = (0, 0);
         for seed in 0..seeds {
-            let report = combos(&game, seed, 1000, 300, 5);
+            let report = combos(&model, seed, 1000, 300, 5);
             assert_eq!((report.screen, report.tried), (300, 66));
             let pairs = &report.policies[0].pairs;
             assert_eq!(pairs.len(), 5);
@@ -233,8 +233,8 @@ fn a_combo_as_large_as_could_miss_is_kept_about_nine_times_in_ten() {
     let seeds = 300;
     // Five pairs are kept from each end, as by default.
     let found = |effect: f64, seed| {
-        let game = noisy(effect).build();
-        combos(&game, seed, 1, 100, 10).policies.remove(0)
+        let model = noisy(effect).build();
+        combos(&model, seed, 1, 100, 10).policies.remove(0)
     };
     // What could be missed where no pair does anything together.
     let missed: Vec<CouldMiss> = (0..seeds)
@@ -290,9 +290,9 @@ fn overlapping() -> Project {
 
 #[test]
 fn a_modest_pair_is_reported_among_many_that_hurt_more() {
-    let game = overlapping().build();
+    let model = overlapping().build();
     for seed in 0..20 {
-        let report = combos(&game, seed, 2000, 2000, 4);
+        let report = combos(&model, seed, 2000, 2000, 4);
         let policy = &report.policies[0];
         let first = &policy.pairs[0];
         assert_eq!(first.items, ["p", "q"], "seed {seed}");
@@ -303,8 +303,8 @@ fn a_modest_pair_is_reported_among_many_that_hurt_more() {
 
 #[test]
 fn an_odd_top_keeps_one_more_of_the_highest() {
-    let game = overlapping().build();
-    let report = combos(&game, 1, 2000, 2000, 3);
+    let model = overlapping().build();
+    let report = combos(&model, 1, 2000, 2000, 3);
     let policy = &report.policies[0];
     let values: Vec<f64> = policy.pairs.iter().map(|p| value(&p.combo)).collect();
     assert_eq!(policy.pairs[0].items, ["p", "q"]);
@@ -313,7 +313,7 @@ fn an_odd_top_keeps_one_more_of_the_highest() {
     assert!(missed.above > 0.0 && missed.below.unwrap() < -0.25);
 
     // With 1 there are none of the lowest.
-    let report = combos(&game, 1, 2000, 2000, 1);
+    let report = combos(&model, 1, 2000, 2000, 1);
     let policy = &report.policies[0];
     assert_eq!(policy.pairs.len(), 1);
     assert_eq!(policy.pairs[0].items, ["p", "q"]);
@@ -340,8 +340,8 @@ fn ties_are_broken_in_file_order_at_both_ends() {
 
 #[test]
 fn a_pair_that_hurts_itself_is_kept_and_comes_last() {
-    let game = planted(-0.3, 4, 2, 0.0, 0.5).build();
-    let report = combos(&game, 1, 5000, 500, 4);
+    let model = planted(-0.3, 4, 2, 0.0, 0.5).build();
+    let report = combos(&model, 1, 5000, 500, 4);
     let pairs = &report.policies[0].pairs;
     assert_eq!(pairs.len(), 4);
     let last = &pairs[3];
@@ -353,7 +353,7 @@ fn a_pair_that_hurts_itself_is_kept_and_comes_last() {
 
 #[test]
 fn intervals_of_a_win_that_never_happens_are_not_empty() {
-    let game = Project {
+    let model = Project {
         nodes: "  a:
     type: chance
     outcomes: { won: { weight: 0, next: won }, lost: { weight: 1, next: lost } }
@@ -366,7 +366,7 @@ fn intervals_of_a_win_that_never_happens_are_not_empty() {
         ..Project::default()
     }
     .build();
-    let report = combos(&game, 1, 200, 10, 10);
+    let report = combos(&model, 1, 200, 10, 10);
     let found = &report.policies[0];
     let normal = found.normal.as_ref().unwrap();
     assert_eq!(normal.mean, 0.0);
@@ -381,14 +381,14 @@ fn intervals_of_a_win_that_never_happens_are_not_empty() {
         }
     }
     // Screening cannot say what it could have missed either.
-    let report = combos(&game, 1, 200, 10, 1);
+    let report = combos(&model, 1, 200, 10, 1);
     assert_eq!(report.policies[0].could_miss, None);
 }
 
 #[test]
 fn one_run_says_nothing_of_the_spread_of_a_number() {
-    let game = Project::default().build();
-    let report = combos(&game, 1, 1, 10, 10);
+    let model = Project::default().build();
+    let report = combos(&model, 1, 1, 10, 10);
     let found = &report.policies[0];
     assert_eq!(found.normal.as_ref().unwrap().low, None);
     let combo = found.pairs[0].combo.as_ref().unwrap();
@@ -399,26 +399,26 @@ fn one_run_says_nothing_of_the_spread_of_a_number() {
 fn the_runs_without_items_are_those_of_run() {
     for at in ["", "  at: shop.stock\n"] {
         let lines = format!("  into: owned\n{at}  measure: floor_reached\n");
-        let tower = Tower::new().edit("game.yaml", "  into: owned\n", &lines);
+        let tower = Tower::new().edit("project.yaml", "  into: owned\n", &lines);
         let project = tower.load().into_project().unwrap();
-        let game = Game::new(&project, &common::registry()).unwrap();
+        let model = Model::new(&project, &common::registry()).unwrap();
         let runs = 3000;
-        let report = combos(&game, 7, runs, 100, 10);
-        for (policy, found) in all(&game).into_iter().zip(&report.policies) {
+        let report = combos(&model, 7, runs, 100, 10);
+        for (policy, found) in all(&model).into_iter().zip(&report.policies) {
             // Those that reach the shop with room for two.
             let (mut granted, mut floors) = (0, 0.0);
             for number in 0..runs {
-                let mut run = game.start(policy, 7, number);
+                let mut run = model.start(policy, 7, number);
                 let mut reached = at.is_empty();
                 while let Some(node) = run.snapshot().position() {
-                    let owned = game.items(run.snapshot().state(), "owned").unwrap();
+                    let owned = model.items(run.snapshot().state(), "owned").unwrap();
                     let owned = owned.count();
-                    reached |= game.name(node) == ("shop", "stock") && owned <= 1;
+                    reached |= model.name(node) == ("shop", "stock") && owned <= 1;
                     run.step().unwrap();
                 }
                 if reached {
                     granted += 1;
-                    floors += common::number(&game, run.snapshot().state(), "floor");
+                    floors += common::number(&model, run.snapshot().state(), "floor");
                 }
             }
             assert_eq!(found.granted, granted, "{at:?}");
@@ -428,7 +428,7 @@ fn the_runs_without_items_are_those_of_run() {
         }
         if at.is_empty() {
             let plan = plan(None, 7, runs, 4);
-            let run = game.report_policies(&plan, &all(&game), |_| {}).unwrap();
+            let run = model.report_policies(&plan, &all(&model), |_| {}).unwrap();
             for (run, found) in run.policies.iter().zip(&report.policies) {
                 let floor = run.metrics.iter().find(|m| m.metric == "floor_reached");
                 let floor = floor.unwrap().all.mean.unwrap();
@@ -470,8 +470,8 @@ nodes:
 
 #[test]
 fn items_are_given_at_the_first_visit_with_room_for_two() {
-    let game = rounds().build();
-    let report = combos(&game, 1, 10, 10, 10);
+    let model = rounds().build();
+    let report = combos(&model, 1, 10, 10, 10);
     let found = &report.policies[0];
     assert_eq!(found.granted, 10);
     // Not at the first visit, where one more would fit but not two: the items
@@ -505,9 +505,9 @@ fn a_run_that_never_gets_there_counts_only_for_what_is_held() {
         ..rounds()
     };
     for project in [full, never] {
-        let game = project.build();
+        let model = project.build();
         // Without screening every pair is listed; with it, none.
-        let report = combos(&game, 1, 10, 10, 10);
+        let report = combos(&model, 1, 10, 10, 10);
         let found = &report.policies[0];
         assert_eq!((found.granted, &found.normal), (0, &None));
         assert_eq!(found.pairs.len(), 3);
@@ -518,7 +518,7 @@ fn a_run_that_never_gets_there_counts_only_for_what_is_held() {
             );
         }
         assert_eq!(pair(found, "a", "b").held.runs, 0);
-        let report = combos(&game, 1, 10, 10, 1);
+        let report = combos(&model, 1, 10, 10, 1);
         let found = &report.policies[0];
         assert_eq!(
             (report.screen, found.granted, found.pairs.len()),
@@ -545,9 +545,9 @@ fn only_runs_that_got_the_items_are_compared() {
         combos: "  into: owned\n  at: main.s\n  measure: x\n".to_string(),
         ..Project::default()
     };
-    let game = project.build();
+    let model = project.build();
     let runs = 2000;
-    let report = combos(&game, 1, runs, 10, 10);
+    let report = combos(&model, 1, runs, 10, 10);
     let found = &report.policies[0];
     common::near(found.granted, runs, 0.3);
     // 1 in every run that got it, not 0.3 of one.
@@ -572,9 +572,9 @@ fn held_counts_runs_that_held_both_at_once() {
         .to_string(),
         ..Project::default()
     };
-    let game = project.build();
+    let model = project.build();
     let runs = 4000;
-    let report = combos(&game, 1, runs, 10, 10);
+    let report = combos(&model, 1, runs, 10, 10);
     let found = &report.policies[0];
     // All runs begin with a and c, which then make way for b.
     assert_eq!(pair(found, "a", "c").held.runs, runs);
@@ -584,9 +584,9 @@ fn held_counts_runs_that_held_both_at_once() {
     let bc = pair(found, "b", "c").held.runs;
     let went_back = (0..runs)
         .filter(|&run| {
-            let mut run = game.start(all(&game)[0], 1, run);
+            let mut run = model.start(all(&model)[0], 1, run);
             run.finish().unwrap();
-            common::number(&game, run.snapshot().state(), "x") == 1.0
+            common::number(&model, run.snapshot().state(), "x") == 1.0
         })
         .count() as u64;
     assert_eq!(ab + bc, went_back);
@@ -618,8 +618,8 @@ old: {}
         .to_string(),
         ..Project::default()
     };
-    let game = project.build();
-    let report = combos(&game, 1, 50, 10, 10);
+    let model = project.build();
+    let report = combos(&model, 1, 50, 10, 10);
     // 6 and then 7 in every arm and every run, and nothing for being bought.
     let found = pair(&report.policies[0], "a", "b");
     assert_eq!(alone(found), [13.0, 0.0]);
@@ -639,12 +639,12 @@ b: { modifiers: [{ event: tick, do: [{ add: x, by: 1 }] }] }
         .to_string(),
         ..Project::default()
     };
-    let game = project.build();
-    let report = combos(&game, 1, 1, 10, 10);
+    let model = project.build();
+    let report = combos(&model, 1, 1, 10, 10);
     // 2 * 1 + 1, against 1 without any.
     assert_eq!(value(&report.policies[0].pairs[0].both), 2.0);
     let names = ["b".to_string(), "a".to_string()];
-    let trace = game.trace_granting(all(&game)[0], 1, 0, &names).unwrap();
+    let trace = model.trace_granting(all(&model)[0], 1, 0, &names).unwrap();
     let first = &trace.steps[0].events[0].what;
     let What::Grant { items, to } = first else {
         panic!("{first:?}");
@@ -659,11 +659,11 @@ b: { modifiers: [{ event: tick, do: [{ add: x, by: 1 }] }] }
 
 #[test]
 fn a_traced_run_is_given_what_fits() {
-    let game = rounds().build();
-    let policy = all(&game)[0];
+    let model = rounds().build();
+    let policy = all(&model)[0];
     let given = |items: &[&str]| {
         let items: Vec<String> = items.iter().map(|&item| item.to_string()).collect();
-        let trace = game.trace_granting(policy, 1, 0, &items).unwrap();
+        let trace = model.trace_granting(policy, 1, 0, &items).unwrap();
         let grant = |step: &Step| {
             step.events
                 .iter()
@@ -684,7 +684,7 @@ fn a_traced_run_is_given_what_fits() {
         (ungiven.at.as_deref(), &ungiven.into[..]),
         (Some("shop.s"), "owned")
     );
-    let error = game.trace_granting(policy, 1, 0, &["c".to_string()]);
+    let error = model.trace_granting(policy, 1, 0, &["c".to_string()]);
     assert_eq!(error.unwrap_err(), "no item called 'c'");
     let coin = common::build(&common::coinflip());
     let error = coin.trace_granting(None, 1, 0, &["a".to_string()]);
@@ -694,9 +694,9 @@ fn a_traced_run_is_given_what_fits() {
 
 #[test]
 fn mistakes_in_combos_are_named() {
-    let tower = |lines: &str| Tower::new().edit("game.yaml", "  into: owned\n", lines);
-    let field = |name: &str| format!("game.yaml: combos.{name}");
-    let block = "game.yaml: combos";
+    let tower = |lines: &str| Tower::new().edit("project.yaml", "  into: owned\n", lines);
+    let field = |name: &str| format!("project.yaml: combos.{name}");
+    let block = "project.yaml: combos";
     tower("  into: ownd\n").fails(&[(&field("into"), "no collection called 'ownd'")]);
     tower("  tag: blade\n").fails(&[(block, "'into'")]);
     tower("  into: owned\n  tag: blad\n").fails(&[(&field("tag"), "no tag called 'blad'")]);
@@ -725,10 +725,10 @@ fn mistakes_in_combos_are_named() {
     );
     // With `at`, what fits is found out as the runs go.
     let lines = "  into: owned\n  at: shop.stock\n";
-    let at = room("capacity: 1").edit("game.yaml", "  into: owned\n", lines);
+    let at = room("capacity: 1").edit("project.yaml", "  into: owned\n", lines);
     assert!(at.errors().is_empty());
 
-    let without_win = |lines: &str| tower(lines).edit("game.yaml", "  win: win\n", "");
+    let without_win = |lines: &str| tower(lines).edit("project.yaml", "  win: win\n", "");
     without_win("  into: owned\n  measure: win\n")
         .fails(&[(&field("measure"), "'win' needs 'signals' with 'win'")]);
     // Without `win` it is `progress`.
@@ -736,8 +736,8 @@ fn mistakes_in_combos_are_named() {
         .load()
         .into_project()
         .unwrap();
-    let game = Game::new(&project, &common::registry()).unwrap();
-    assert_eq!(game.combo_measures().unwrap().0, "floor_reached");
+    let model = Model::new(&project, &common::registry()).unwrap();
+    assert_eq!(model.combo_measures().unwrap().0, "floor_reached");
     let neither = Project {
         combos: "  into: owned\n".to_string(),
         ..Project::default()
@@ -747,15 +747,15 @@ fn mistakes_in_combos_are_named() {
     assert!(errors[0].to_string().contains("needs 'measure'"));
 }
 
-fn tower() -> Game {
+fn tower() -> Model {
     let project = Tower::new().load().into_project().unwrap();
-    Game::new(&project, &common::registry()).unwrap()
+    Model::new(&project, &common::registry()).unwrap()
 }
 
 #[test]
 fn what_can_be_compared() {
-    let game = tower();
-    let (default, all) = game.combo_measures().unwrap();
+    let model = tower();
+    let (default, all) = model.combo_measures().unwrap();
     assert_eq!(default, "win");
     assert_eq!(all, ["win", "floor_reached", "gold_left", "final_margin"]);
     let plan = plan(None, 1, 10, 1);
@@ -764,7 +764,7 @@ fn what_can_be_compared() {
             measure: Some(measure.to_string()),
             ..settings(10, 10)
         };
-        game.combos_report(&plan, &[game.policy("random")], &settings, |_| {})
+        model.combos_report(&plan, &[model.policy("random")], &settings, |_| {})
     };
     assert_eq!(asked("gold_left").unwrap().measure.measure, "gold_left");
     let error = asked("fight_margin").unwrap_err().to_string();
@@ -782,10 +782,10 @@ fn what_can_be_compared() {
 
 #[test]
 fn the_same_on_any_number_of_threads() {
-    let game = tower();
+    let model = tower();
     let run = |threads| {
         let plan = plan(None, 5, 3000, threads);
-        let report = game.combos_report(&plan, &all(&game), &settings(3000, 3), |_| {});
+        let report = model.combos_report(&plan, &all(&model), &settings(3000, 3), |_| {});
         report.unwrap()
     };
     assert_eq!(run(1), run(8));
@@ -822,10 +822,10 @@ impl Observer for &Count {
 
 #[test]
 fn progress_ends_at_the_work_and_it_can_be_stopped() {
-    let game = tower();
-    let report = |game: &Game, runs, screen, top, counted: &Count| {
+    let model = tower();
+    let report = |model: &Model, runs, screen, top, counted: &Count| {
         let plan = plan(None, 1, runs, 2);
-        game.combos_report(&plan, &all(game), &settings(screen, top), counted)
+        model.combos_report(&plan, &all(model), &settings(screen, top), counted)
     };
     // Where no run gets the items.
     let none = Project {
@@ -834,24 +834,24 @@ fn progress_ends_at_the_work_and_it_can_be_stopped() {
         ..Project::default()
     }
     .build();
-    for (game, top, work) in [
+    for (model, top, work) in [
         // 5 items: 16 runs in screening, then at most 1 + min(5, 4) + 2.
-        (&game, 2, 100 * 16 + 500 * 7),
-        (&game, 10, 500 * 16),
+        (&model, 2, 100 * 16 + 500 * 7),
+        (&model, 10, 500 * 16),
         // 3 items: 7, then 1 + 2 + 1.
         (&none, 1, 100 * 7 + 500 * 4),
     ] {
-        assert_eq!(game.combos_work(500, 100, top), Some(work));
+        assert_eq!(model.combos_work(500, 100, top), Some(work));
         let counted = Count::new(false);
-        report(game, 500, 100, top, &counted).unwrap();
-        let policies = all(game).len() as u64;
+        report(model, 500, 100, top, &counted).unwrap();
+        let policies = all(model).len() as u64;
         assert_eq!(counted.done.load(Ordering::Relaxed), work * policies);
     }
     let counted = Count::new(true);
-    let stopped = report(&game, 1 << 40, 1 << 30, 2, &counted);
+    let stopped = report(&model, 1 << 40, 1 << 30, 2, &counted);
     assert_eq!(stopped.unwrap_err(), CombosError::Stopped);
     assert!(counted.stopped.into_inner());
-    let too_many = report(&game, u64::MAX, 1, 2, &Count::new(false));
+    let too_many = report(&model, u64::MAX, 1, 2, &Count::new(false));
     assert_eq!(too_many.unwrap_err(), CombosError::TooManyRuns);
 }
 
@@ -882,13 +882,13 @@ fn a_failed_run_says_what_it_was_given_and_how_to_see_it() {
         ("1 - count(owned, 'b')", &["b"]),
         ("2 - count(owned, 'b') - count(owned, 'c')", &["b", "c"]),
     ] {
-        let game = failing(formula).build();
+        let model = failing(formula).build();
         // With screening, whose seed is another, and without.
         for top in [1, 10] {
             let fail = |threads| {
                 let plan = plan(None, 2, 5000, threads);
                 let settings = settings(3000, top);
-                let report = game.combos_report(&plan, &all(&game), &settings, |_| {});
+                let report = model.combos_report(&plan, &all(&model), &settings, |_| {});
                 let Err(CombosError::Run(error)) = report else {
                     panic!("{report:?}");
                 };
@@ -905,14 +905,14 @@ fn a_failed_run_says_what_it_was_given_and_how_to_see_it() {
             // It is the first run that rolls there.
             let lowest = (0..)
                 .find(|&run| {
-                    let trace = game.trace(error.policy, error.seed, run, NonZeroU64::MIN);
+                    let trace = model.trace(error.policy, error.seed, run, NonZeroU64::MIN);
                     trace.steps.iter().any(|step| step.node == "main.b")
                 })
                 .unwrap();
             assert_eq!(error.run, lowest);
             let trace = match &error.given[..] {
-                [] => game.trace(error.policy, error.seed, error.run, NonZeroU64::MIN),
-                given => game
+                [] => model.trace(error.policy, error.seed, error.run, NonZeroU64::MIN),
+                given => model
                     .trace_granting(error.policy, error.seed, error.run, given)
                     .unwrap(),
             };

@@ -6,11 +6,11 @@ use std::panic::{self, AssertUnwindSafe};
 use std::sync::{Arc, Mutex};
 
 use mcbuilder_engine::formula::Parameter;
-use mcbuilder_engine::model::Scalar;
 use mcbuilder_engine::module::{
     Call, Cause, ChanceCall, EffectCall, Input, Module, Shape, StackView, Use,
 };
-use mcbuilder_engine::runtime::{Game, Solution, Unsolved};
+use mcbuilder_engine::project::Scalar;
+use mcbuilder_engine::runtime::{Model, Solution, Unsolved};
 use mcbuilder_engine::{Error, Registry};
 
 use crate::common::{Small, agrees, close, finish, near, number};
@@ -72,17 +72,17 @@ fn small(nodes: &str) -> Small<'_> {
     }
 }
 
-fn solve(game: &Game) -> Result<Solution, Unsolved> {
-    game.solve(game.start(None, 0, 0).into_snapshot(), 1000)
+fn solve(model: &Model) -> Result<Solution, Unsolved> {
+    model.solve(model.start(None, 0, 0).into_snapshot(), 1000)
 }
 
 /// The chance that `x` ends as `value`.
-fn chance(game: &Game, solution: &Solution, value: f64) -> f64 {
-    solution.chance(|end| number(game, &end.state, "x") == value)
+fn chance(model: &Model, solution: &Solution, value: f64) -> f64 {
+    solution.chance(|end| number(model, &end.state, "x") == value)
 }
 
-fn fail(game: &Game) -> Error {
-    game.start(None, 0, 0).finish().unwrap_err()
+fn fail(model: &Model) -> Error {
+    model.start(None, 0, 0).finish().unwrap_err()
 }
 
 #[test]
@@ -95,11 +95,11 @@ fn weights_add_up_and_are_followed() {
         call.weigh("two", -0.0);
         Ok(())
     });
-    let game = small(&node("m")).build_with(&registry);
-    let solution = solve(&game).unwrap();
-    close(chance(&game, &solution, 1.0), 0.75);
-    close(chance(&game, &solution, 2.0), 0.25);
-    agrees(&game, None, &solution);
+    let model = small(&node("m")).build_with(&registry);
+    let solution = solve(&model).unwrap();
+    close(chance(&model, &solution, 1.0), 0.75);
+    close(chance(&model, &solution, 2.0), 0.25);
+    agrees(&model, None, &solution);
 }
 
 #[test]
@@ -134,12 +134,12 @@ fn what_a_chance_module_does_wrong_is_reported() {
     ];
     for (what, message) in cases {
         let nodes = node(&format!("m\n    with: {{ what: \"'{what}'\" }}"));
-        let game = small(&nodes).build_with(&registry);
-        let error = fail(&game);
+        let model = small(&nodes).build_with(&registry);
+        let error = fail(&model);
         assert_eq!(error.message, format!("module 'm': {message}"));
         assert_eq!(error.path, "nodes.a.module");
         assert!(error.line.is_some());
-        assert_eq!(solve(&game), Err(Unsolved::Failed(error)));
+        assert_eq!(solve(&model), Err(Unsolved::Failed(error)));
     }
 }
 
@@ -167,12 +167,12 @@ fn a_module_that_rolls_is_simulated_but_not_solved() {
         call.weigh(outcome, 1.0);
         Ok(())
     });
-    let game = small(&node("m")).build_with(&registry);
+    let model = small(&node("m")).build_with(&registry);
     let ones = (0..20_000)
-        .filter(|&run| number(&game, finish(&game, 5, run).state(), "x") == 1.0)
+        .filter(|&run| number(&model, finish(&model, 5, run).state(), "x") == 1.0)
         .count();
     near(ones as u64, 20_000, 0.25);
-    let Err(Unsolved::Random(error)) = solve(&game) else {
+    let Err(Unsolved::Random(error)) = solve(&model) else {
         panic!("it was solved");
     };
     assert_eq!(
@@ -183,8 +183,8 @@ fn a_module_that_rolls_is_simulated_but_not_solved() {
 
     // Also if the module then fails, since the number was made up.
     let failing = with(Vec::new(), |call| Err(call.random().to_string()));
-    let game = small(&node("m")).build_with(&failing);
-    assert!(matches!(solve(&game), Err(Unsolved::Random(_))));
+    let model = small(&node("m")).build_with(&failing);
+    assert!(matches!(solve(&model), Err(Unsolved::Random(_))));
 }
 
 /// Records the rolls of a `do` list in `log`.
@@ -223,16 +223,16 @@ fn the_engine_and_later_modules_carry_on_from_a_chance_modules_rolls() {
                  { module: record }] }\n";
     let plain = small(plain).build_with(&registry);
     let nodes = node("m").replace("do: [", "do: [{ module: record }, ");
-    let game = small(&nodes).build_with(&registry);
+    let model = small(&nodes).build_with(&registry);
     for run in 0..50 {
         finish(&plain, 3, run);
         let expected: Vec<f64> = rolls.lock().unwrap().drain(..).collect();
-        let end = finish(&game, 3, run);
+        let end = finish(&model, 3, run);
         let found: Vec<f64> = rolls.lock().unwrap().drain(..).collect();
         // The module's, then the engine picks with the second.
         assert_eq!(found, [expected[0], expected[2]]);
         let picked = if expected[1] < 0.5 { 1.0 } else { 2.0 };
-        assert_eq!(number(&game, end.state(), "x"), picked);
+        assert_eq!(number(&model, end.state(), "x"), picked);
     }
 }
 
@@ -315,8 +315,8 @@ fn a_module_sees_every_shape() {
       fields: { x: 1 }
       one: { b: \"luck\" }
       deep: [{ c: luck }, { c: \"2 * luck\" }]";
-    let game = small(&node(with)).build_with(&registry);
-    finish(&game, 0, 0);
+    let model = small(&node(with)).build_with(&registry);
+    finish(&model, 0, 0);
 }
 
 fn errors(registry: &Registry, nodes: &str) -> Vec<String> {
@@ -379,10 +379,10 @@ fn a_formula_that_fails_is_reported_at_its_own_place() {
 }
 
 #[test]
-fn a_game_built_without_the_chance_module_reports_it() {
+fn a_model_built_without_the_chance_module_reports_it() {
     let loaded = small(&node("m")).load(&with(Vec::new(), |_| Ok(())));
     let project = loaded.into_project().unwrap();
-    let errors = Game::new(&project, &Registry::default()).unwrap_err();
+    let errors = Model::new(&project, &Registry::default()).unwrap_err();
     assert_eq!(errors.len(), 1, "{errors:#?}");
     assert_eq!(errors[0].message, "no module called 'm'");
 }
@@ -436,11 +436,11 @@ fn a_table_weighs_the_outcomes_of_its_target() {
     // `plan` is `pair`: 60 to 40. A flush is 7 to 93, and `one` is left out of
     // `high`, so it never happens.
     for (target, one) in [("plan", 0.6), ("'flush'", 0.07), ("'high'", 0.0)] {
-        let game = small(&table(target, ODDS)).build();
-        let solution = solve(&game).unwrap();
-        close(chance(&game, &solution, 1.0), one);
-        close(chance(&game, &solution, 2.0), 1.0 - one);
-        agrees(&game, None, &solution);
+        let model = small(&table(target, ODDS)).build();
+        let solution = solve(&model).unwrap();
+        close(chance(&model, &solution, 1.0), one);
+        close(chance(&model, &solution, 2.0), 1.0 - one);
+        agrees(&model, None, &solution);
     }
     let error = fail(&small(&table("'full'", ODDS)).build());
     assert_eq!(error.message, "module 'table': no odds for 'full'");
@@ -455,9 +455,9 @@ fn a_table_weighs_the_outcomes_of_its_target() {
     assert!(found[0].starts_with(place), "{found:#?}");
 
     let start = Scalar::Text("pair".to_string());
-    let game = small(&table("plan", ODDS)).build();
+    let model = small(&table("plan", ODDS)).build();
     assert_eq!(
-        game.variable(finish(&game, 0, 0).state(), "plan"),
+        model.variable(finish(&model, 0, 0).state(), "plan"),
         Some(start)
     );
 }

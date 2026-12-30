@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 
-use crate::runtime::{ChoiceNode, Game, Run};
+use crate::runtime::{ChoiceNode, Model, Run};
 
 /// What a policy did at one `choice` node.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -41,22 +41,22 @@ pub(super) struct Counts {
 }
 
 impl Counts {
-    pub fn new(game: &Game) -> Self {
-        let nodes: Vec<ChoiceNode> = game.choice_nodes().collect();
+    pub fn new(model: &Model) -> Self {
+        let nodes: Vec<ChoiceNode> = model.choice_nodes().collect();
         Self {
-            notes: vec![0; game.note_count()],
+            notes: vec![0; model.note_count()],
             reached: vec![(0, 0); nodes.len()],
             nodes,
         }
     }
 
     /// Adds a finished run.
-    pub fn add(&mut self, game: &Game, run: &Run) {
+    pub fn add(&mut self, model: &Model, run: &Run) {
         for &note in run.notes() {
             self.notes[note] += 1;
         }
         for (node, (runs, visits)) in self.nodes.iter().zip(&mut self.reached) {
-            let here = game.visits(run.snapshot(), node.id);
+            let here = model.visits(run.snapshot(), node.id);
             *runs += u64::from(here > 0);
             *visits += u64::from(here);
         }
@@ -74,7 +74,7 @@ impl Counts {
 
     /// The report of each node, with the position among its options of each one
     /// that is in it.
-    pub fn report(&self, game: &Game) -> Vec<(ChoiceReport, Vec<usize>)> {
+    pub fn report(&self, model: &Model) -> Vec<(ChoiceReport, Vec<usize>)> {
         let nodes = self.nodes.iter().zip(&self.reached);
         nodes
             .map(|(node, &(runs, visits))| {
@@ -82,7 +82,7 @@ impl Counts {
                 let mut listed = Vec::new();
                 let mut options = Vec::new();
                 for index in 0..node.width {
-                    let name = game.option_name(node, index);
+                    let name = model.option_name(node, index);
                     // Passing is not noted as available, as it always is.
                     let available = match name {
                         Some(_) => notes[index],
@@ -98,7 +98,7 @@ impl Counts {
                         taken: notes[node.width + index],
                     });
                 }
-                let (graph, name) = game.name(node.id);
+                let (graph, name) = model.name(node.id);
                 let report = ChoiceReport {
                     node: format!("{graph}.{name}"),
                     runs,

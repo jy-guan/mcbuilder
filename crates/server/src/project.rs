@@ -2,7 +2,7 @@
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use mcbuilder_engine::{Error, Game, Registry, load};
+use mcbuilder_engine::{Error, Model, Registry, load};
 use serde::Serialize;
 
 /// A project as its files were when they were read.
@@ -10,7 +10,7 @@ pub(crate) struct Project {
     /// Of the names and contents of the files that loading asked for.
     pub fingerprint: String,
     pub name: Option<String>,
-    pub game: Result<Game, Vec<Error>>,
+    pub model: Result<Model, Vec<Error>>,
     /// Empty if there are errors.
     pub metrics: Vec<Metric>,
 }
@@ -33,9 +33,9 @@ impl Project {
         });
         let mut name = None;
         let mut metrics = Vec::new();
-        let game = loaded.into_project().and_then(|project| {
+        let model = loaded.into_project().and_then(|project| {
             name.clone_from(&project.name);
-            let game = Game::new(&project, registry)?;
+            let model = Model::new(&project, registry)?;
             metrics = project
                 .metrics
                 .iter()
@@ -46,12 +46,12 @@ impl Project {
                     })
                 })
                 .collect();
-            Ok(game)
+            Ok(model)
         });
         Self {
             fingerprint: format!("{:016x}", hasher.finish()),
             name,
-            game,
+            model,
             metrics,
         }
     }

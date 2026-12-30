@@ -16,7 +16,7 @@ use mcbuilder_engine::report::{
     ComboSettings, CombosError, Opened, OptionsError, TreeError, TreeStep,
 };
 use mcbuilder_engine::runtime::Plan;
-use mcbuilder_engine::{Error, Game};
+use mcbuilder_engine::{Error, Model};
 use serde::{Deserialize, Serialize};
 
 use crate::App;
@@ -141,18 +141,18 @@ pub(crate) struct Combos {
 
 async fn project(State(app): State<Arc<App>>) -> Result<Response, Refused> {
     let project = load(&app).await?;
-    let (errors, policies) = match &project.game {
-        Ok(game) => (&[][..], game.policies().collect()),
+    let (errors, policies) = match &project.model {
+        Ok(model) => (&[][..], model.policies().collect()),
         Err(errors) => (&errors[..], Vec::new()),
     };
-    let combos = project.game.as_ref().ok().and_then(|game| {
-        let (measure, measures) = game.combo_measures()?;
+    let combos = project.model.as_ref().ok().and_then(|model| {
+        let (measure, measures) = model.combo_measures()?;
         Some(Combos {
             measure: measure.to_string(),
             measures,
         })
     });
-    let graphs = project.game.as_ref().map(Game::unfoldable);
+    let graphs = project.model.as_ref().map(Model::unfoldable);
     let overview = Overview {
         fingerprint: &project.fingerprint,
         name: project.name.as_deref(),
@@ -233,17 +233,17 @@ fn parse(body: &[u8]) -> Result<Asked, Refused> {
 /// Loads the project and works out what a job would do.
 async fn prepare(app: &Arc<App>, asked: Asked) -> Result<Work, Refused> {
     let project = load(app).await?;
-    let game = project.game.map_err(|errors| Refused {
+    let model = project.model.map_err(|errors| Refused {
         errors,
         ..Refused::mistake("the project has mistakes")
     })?;
-    let policies = game
+    let policies = model
         .choose_policies(&asked.policies)
         .map_err(Refused::mistake)?;
     // A project without policies has one, which has no name.
     let names = match &asked.policies {
         names if !names.is_empty() => names.clone(),
-        _ => game.policies().map(str::to_string).collect(),
+        _ => model.policies().map(str::to_string).collect(),
     };
     let campaign = asked.campaign;
     let tree = matches!(asked.kind, Kind::Tree);
@@ -254,7 +254,7 @@ async fn prepare(app: &Arc<App>, asked: Asked) -> Result<Work, Refused> {
         let message = "trees have no campaigns, so 'campaign' can only be 1";
         return Err(Refused::mistake(message));
     }
-    if matches!(asked.kind, Kind::Options) && !game.measures_options() {
+    if matches!(asked.kind, Kind::Options) && !model.measures_options() {
         let error = OptionsError::NothingToMeasure;
         return Err(Refused::mistake(error.to_string()));
     }
@@ -263,19 +263,19 @@ async fn prepare(app: &Arc<App>, asked: Asked) -> Result<Work, Refused> {
     let too_many = || Refused::mistake("there are too many runs to number");
     let runs = players.checked_mul(campaign.get()).ok_or_else(too_many)?;
     let combos = match asked.kind {
-        Kind::Combos => Some(combo_settings(&game, &asked)?),
+        Kind::Combos => Some(combo_settings(&model, &asked)?),
         _ => None,
     };
     // Combos play many more runs than they are asked for.
     let each = match &combos {
-        Some(settings) => game
+        Some(settings) => model
             .combos_work(runs, settings.screen.get(), settings.top.get())
             .ok_or_else(too_many)?,
         None => runs,
     };
     let unfold = tree.then(|| asked.unfold.clone().unwrap_or_default());
     if let (Some(unfold), Some(runs)) = (&unfold, NonZeroU64::new(runs)) {
-        let checked = game.check_tree(runs, unfold);
+        let checked = model.check_tree(runs, unfold);
         checked.map_err(|error| Refused::mistake(error.to_string()))?;
     }
     let total = each.checked_mul(policies.len() as u64);
@@ -303,14 +303,14 @@ async fn prepare(app: &Arc<App>, asked: Asked) -> Result<Work, Refused> {
             threads: app.threads,
         },
         policies,
-        game: Arc::new(game),
+        model: Arc::new(model),
     })
 }
 
 /// What a job of combos is to do, with everything filled in.
-fn combo_settings(game: &Game, asked: &Asked) -> Result<ComboSettings, Refused> {
+fn combo_settings(model: &Model, asked: &Asked) -> Result<ComboSettings, Refused> {
     let refuse = |error: CombosError| Refused::mistake(error.to_string());
-    let Some((measure, known)) = game.combo_measures() else {
+    let Some((measure, known)) = model.combo_measures() else {
         return Err(refuse(CombosError::NoBlock));
     };
     if asked.campaign.get() > 1 {

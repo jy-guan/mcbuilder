@@ -215,7 +215,7 @@ describe('the page', () => {
   let answer: (path: string) => [number, unknown];
   const overview = (policies: string[]) => ({
     fingerprint: 'f',
-    name: 'Game',
+    name: 'Project',
     errors: [],
     policies,
     metrics: [],
@@ -274,7 +274,7 @@ describe('the page', () => {
       message: null,
       report: {
         info: {
-          project: 'Game',
+          project: 'Project',
           seed: 1,
           runs: 100,
           policies,

@@ -26,8 +26,8 @@ use self::compile::{Attribute, Code, Lookup, Names};
 use crate::error::suggestion;
 use crate::load::Broken;
 use crate::load::reader::{FUNCTIONS, RESERVED, valid_name};
-use crate::model::{ModuleCall, Origin, Project, Scalar, Setting, SettingKind, Value, VarType};
 use crate::module::{Entry, Input, Leaf, Module, Shape, Tree, Use};
+use crate::project::{ModuleCall, Origin, Project, Scalar, Setting, SettingKind, Value, VarType};
 
 /// What `item` means where a formula is written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

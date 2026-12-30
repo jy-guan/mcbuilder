@@ -7,14 +7,14 @@ mod common;
 use std::num::NonZeroUsize;
 
 use mcbuilder_engine::Loaded;
-use mcbuilder_engine::runtime::Game;
+use mcbuilder_engine::runtime::Model;
 use serde_json::Value;
 
 use crate::common::{build, close, example};
 
 const EXAMPLES: [&str; 5] = ["coinflip", "tower", "shop", "target", "deck"];
 
-fn game(name: &str) -> Game {
+fn model(name: &str) -> Model {
     build(&example(name).into_project().unwrap())
 }
 
@@ -22,7 +22,7 @@ fn game(name: &str) -> Game {
 fn every_example_is_valid_and_can_be_built() {
     for name in EXAMPLES {
         assert_eq!(example(name).errors(), [], "{name}");
-        game(name);
+        model(name);
     }
     for (name, module) in [("dice", "best_die"), ("balatro", "poker_")] {
         let errors = example(name).into_project().unwrap_err();
@@ -34,11 +34,11 @@ fn every_example_is_valid_and_can_be_built() {
 #[test]
 fn the_new_examples_run_under_every_policy() {
     for name in ["shop", "target"] {
-        let game = game(name);
-        let policies: Vec<&str> = game.policies().collect();
+        let model = model(name);
+        let policies: Vec<&str> = model.policies().collect();
         assert!(policies.len() > 1);
         for policy in policies {
-            let wins = win_rate(&game, policy, 2000);
+            let wins = win_rate(&model, policy, 2000);
             assert!(wins > 0.0, "{name} {policy}");
         }
     }
@@ -46,31 +46,31 @@ fn the_new_examples_run_under_every_policy() {
 
 #[test]
 fn the_shop_has_the_chances_its_note_gives() {
-    let game = game("shop");
+    let model = model("shop");
     for (policy, expected) in [
         ("priciest", 1.0),
         ("cheapest", 5.0 / 12.0),
         ("random", 1.0 / 3.0),
     ] {
-        let start = game.start(game.policy(policy), 0, 0).into_snapshot();
-        let solution = game.solve(start, 1000).unwrap();
+        let start = model.start(model.policy(policy), 0, 0).into_snapshot();
+        let solution = model.solve(start, 1000).unwrap();
         close(
-            solution.chance(|end| game.outcome(end.node) == Some("win")),
+            solution.chance(|end| model.outcome(end.node) == Some("win")),
             expected,
         );
     }
 }
 
-fn win_rate(game: &Game, policy: &str, runs: u64) -> f64 {
+fn win_rate(model: &Model, policy: &str, runs: u64) -> f64 {
     let wins = common::simulate(
-        game,
-        game.policy(policy),
+        model,
+        model.policy(policy),
         1,
         runs,
         NonZeroUsize::new(8).unwrap(),
         || 0u64,
         |wins, snapshot| {
-            *wins += u64::from(game.outcome(snapshot.end().unwrap()) == Some("win"));
+            *wins += u64::from(model.outcome(snapshot.end().unwrap()) == Some("win"));
         },
         |wins, part| *wins += part,
     )
@@ -80,12 +80,12 @@ fn win_rate(game: &Game, policy: &str, runs: u64) -> f64 {
 
 #[test]
 fn tower_wins_as_often_as_an_independent_script_says() {
-    let game = game("tower");
+    let model = model("tower");
     let runs = 200_000;
     // The script played 60,000 runs, so both samples have an error. Its
     // results are rounded to a tenth of a percent.
     for (policy, expected) in [("big_spender", 0.113), ("random", 0.021)] {
-        let found = win_rate(&game, policy, runs);
+        let found = win_rate(&model, policy, runs);
         let spread: f64 = expected * (1.0 - expected);
         let error = (spread / 60_000.0 + spread / runs as f64).sqrt();
         assert!(

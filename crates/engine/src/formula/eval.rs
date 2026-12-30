@@ -3,9 +3,9 @@
 use std::fmt;
 
 use crate::error::Error;
-use crate::model::Origin;
+use crate::project::Origin;
 
-/// An item, by its position in [`Project::items`](crate::model::Project::items).
+/// An item, by its position in [`Project::items`](crate::project::Project::items).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ItemId(pub usize);
 
@@ -162,7 +162,7 @@ impl State {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Stack {
     /// Its status, by position in
-    /// [`Project::statuses`](crate::model::Project::statuses).
+    /// [`Project::statuses`](crate::project::Project::statuses).
     pub status: usize,
     /// How many more events it lasts; 0 once it has run out.
     pub left: u32,

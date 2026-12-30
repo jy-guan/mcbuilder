@@ -3,7 +3,7 @@
 use indexmap::IndexMap;
 
 use super::reader::{At, Reader};
-use crate::model::{Metric, Policy, Scores};
+use crate::project::{Metric, Policy, Scores};
 
 pub(super) fn policy(reader: &mut Reader, at: &At) -> Policy {
     let entries = reader.entries(at);

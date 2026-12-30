@@ -7,21 +7,21 @@ use std::num::{NonZeroU64, NonZeroUsize};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use mcbuilder_engine::formula::State;
-use mcbuilder_engine::model::Scalar;
+use mcbuilder_engine::project::Scalar;
 use mcbuilder_engine::report::{ExactError, Report, ReportError};
 use mcbuilder_engine::runtime::{
-    Counters, Game, Observer, Plan, SimulateError, Trace, Unsolved, Value, What,
+    Counters, Model, Observer, Plan, SimulateError, Trace, Unsolved, Value, What,
 };
 use mcbuilder_engine::{Registry, load};
 
 use crate::common::{Tower, build, close, coinflip, example, near, plan};
 
 /// A project held in memory. `files` adds to and replaces the defaults: a
-/// `game.yaml` with the events `tick`, one graph `main` entered at `a`, and
+/// `project.yaml` with the events `tick`, one graph `main` entered at `a`, and
 /// empty files of each other kind.
-fn small(files: &[(&str, &str)]) -> Game {
+fn small(files: &[(&str, &str)]) -> Model {
     let mut all: BTreeMap<String, String> = BTreeMap::new();
-    let game = "version: 1
+    let main = "version: 1
 start: main
 events: [tick]
 include:
@@ -32,7 +32,7 @@ include:
   policies: policies.yaml
   metrics: metrics.yaml
 ";
-    all.insert("game.yaml".to_string(), game.to_string());
+    all.insert("project.yaml".to_string(), main.to_string());
     for file in ["items", "statuses", "policies", "metrics"] {
         all.insert(format!("{file}.yaml"), String::new());
     }
@@ -52,7 +52,7 @@ include:
         all.get(file).cloned().ok_or("no such file".to_string())
     });
     let project = loaded.into_project().unwrap();
-    Game::new(&project, &registry).unwrap()
+    Model::new(&project, &registry).unwrap()
 }
 
 fn campaigns(seed: u64, players: u64, campaign: u64, threads: usize) -> Plan {
@@ -62,14 +62,14 @@ fn campaigns(seed: u64, players: u64, campaign: u64, threads: usize) -> Plan {
     }
 }
 
-fn report(game: &Game, plan: &Plan) -> Report {
-    game.report(plan, |_| {}).unwrap()
+fn report(model: &Model, plan: &Plan) -> Report {
+    model.report(plan, |_| {}).unwrap()
 }
 
 /// Each record of one run, as metric, value and `by`.
-fn records(game: &Game, run: u64) -> Vec<(String, f64, Option<f64>)> {
-    let names: Vec<&str> = game.metrics().collect();
-    let mut run = game.start(None, 1, run);
+fn records(model: &Model, run: u64) -> Vec<(String, f64, Option<f64>)> {
+    let names: Vec<&str> = model.metrics().collect();
+    let mut run = model.start(None, 1, run);
     run.finish().unwrap();
     let records = run.records().iter();
     records
@@ -79,7 +79,7 @@ fn records(game: &Game, run: u64) -> Vec<(String, f64, Option<f64>)> {
 
 #[test]
 fn metrics_are_recorded_at_their_events_and_at_the_end() {
-    let game = small(&[
+    let model = small(&[
         (
             "main.yaml",
             "  a: { type: effect, do: [{ emit: tick }, { add: x, by: 1 }, { emit: tick }], next: b }
@@ -94,7 +94,7 @@ negated: { value: \"-x\", at: tick }
 ",
         ),
     ]);
-    let found = records(&game, 0);
+    let found = records(&model, 0);
     let expected = [
         ("ticked", 0.0, Some(0.0)),
         ("negated", 0.0, None),
@@ -110,7 +110,7 @@ negated: { value: \"-x\", at: tick }
 
 #[test]
 fn a_metric_is_recorded_after_reactions_and_before_expiry() {
-    let game = small(&[
+    let model = small(&[
         (
             "statuses.yaml",
             "buff:
@@ -127,7 +127,7 @@ fn a_metric_is_recorded_after_reactions_and_before_expiry() {
         ),
         ("metrics.yaml", "seen: { value: \"x\", at: tick }\n"),
     ]);
-    let trace = game.trace(None, 1, 0, NonZeroU64::MIN);
+    let trace = model.trace(None, 1, 0, NonZeroU64::MIN);
     let found: Vec<(u32, What)> = trace.steps[0]
         .events
         .iter()
@@ -183,12 +183,13 @@ fn a_metric_is_recorded_after_reactions_and_before_expiry() {
 fn recording_does_not_change_the_rolls() {
     let with = Tower::new();
     // The signals name metrics, so they go too.
-    let text = &with.0["game.yaml"];
+    let text = &with.0["project.yaml"];
     let text = text[..text.find("signals:").unwrap()].to_string();
-    let without =
-        with.clone()
-            .set("game.yaml", &text)
-            .edit("game.yaml", "  metrics: metrics.yaml\n", "");
+    let without = with.clone().set("project.yaml", &text).edit(
+        "project.yaml",
+        "  metrics: metrics.yaml\n",
+        "",
+    );
     let [with, without] = [with, without].map(|t| build(&t.load().into_project().unwrap()));
     for number in 0..200 {
         let policy = with.policy("big_spender");
@@ -204,7 +205,7 @@ fn recording_does_not_change_the_rolls() {
 
 /// Each run adds to `total`, which lasts a campaign, and to `x`, which does
 /// not; keeps one more item in `kept`; and gains one stack.
-fn keeping() -> Game {
+fn keeping() -> Model {
     small(&[
         (
             "state.yaml",
@@ -246,23 +247,23 @@ collections:
 
 #[test]
 fn a_campaign_keeps_only_what_lasts_one() {
-    let game = keeping();
+    let model = keeping();
     let plan = Plan {
-        policy: game.policy("take"),
+        policy: model.policy("take"),
         ..campaigns(1, 700, 3, 4)
     };
-    let seen = game
+    let seen = model
         .simulate(
             &plan,
             Vec::new,
             |seen, run| {
                 let state = run.snapshot().state();
-                let value = |name| match game.variable(state, name) {
+                let value = |name| match model.variable(state, name) {
                     Some(Scalar::Number(n)) => n,
                     other => panic!("{other:?}"),
                 };
-                let held = |name| game.items(state, name).unwrap().count();
-                let stacks = game.stacks(state, "buff").unwrap().count();
+                let held = |name| model.items(state, name).unwrap().count();
+                let stacks = model.stacks(state, "buff").unwrap().count();
                 let found = [value("x"), value("total")];
                 let lengths = [held("held"), held("kept"), stacks];
                 seen.push((run.snapshot().run(), found, lengths));
@@ -283,15 +284,16 @@ fn a_campaign_keeps_only_what_lasts_one() {
 
 #[test]
 fn progress_counts_every_run() {
-    let game = build(&coinflip());
+    let model = build(&coinflip());
     let done = std::sync::atomic::AtomicU64::new(0);
     for (players, campaign) in [(1, 1), (5000, 1), (7, 3000), (1500, 3)] {
         done.store(0, std::sync::atomic::Ordering::Relaxed);
         let plan = campaigns(1, players, campaign, 3);
-        game.report(&plan, |runs| {
-            done.fetch_add(runs, std::sync::atomic::Ordering::Relaxed);
-        })
-        .unwrap();
+        model
+            .report(&plan, |runs| {
+                done.fetch_add(runs, std::sync::atomic::Ordering::Relaxed);
+            })
+            .unwrap();
         assert_eq!(
             done.load(std::sync::atomic::Ordering::Relaxed),
             players * campaign
@@ -324,14 +326,14 @@ impl Observer for &StopAfter {
 
 #[test]
 fn an_observer_stops_a_simulation_before_the_next_run() {
-    let game = build(&coinflip());
+    let model = build(&coinflip());
     // Many chunks, and one campaign that is longer than the whole of the rest.
     for (players, campaign) in [(1 << 40, 1), (1, 1 << 40), (1 << 20, 3000)] {
         for threads in [1, 8] {
             for allowed in [0, 1, 1500] {
                 let observer = StopAfter::new(allowed);
                 let played = AtomicU64::new(0);
-                let stopped = game.simulate(
+                let stopped = model.simulate(
                     &campaigns(1, players, campaign, threads),
                     || (),
                     |(), _| {
@@ -349,36 +351,36 @@ fn an_observer_stops_a_simulation_before_the_next_run() {
 
 #[test]
 fn a_stopped_report_is_no_report() {
-    let game = build(&coinflip());
+    let model = build(&coinflip());
     let plan = campaigns(1, 5000, 1, 8);
     // Every run is played, and the stop is asked for only in the second report.
     let observer = StopAfter::new(7000);
-    let error = game.report_policies(&plan, &[None, None], &observer);
+    let error = model.report_policies(&plan, &[None, None], &observer);
     assert_eq!(error.unwrap_err().error, ReportError::Stopped);
     let observer = StopAfter::new(10);
-    assert_eq!(game.report(&plan, &observer), Err(ReportError::Stopped));
+    assert_eq!(model.report(&plan, &observer), Err(ReportError::Stopped));
     let observer = StopAfter::new(5000);
-    assert_eq!(game.report(&plan, &observer), game.report(&plan, |_| {}));
+    assert_eq!(model.report(&plan, &observer), model.report(&plan, |_| {}));
 }
 
 #[test]
 fn a_report_of_several_policies_joins_those_of_each() {
-    let game = build(&coinflip());
+    let model = build(&coinflip());
     let plan = campaigns(1, 100, 1, 2);
     let done = AtomicU64::new(0);
-    let both = game
+    let both = model
         .report_policies(&plan, &[None, None], |runs| {
             done.fetch_add(runs, Ordering::Relaxed);
         })
         .unwrap();
-    let one = game.report(&plan, |_| {}).unwrap();
+    let one = model.report(&plan, |_| {}).unwrap();
     assert_eq!(both.policies, [one.policies.clone(), one.policies].concat());
     assert_eq!(done.into_inner(), 200);
 }
 
 /// Each run takes one of two sides, then records 3,000 values: whole numbers on
 /// one side and halves on the other.
-fn spread() -> Game {
+fn spread() -> Model {
     small(&[
         (
             "main.yaml",
@@ -401,8 +403,8 @@ fn spread() -> Game {
 
 #[test]
 fn bins_are_the_same_on_any_threads() {
-    let game = spread();
-    let one = report(&game, &plan(None, 1, 3000, 1));
+    let model = spread();
+    let one = report(&model, &plan(None, 1, 3000, 1));
     let metric = &one.policies[0].metrics[0];
     let bins = metric.all.bins.as_ref().unwrap();
     assert_eq!(bins.edges[1] - bins.edges[0], 100.0);
@@ -410,7 +412,7 @@ fn bins_are_the_same_on_any_threads() {
     close(sum, 1.0);
     // Only one of the two groups has more than 50 values.
     assert!(metric.by.iter().all(|by| by.summary.bins.is_some()));
-    assert_eq!(report(&game, &plan(None, 1, 3000, 8)), one);
+    assert_eq!(report(&model, &plan(None, 1, 3000, 8)), one);
     let json = serde_json::to_value(&one).unwrap();
     let json = &json["policies"][0]["metrics"][0]["all"]["bins"];
     assert_eq!(
@@ -427,10 +429,10 @@ fn policies_of_one_report_share_their_bins() {
         "metrics.yaml",
         "wide: { value: \"gold * 100 + score * 7 + floor\", at: run_end }\n",
     );
-    let game = build(&tower.load().into_project().unwrap());
-    let policies: Vec<_> = game.policies().map(|name| game.policy(name)).collect();
+    let model = build(&tower.load().into_project().unwrap());
+    let policies: Vec<_> = model.policies().map(|name| model.policy(name)).collect();
     let plan = plan(None, 1, 2000, 4);
-    let all = game.report_policies(&plan, &policies, |_| {}).unwrap();
+    let all = model.report_policies(&plan, &policies, |_| {}).unwrap();
     let mut binned = 0;
     for index in 0..all.policies[0].metrics.len() {
         let edges: Vec<_> = all
@@ -446,13 +448,13 @@ fn policies_of_one_report_share_their_bins() {
 
 #[test]
 fn too_many_runs_to_number_are_refused() {
-    let game = build(&coinflip());
+    let model = build(&coinflip());
     let plan = campaigns(1, u64::MAX / 2, 3, 1);
-    assert_eq!(game.report(&plan, |_| {}), Err(ReportError::TooManyRuns));
+    assert_eq!(model.report(&plan, |_| {}), Err(ReportError::TooManyRuns));
 }
 
 /// Wins one run in five.
-fn fifth() -> Game {
+fn fifth() -> Model {
     small(&[(
         "main.yaml",
         "  a:
@@ -471,8 +473,8 @@ fn runs_until_the_first_follow_the_geometric_distribution() {
     // The chance of a win within k runs is 1 - 0.8^k: 0.2, 0.36, 0.488, 0.59,
     // ..., 0.738 at 6, 0.79 at 7, ..., 0.893 at 10, ..., 0.945 at 13 and
     // 0.956 at 14.
-    let game = fifth();
-    let long = report(&game, &campaigns(1, 20_000, 16, 4));
+    let model = fifth();
+    let long = report(&model, &campaigns(1, 20_000, 16, 4));
     let first = &long.policies[0].first[0];
     assert_eq!(first.outcome.as_deref(), Some("win"));
     let q = first.quantiles;
@@ -485,14 +487,14 @@ fn runs_until_the_first_follow_the_geometric_distribution() {
         20_000,
         1.0 - 0.8f64.powi(16),
     );
-    let short = report(&game, &campaigns(1, 20_000, 10, 4));
+    let short = report(&model, &campaigns(1, 20_000, 10, 4));
     let first = &short.policies[0].first[0];
     assert_eq!(first.quantiles.p75, Some(7));
     assert_eq!(first.quantiles.p95, None);
     assert!(first.low < first.reached && first.reached < first.high);
     // Without campaigns there is nothing to wait for.
     assert!(
-        report(&game, &campaigns(1, 100, 1, 1)).policies[0]
+        report(&model, &campaigns(1, 100, 1, 1)).policies[0]
             .first
             .is_empty()
     );
@@ -500,7 +502,7 @@ fn runs_until_the_first_follow_the_geometric_distribution() {
 
 /// A player's first run decides how good they are: they then win 1 run in 5,
 /// or 4 in 5, so half of all runs are won and a player's runs are alike.
-fn skilled() -> Game {
+fn skilled() -> Model {
     small(&[
         (
             "state.yaml",
@@ -535,11 +537,11 @@ margin: { value: \"skill\", at: run_end }
 
 #[test]
 fn intervals_allow_for_runs_of_one_player_being_alike() {
-    let game = skilled();
+    let model = skilled();
     let seeds = 200;
     let (mut shares, mut means) = (0, 0);
     for seed in 0..seeds {
-        let report = report(&game, &campaigns(seed, 100, 10, 2));
+        let report = report(&model, &campaigns(seed, 100, 10, 2));
         let policy = &report.policies[0];
         let win = &policy.outcomes[0];
         shares += u32::from(win.low <= 0.5 && 0.5 <= win.high);
@@ -568,21 +570,21 @@ fn one_player_gives_no_interval_for_a_mean() {
 
 #[test]
 fn reports_are_the_same_on_any_threads() {
-    let game = build(&Tower::new().load().into_project().unwrap());
+    let model = build(&Tower::new().load().into_project().unwrap());
     let skilled = skilled();
     // 1, 2 and 3 chunks of runs.
     for (players, campaign) in [(900, 1), (1500, 1), (2100, 1)] {
         let plan = Plan {
-            policy: game.policy("random"),
+            policy: model.policy("random"),
             ..campaigns(2, players, campaign, 1)
         };
-        let one = report(&game, &plan);
+        let one = report(&model, &plan);
         for threads in [2, 8] {
             let plan = Plan {
                 threads: NonZeroUsize::new(threads).unwrap(),
                 ..plan
             };
-            assert_eq!(report(&game, &plan), one, "{players} on {threads}");
+            assert_eq!(report(&model, &plan), one, "{players} on {threads}");
         }
     }
     // 7 and 9 chunks, of 341 players, and 5 of one player each.
@@ -597,7 +599,7 @@ fn reports_are_the_same_on_any_threads() {
 
 #[test]
 fn a_report_of_one_certain_run_has_each_statistic() {
-    let game = small(&[
+    let model = small(&[
         (
             "main.yaml",
             "  a: { type: effect, do: [{ set: x, to: -3 }, { emit: tick }, { set: x, to: 0 }, { emit: tick }, { set: x, to: 1e300 }, { emit: tick }], next: b }
@@ -606,7 +608,7 @@ fn a_report_of_one_certain_run_has_each_statistic() {
         ),
         ("metrics.yaml", "seen: { value: \"x\", at: tick }\n"),
     ]);
-    let report = report(&game, &plan(None, 1, 2, 1));
+    let report = report(&model, &plan(None, 1, 2, 1));
     let all = &report.policies[0].metrics[0].all;
     assert_eq!(all.count, 6);
     assert_eq!((all.min, all.max), (Some(-3.0), Some(1e300)));
@@ -630,7 +632,7 @@ fn a_report_of_one_certain_run_has_each_statistic() {
 
 #[test]
 fn groups_sort_by_their_type() {
-    let game = small(&[
+    let model = small(&[
         (
             "state.yaml",
             "variables:
@@ -652,7 +654,7 @@ text: { value: \"x\", at: tick, by: \"name\" }
 ",
         ),
     ]);
-    let report = report(&game, &plan(None, 1, 1, 1));
+    let report = report(&model, &plan(None, 1, 1, 1));
     let groups: Vec<Vec<Value>> = report.policies[0]
         .metrics
         .iter()
@@ -665,7 +667,7 @@ text: { value: \"x\", at: tick, by: \"name\" }
 }
 
 /// `tick` is raised with `x` from 1 to `most`, grouped by it.
-fn grouped(most: u32) -> Game {
+fn grouped(most: u32) -> Model {
     let nodes = format!(
         "  a: {{ type: effect, do: [{{ add: x, by: 1 }}, {{ emit: tick }}], next: b }}
   b: {{ type: check, cases: [{{ if: \"x < {most}\", next: a }}], else: c }}
@@ -687,8 +689,8 @@ fn more_than_1000_groups_are_an_error() {
     let metric = &fits.policies[0].metrics[0];
     assert_eq!(metric.by.len(), 1000);
     assert_eq!(metric.all.values, None);
-    let game = grouped(1001);
-    let failed = |threads| game.report(&plan(None, 1, 1100, threads), |_| {});
+    let model = grouped(1001);
+    let failed = |threads| model.report(&plan(None, 1, 1100, threads), |_| {});
     let Err(ReportError::Groups(error)) = failed(1) else {
         panic!("no error");
     };
@@ -698,28 +700,28 @@ fn more_than_1000_groups_are_an_error() {
 
 #[test]
 fn a_failing_metric_stops_the_run_but_not_quietly() {
-    let game = small(&[
+    let model = small(&[
         ("main.yaml", "  a: { type: end }\n"),
         ("metrics.yaml", "seen: { value: \"1 / x\", at: run_end }\n"),
     ]);
-    let Err(ReportError::Failed(failure)) = game.report(&plan(None, 1, 10, 2), |_| {}) else {
+    let Err(ReportError::Failed(failure)) = model.report(&plan(None, 1, 10, 2), |_| {}) else {
         panic!("no failure");
     };
     assert_eq!(failure.run, 0);
     assert_eq!(failure.error.message, "division by zero");
     assert_eq!(failure.error.path, "seen.value");
-    let exact = game.report_exact(None, 10, |_| {});
+    let exact = model.report_exact(None, 10, |_| {});
     let Err(ExactError::Unsolved(Unsolved::Failed(error))) = exact else {
         panic!("{exact:?}");
     };
     assert_eq!(error, failure.error);
-    let trace = game.trace(None, 1, 0, NonZeroU64::MIN);
+    let trace = model.trace(None, 1, 0, NonZeroU64::MIN);
     assert_eq!(trace.error, Some(failure.error));
     assert_eq!(trace.end, None);
 }
 
 /// The shop example with metrics on what a run ends with.
-fn shop() -> Game {
+fn shop() -> Model {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/shop");
     let registry = Registry::default();
     let loaded = load(&registry, |file| {
@@ -731,22 +733,22 @@ owned: { value: \"count(shelf)\", at: run_end, by: \"count(shelf) > 1\" }
         }
         let text = std::fs::read_to_string(format!("{root}/{file}")).map_err(|e| e.to_string())?;
         Ok(match file {
-            "game.yaml" => text.replace("include:\n", "include:\n  metrics: metrics.yaml\n"),
+            "project.yaml" => text.replace("include:\n", "include:\n  metrics: metrics.yaml\n"),
             _ => text,
         })
     });
     let project = loaded.into_project().unwrap();
-    Game::new(&project, &registry).unwrap()
+    Model::new(&project, &registry).unwrap()
 }
 
 #[test]
 fn simulated_metrics_agree_with_exact_ones() {
-    let game = shop();
+    let model = shop();
     let runs = 40_000;
     for name in ["random", "priciest", "cheapest"] {
-        let policy = game.policy(name);
-        let exact = game.report_exact(policy, 1000, |_| {}).unwrap();
-        let found = report(&game, &plan(policy, 1, runs, 4));
+        let policy = model.policy(name);
+        let exact = model.report_exact(policy, 1000, |_| {}).unwrap();
+        let found = report(&model, &plan(policy, 1, runs, 4));
         let (exact, found) = (&exact.policies[0], &found.policies[0]);
         for (exact, found) in exact.outcomes.iter().zip(&found.outcomes) {
             near(found.runs, runs, exact.share.min(1.0));
@@ -778,7 +780,7 @@ fn simulated_metrics_agree_with_exact_ones() {
 
 #[test]
 fn tower_reports_win_as_often_as_the_exact_chances() {
-    let game = build(&Tower::new().load().into_project().unwrap());
+    let model = build(&Tower::new().load().into_project().unwrap());
     // From `mcb exact examples/tower --most 100000000`.
     for (name, chance) in [
         ("random", 0.020_928_0),
@@ -786,19 +788,19 @@ fn tower_reports_win_as_often_as_the_exact_chances() {
         ("combo_seeker", 0.033_237_0),
     ] {
         let runs = 30_000;
-        let report = report(&game, &plan(game.policy(name), 1, runs, 8));
+        let report = report(&model, &plan(model.policy(name), 1, runs, 8));
         near(report.policies[0].outcomes[0].runs, runs, chance);
     }
 }
 
 #[test]
 fn reports_have_the_documented_shape() {
-    let game = build(&Tower::new().load().into_project().unwrap());
+    let model = build(&Tower::new().load().into_project().unwrap());
     let plan = Plan {
-        policy: game.policy("big_spender"),
+        policy: model.policy("big_spender"),
         ..campaigns(1, 20, 5, 1)
     };
-    let json = serde_json::to_value(report(&game, &plan)).unwrap();
+    let json = serde_json::to_value(report(&model, &plan)).unwrap();
     let keys = |value: &serde_json::Value| {
         let mut keys: Vec<String> = value.as_object().unwrap().keys().cloned().collect();
         keys.sort();
@@ -878,10 +880,10 @@ fn reports_have_the_documented_shape() {
 
 #[test]
 fn the_solver_reports_how_far_it_got() {
-    let game = shop();
+    let model = shop();
     let mut calls = Vec::new();
-    let start = game.start(game.policy("random"), 0, 0).into_snapshot();
-    let solution = game
+    let start = model.start(model.policy("random"), 0, 0).into_snapshot();
+    let solution = model
         .solve_with(start, 1000, |states| calls.push(states))
         .unwrap();
     assert_eq!(calls, [solution.states]);
@@ -962,9 +964,9 @@ fn replayed(trace: &Trace) -> (BTreeMap<String, Value>, Held) {
 
 /// Asserts that following a trace gave what a collection holds.
 #[track_caller]
-fn followed(game: &Game, state: &State, collection: &str, held: &[(String, Counters)]) {
-    let names = game.items(state, collection).unwrap();
-    let counters = game.counters(state, collection).unwrap();
+fn followed(model: &Model, state: &State, collection: &str, held: &[(String, Counters)]) {
+    let names = model.items(state, collection).unwrap();
+    let counters = model.counters(state, collection).unwrap();
     let found: Vec<(String, Counters)> = names
         .zip(counters)
         .map(|(name, counters)| {
@@ -979,16 +981,16 @@ fn followed(game: &Game, state: &State, collection: &str, held: &[(String, Count
 #[test]
 fn a_trace_is_the_run_that_is_simulated() {
     let project = Tower::with_modules().load().into_project().unwrap();
-    let game = Game::new(&project, &common::registry()).unwrap();
+    let model = Model::new(&project, &common::registry()).unwrap();
     let campaign = NonZeroU64::new(5).unwrap();
     for name in ["random", "big_spender", "combo_seeker"] {
-        let policy = game.policy(name);
+        let policy = model.policy(name);
         let plan = Plan {
             policy,
             campaign,
             ..plan(None, 9, 8, 2)
         };
-        let runs = game
+        let runs = model
             .simulate(
                 &plan,
                 Vec::new,
@@ -998,11 +1000,11 @@ fn a_trace_is_the_run_that_is_simulated() {
             )
             .unwrap();
         for (number, (snapshot, records)) in runs.iter().enumerate() {
-            let trace = game.trace(policy, 9, number as u64, campaign);
+            let trace = model.trace(policy, 9, number as u64, campaign);
             assert_eq!(trace.error, None);
             assert_eq!(trace.steps.len(), snapshot.steps() as usize);
             let end = snapshot.end().unwrap();
-            assert_eq!(trace.end.as_deref(), Some(game.name(end).1));
+            assert_eq!(trace.end.as_deref(), Some(model.name(end).1));
             let recorded = trace
                 .steps
                 .iter()
@@ -1012,7 +1014,7 @@ fn a_trace_is_the_run_that_is_simulated() {
             assert_eq!(recorded, records.len());
             let (variables, collections) = replayed(&trace);
             for (variable, value) in variables {
-                let found = match game.variable(snapshot.state(), &variable).unwrap() {
+                let found = match model.variable(snapshot.state(), &variable).unwrap() {
                     Scalar::Number(n) => Value::Number(n),
                     Scalar::Boolean(b) => Value::Boolean(b),
                     Scalar::Text(t) => Value::Text(t),
@@ -1020,7 +1022,7 @@ fn a_trace_is_the_run_that_is_simulated() {
                 assert_eq!(found, value, "run {number}: {variable}");
             }
             for (collection, items) in collections {
-                followed(&game, snapshot.state(), &collection, &items);
+                followed(&model, snapshot.state(), &collection, &items);
             }
         }
     }
@@ -1029,22 +1031,22 @@ fn a_trace_is_the_run_that_is_simulated() {
 /// Abilities, moves of everything and draws from a pile among them.
 #[test]
 fn a_trace_of_the_deck_can_be_followed() {
-    let game = build(&example("deck").into_project().unwrap());
+    let model = build(&example("deck").into_project().unwrap());
     let collections = [
         "deck", "hand", "discard", "spent", "rewards", "powers", "charms",
     ];
     for policy in ["random", "attacker", "careful"] {
-        let policy = game.policy(policy);
+        let policy = model.policy(policy);
         for number in 0..200 {
-            let trace = game.trace(policy, 4, number, NonZeroU64::MIN);
+            let trace = model.trace(policy, 4, number, NonZeroU64::MIN);
             assert_eq!(trace.error, None);
-            let mut run = game.start(policy, 4, number);
+            let mut run = model.start(policy, 4, number);
             run.finish().unwrap();
             let state = run.snapshot().state();
             let (_, held) = replayed(&trace);
             for name in collections {
                 followed(
-                    &game,
+                    &model,
                     state,
                     name,
                     held.get(name).map_or(&[], Vec::as_slice),
@@ -1057,7 +1059,7 @@ fn a_trace_of_the_deck_can_be_followed() {
 /// Copies with counters, changed in place, moved and drawn.
 #[test]
 fn a_trace_follows_each_copy() {
-    let game = small(&[
+    let model = small(&[
         (
             "state.yaml",
             "variables:
@@ -1088,23 +1090,23 @@ collections:
 ",
         ),
     ]);
-    let policy = game.policy("r");
+    let policy = model.policy("r");
     for number in 0..100 {
-        let trace = game.trace(policy, 4, number, NonZeroU64::MIN);
+        let trace = model.trace(policy, 4, number, NonZeroU64::MIN);
         assert_eq!(trace.error, None);
-        let mut run = game.start(policy, 4, number);
+        let mut run = model.start(policy, 4, number);
         run.finish().unwrap();
         let (_, held) = replayed(&trace);
         for name in ["deck", "hand", "out"] {
             let held = held.get(name).map_or(&[][..], Vec::as_slice);
-            followed(&game, run.snapshot().state(), name, held);
+            followed(&model, run.snapshot().state(), name, held);
         }
     }
 }
 
 #[test]
 fn a_trace_leads_up_to_the_error() {
-    let game = small(&[
+    let model = small(&[
         (
             "state.yaml",
             "variables:\n  x: { type: number, start: 0 }\n  n: { type: number, start: 0, lasts: campaign }\n",
@@ -1118,14 +1120,14 @@ fn a_trace_leads_up_to_the_error() {
         ),
     ]);
     let campaign = NonZeroU64::new(10).unwrap();
-    let fine = game.trace(None, 1, 1, campaign);
+    let fine = model.trace(None, 1, 1, campaign);
     assert_eq!(
         (fine.run, &fine.error, fine.end.as_deref()),
         (1, &None, Some("c"))
     );
     // The third run of the player fails, so later ones are never reached.
     for asked in [2, 7] {
-        let failed = game.trace(None, 1, asked, campaign);
+        let failed = model.trace(None, 1, asked, campaign);
         assert_eq!(failed.run, 2);
         assert_eq!(failed.error.as_ref().unwrap().message, "division by zero");
         assert_eq!(failed.steps.len(), 2);
@@ -1142,8 +1144,8 @@ fn a_trace_leads_up_to_the_error() {
 
 #[test]
 fn an_example_without_policies_reports_one() {
-    let game = build(&example("coinflip").into_project().unwrap());
-    let report = report(&game, &plan(None, 1, 10, 1));
+    let model = build(&example("coinflip").into_project().unwrap());
+    let report = report(&model, &plan(None, 1, 10, 1));
     assert_eq!(report.policies.len(), 1);
     assert_eq!(report.policies[0].policy, None);
     assert_eq!(report.project.as_deref(), Some("Coin flip"));

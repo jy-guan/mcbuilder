@@ -283,11 +283,11 @@ test('shows mistakes in the files and that results are out of date', async ({ pa
     const stale = page.getByText('Out of date: the files have changed.');
     await expect(stale).toBeHidden();
 
-    const file = join(project, 'game.yaml');
+    const file = join(project, 'project.yaml');
     const good = readFileSync(file, 'utf8');
     writeFileSync(file, 'version: [\n');
     await expect(page.getByText('The project has mistakes')).toBeVisible();
-    await expect(page.getByRole('listitem').filter({ hasText: /^game\.yaml:\d+/ })).not.toHaveCount(0);
+    await expect(page.getByRole('listitem').filter({ hasText: /^project\.yaml:\d+/ })).not.toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Run' })).toBeHidden();
     await expect(stale).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Outcomes' })).toBeVisible();

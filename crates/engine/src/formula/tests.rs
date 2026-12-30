@@ -5,7 +5,7 @@ use crate::load;
 
 const FILES: [(&str, &str); 4] = [
     (
-        "game.yaml",
+        "project.yaml",
         "version: 1\nstart: g\ninclude: { state: state.yaml, items: items.yaml, graphs: g.yaml }\n",
     ),
     (
@@ -245,7 +245,7 @@ fn faults() {
     assert_eq!(fault("true and 1 / zero > 0"), "division by zero");
 
     let project = project();
-    let origin = crate::model::Origin {
+    let origin = crate::project::Origin {
         file: "g.yaml".into(),
         path: "nodes.e".to_string(),
         line: 3,

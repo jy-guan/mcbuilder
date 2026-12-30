@@ -3,7 +3,7 @@
 use indexmap::IndexMap;
 
 use super::reader::{At, Reader};
-use crate::model::{Ability, Effect, Expires, Item, Modifier, Status, Value};
+use crate::project::{Ability, Effect, Expires, Item, Modifier, Status, Value};
 use crate::yaml::Yaml;
 
 pub(super) fn item(reader: &mut Reader, at: &At) -> Item {

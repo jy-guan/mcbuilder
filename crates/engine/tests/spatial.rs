@@ -6,14 +6,14 @@ use std::f64::consts::PI;
 use std::num::NonZeroUsize;
 
 use mcbuilder_engine::Registry;
-use mcbuilder_engine::runtime::{Game, Unsolved};
+use mcbuilder_engine::runtime::{Model, Unsolved};
 
 use crate::common::{Small, near};
 
 const RUNS: u64 = 200_000;
 
 /// One shot, ending with the outcome `gold`, `red` or `miss`.
-fn shot(aim: &str, spread: &str, regions: &str) -> Game {
+fn shot(aim: &str, spread: &str, regions: &str) -> Model {
     Small {
         nodes: &nodes(aim, spread, regions),
         ..Small::default()
@@ -43,16 +43,16 @@ fn nodes(aim: &str, spread: &str, regions: &str) -> String {
 }
 
 /// How many runs end in each outcome: gold, red and miss.
-fn counts(game: &Game, runs: u64, threads: usize) -> [u64; 3] {
+fn counts(model: &Model, runs: u64, threads: usize) -> [u64; 3] {
     common::simulate(
-        game,
+        model,
         None,
         8,
         runs,
         NonZeroUsize::new(threads).unwrap(),
         || [0u64; 3],
         |counts, snapshot| {
-            let index = match game.outcome(snapshot.end().unwrap()) {
+            let index = match model.outcome(snapshot.end().unwrap()) {
                 Some("gold") => 0,
                 Some("red") => 1,
                 _ => 2,
@@ -74,8 +74,8 @@ const ORIGIN: &str = "{ x: 0, y: 0 }";
 #[track_caller]
 fn hits(spread: &str, region: &str, chance: f64) {
     let regions = format!("{{ gold: [{region}] }}");
-    let game = shot(ORIGIN, spread, &regions);
-    near(counts(&game, RUNS, 4)[0], RUNS, chance);
+    let model = shot(ORIGIN, spread, &regions);
+    near(counts(&model, RUNS, 4)[0], RUNS, chance);
 }
 
 fn circle(radius: f64) -> String {
@@ -112,13 +112,13 @@ fn banded_hits_are_even_within_each_ring() {
 fn an_offset_aim_covers_the_overlap() {
     // Two circles of radius 1 with centres 1 apart share 2 pi / 3 - sqrt(3) / 2.
     let regions = format!("{{ gold: [{}] }}", circle(1.0));
-    let game = shot(
+    let model = shot(
         "{ x: 1, y: 0 }",
         "{ size: 1, hits: { focus: 0 } }",
         &regions,
     );
     let lens = 2.0 * PI / 3.0 - 3f64.sqrt() / 2.0;
-    near(counts(&game, RUNS, 4)[0], RUNS, lens / PI);
+    near(counts(&model, RUNS, 4)[0], RUNS, lens / PI);
 }
 
 #[test]
@@ -220,12 +220,12 @@ fn at_size_0_a_shot_lands_on_the_aim_and_edges_belong() {
     ];
     for (x, y, region, inside) in cases {
         let aim = format!("{{ x: {x}, y: {y} }}");
-        let game = shot(&aim, spread, &format!("{{ gold: [{region}] }}"));
+        let model = shot(&aim, spread, &format!("{{ gold: [{region}] }}"));
         // Nothing is rolled, so this can be solved.
-        let solution = game
-            .solve(game.start(None, 0, 0).into_snapshot(), 10)
+        let solution = model
+            .solve(model.start(None, 0, 0).into_snapshot(), 10)
             .unwrap();
-        let gold = solution.chance(|end| game.outcome(end.node) == Some("gold"));
+        let gold = solution.chance(|end| model.outcome(end.node) == Some("gold"));
         assert_eq!(gold, f64::from(u8::from(inside)), "{x}, {y} in {region}");
     }
 }
@@ -233,8 +233,8 @@ fn at_size_0_a_shot_lands_on_the_aim_and_edges_belong() {
 #[test]
 fn a_spread_cannot_be_solved() {
     let regions = format!("{{ gold: [{}] }}", circle(1.0));
-    let game = shot(ORIGIN, "{ size: 1, hits: { focus: 0 } }", &regions);
-    let solved = game.solve(game.start(None, 0, 0).into_snapshot(), 10);
+    let model = shot(ORIGIN, "{ size: 1, hits: { focus: 0 } }", &regions);
+    let solved = model.solve(model.start(None, 0, 0).into_snapshot(), 10);
     assert!(matches!(solved, Err(Unsolved::Random(_))));
 }
 
@@ -243,8 +243,8 @@ fn shots_are_the_same_on_any_number_of_threads() {
     let regions = format!("{{ gold: [{}], red: [{}] }}", circle(0.5), circle(1.0));
     let spread = "{ size: 2, outline: [1, 2, 1, 0.5], \
                   hits: { bands: [{ to: 0.5, weight: 1 }, { to: 1, weight: 1 }] } }";
-    let game = shot("{ x: 0.3, y: -0.2 }", spread, &regions);
-    assert_eq!(counts(&game, 20_000, 1), counts(&game, 20_000, 8));
+    let model = shot("{ x: 0.3, y: -0.2 }", spread, &regions);
+    assert_eq!(counts(&model, 20_000, 1), counts(&model, 20_000, 8));
 }
 
 #[test]
@@ -316,8 +316,8 @@ fn bad_numbers_name_their_entry() {
         ),
     ];
     let fails = |spread: &str, regions: &str, message: &str| {
-        let game = shot(ORIGIN, spread, regions);
-        let error = game.start(None, 0, 0).finish().unwrap_err();
+        let model = shot(ORIGIN, spread, regions);
+        let error = model.start(None, 0, 0).finish().unwrap_err();
         assert_eq!(error.message, format!("module 'spatial': {message}"));
         assert_eq!(error.path, "nodes.a.module");
     };

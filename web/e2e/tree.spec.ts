@@ -395,7 +395,7 @@ test('marks a tree of files that have changed as out of date', async ({ page }) 
     await make(page, 100);
     const stale = page.getByText('Out of date: the files have changed.');
     await expect(stale).toBeHidden();
-    appendFileSync(join(project, 'game.yaml'), '# changed\n');
+    appendFileSync(join(project, 'project.yaml'), '# changed\n');
     await expect(stale).toBeVisible();
     // The tree is of the files as they were, and can still be opened.
     await items(page, 1).nth(1).getByRole('button', { name: 'Open' }).click();

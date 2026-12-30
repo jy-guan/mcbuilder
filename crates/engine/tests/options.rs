@@ -1,17 +1,17 @@
-//! Choice counts, and [`Game::options_report`].
+//! Choice counts, and [`Model::options_report`].
 
 mod common;
 
 use std::num::NonZeroU64;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use mcbuilder_engine::model::Scalar;
 use mcbuilder_engine::module::{EffectCall, Input, Module, Use};
+use mcbuilder_engine::project::Scalar;
 use mcbuilder_engine::report::{
     ChoiceReport, OptionResult, OptionsError, OptionsReport, Report, ReportError, TestedChoice,
     TestedOption,
 };
-use mcbuilder_engine::runtime::{Game, Observer, Plan, PolicyId};
+use mcbuilder_engine::runtime::{Model, Observer, Plan, PolicyId};
 use mcbuilder_engine::{Registry, load};
 
 use crate::common::{Tower, build, near, plan};
@@ -46,7 +46,7 @@ struct Project<'a> {
     /// The nodes of `main`, whose entry is `a`.
     nodes: &'a str,
     metrics: &'a str,
-    /// Lines of `game.yaml`.
+    /// Lines of `project.yaml`.
     signals: &'a str,
     policies: &'a str,
 }
@@ -67,12 +67,12 @@ impl Default for Project<'_> {
 }
 
 impl Project<'_> {
-    fn build(&self) -> Game {
+    fn build(&self) -> Model {
         let more: Vec<String> = (0..self.graphs.len())
             .map(|i| format!("g{i}.yaml"))
             .collect();
         let graphs: String = more.iter().map(|file| format!(", {file}")).collect();
-        let game = format!(
+        let main = format!(
             "version: 1\nstart: main\nevents: [tick]\nlimits: {{ steps: {} }}\n{}\
              include: {{ state: state.yaml, items: items.yaml, graphs: [main.yaml{graphs}], \
              policies: policies.yaml, metrics: metrics.yaml }}\n",
@@ -82,7 +82,7 @@ impl Project<'_> {
         registry.register_module("roll", Roll);
         let loaded = load(&registry, |file| {
             Ok(match file {
-                "game.yaml" => game.clone(),
+                "project.yaml" => main.clone(),
                 "state.yaml" => self.state.to_string(),
                 "items.yaml" => self.items.to_string(),
                 "policies.yaml" => self.policies.to_string(),
@@ -91,7 +91,7 @@ impl Project<'_> {
                 _ => self.graphs[more.iter().position(|f| f == file).unwrap()].to_string(),
             })
         });
-        Game::new(&loaded.into_project().unwrap(), &registry).unwrap()
+        Model::new(&loaded.into_project().unwrap(), &registry).unwrap()
     }
 }
 
@@ -111,16 +111,16 @@ fn campaigns(seed: u64, players: u64, campaign: u64, threads: usize) -> Plan {
     }
 }
 
-fn all(game: &Game) -> Vec<Option<PolicyId>> {
-    game.policies().map(|name| game.policy(name)).collect()
+fn all(model: &Model) -> Vec<Option<PolicyId>> {
+    model.policies().map(|name| model.policy(name)).collect()
 }
 
-fn options(game: &Game, plan: &Plan) -> OptionsReport {
-    game.options_report(plan, &all(game), |_| {}).unwrap()
+fn options(model: &Model, plan: &Plan) -> OptionsReport {
+    model.options_report(plan, &all(model), |_| {}).unwrap()
 }
 
-fn simulated(game: &Game, plan: &Plan) -> Report {
-    game.report_policies(plan, &all(game), |_| {}).unwrap()
+fn simulated(model: &Model, plan: &Plan) -> Report {
+    model.report_policies(plan, &all(model), |_| {}).unwrap()
 }
 
 #[track_caller]
@@ -187,7 +187,7 @@ fn counted_tests(choice: &TestedChoice) -> Counted<'_> {
 
 /// Two copies of each of `a`, `b` and `c` in hand, and two turns. `a` can
 /// always be played, `b` only in the second turn, and `c` has nothing to play.
-fn turns(policies: &str) -> Game {
+fn turns(policies: &str) -> Model {
     let items = "a: { attrs: { v: 1 }, abilities: { play: { do: [{ add: x, by: 1 }] } } }
 b: { attrs: { v: 2 }, abilities: { play: { if: \"n > 0\", do: [{ add: x, by: 1 }] } } }
 c: { attrs: { v: 3 } }
@@ -239,10 +239,10 @@ r: { type: random }
 
 #[test]
 fn counts_of_options_match_those_worked_out_by_hand() {
-    let game = turns(BOTH);
+    let model = turns(BOTH);
     let runs = 2000;
     let plan = plan(None, 1, runs, 4);
-    let report = simulated(&game, &plan);
+    let report = simulated(&model, &plan);
     let choices = &report.policies[0].choices;
     // `first` is the only one the first time, which is not open. The second
     // time the higher score of `gated` wins.
@@ -293,10 +293,10 @@ fn counts_of_options_match_those_worked_out_by_hand() {
 
 #[test]
 fn a_test_of_options_counts_as_a_run_does() {
-    for (game, campaign) in [(turns(BOTH), 1), (turns(BOTH), 3)] {
+    for (model, campaign) in [(turns(BOTH), 1), (turns(BOTH), 3)] {
         let plan = campaigns(7, 200, campaign, 4);
-        let report = simulated(&game, &plan);
-        let tested = options(&game, &plan);
+        let report = simulated(&model, &plan);
+        let tested = options(&model, &plan);
         for (report, tested) in report.policies.iter().zip(&tested.policies) {
             let counts: Vec<_> = report.choices.iter().map(counted).collect();
             let found: Vec<_> = tested.choices.iter().map(counted_tests).collect();
@@ -305,10 +305,10 @@ fn a_test_of_options_counts_as_a_run_does() {
             assert!(tested.choices.iter().all(|c| c.tests == 200 * campaign));
         }
     }
-    let game = build(&Tower::new().load().into_project().unwrap());
+    let model = build(&Tower::new().load().into_project().unwrap());
     let plan = plan(None, 3, 300, 4);
-    let report = simulated(&game, &plan);
-    let tested = options(&game, &plan);
+    let report = simulated(&model, &plan);
+    let tested = options(&model, &plan);
     for (report, tested) in report.policies.iter().zip(&tested.policies) {
         let counts: Vec<_> = report.choices.iter().map(counted).collect();
         let found: Vec<_> = tested.choices.iter().map(counted_tests).collect();
@@ -322,12 +322,12 @@ fn a_node_that_no_run_reaches_is_listed_with_zeros() {
   b: { type: choice, options: { one: { next: c }, two: { next: c } } }
   c: { type: end }
 ";
-    let game = Project {
+    let model = Project {
         nodes,
         ..Project::default()
     }
     .build();
-    let found = options(&game, &plan(None, 1, 10, 1));
+    let found = options(&model, &plan(None, 1, 10, 1));
     let choice = &found.policies[0].choices[0];
     let zeros = vec![(Some("one"), 0, 0), (Some("two"), 0, 0)];
     assert_eq!(counted_tests(choice), ("main.b", 0, 0, 0, zeros));
@@ -341,7 +341,7 @@ fn a_node_that_no_run_reaches_is_listed_with_zeros() {
 }
 
 /// The policy takes `safe`, which wins 1 time in 5. `good` wins half the time.
-fn best() -> Game {
+fn best() -> Model {
     let nodes = "  a:
     type: choice
     options:
@@ -436,7 +436,7 @@ fn what_follows_does_not_depend_on_which_visit_was_picked() {
 "
     .replace("    do: []\n", "");
     let state = variables(&["z", "marked", "flips"]);
-    let game = Project {
+    let model = Project {
         state: &state,
         nodes: &nodes,
         metrics: "z: { value: \"z\", at: run_end }\n\
@@ -446,7 +446,7 @@ fn what_follows_does_not_depend_on_which_visit_was_picked() {
     }
     .build();
     let plan = plan(None, 1, 20_000, 4);
-    let report = options(&game, &plan);
+    let report = options(&model, &plan);
     let choice = &report.policies[0].choices[0];
     // From any visit there are 2 flips to come on average, with variance 2.
     let mark = result(&report, choice, "mark", "z");
@@ -455,7 +455,7 @@ fn what_follows_does_not_depend_on_which_visit_was_picked() {
     // With the run's own numbers, the continuation would be the rest of the
     // run. From a visit picked among L, that is (L + 1) / 2 flips on average,
     // and so 1.5 here, not 2.
-    let run = simulated(&game, &plan);
+    let run = simulated(&model, &plan);
     let reused = run.policies[0].metrics[1].all.mean.unwrap();
     about(reused, 1.5, 0.05);
 }
@@ -478,7 +478,7 @@ fn every_open_visit_is_as_likely_to_be_tested() {
     let metrics: String = (1..=4)
         .map(|k| format!("at{k}: {{ value: \"m == {k}\", at: run_end }}\n"))
         .collect();
-    let game = Project {
+    let model = Project {
         state: &state,
         nodes,
         metrics: &metrics,
@@ -487,7 +487,7 @@ fn every_open_visit_is_as_likely_to_be_tested() {
     }
     .build();
     let runs = 20_000;
-    let report = options(&game, &plan(None, 1, runs, 4));
+    let report = options(&model, &plan(None, 1, runs, 4));
     let choice = &report.policies[0].choices[0];
     assert_eq!((choice.visits, choice.open), (5 * runs, 4 * runs));
     assert_eq!(choice.tests, runs);
@@ -516,7 +516,7 @@ fn the_copy_tried_is_the_one_the_policy_would_take() {
   e: { type: choice, pick: { from: ready }, do: [{ add: got, by: item.v }], next: f, pass: f }
   f: { type: end }
 ";
-    let game = Project {
+    let model = Project {
         state: &state,
         items,
         nodes,
@@ -530,7 +530,7 @@ r: { type: random }
     }
     .build();
     let runs = 6000;
-    let report = options(&game, &plan(None, 1, runs, 4));
+    let report = options(&model, &plan(None, 1, runs, 4));
     let tried = |policy: usize| {
         let choice = &report.policies[policy].choices[0];
         let a = option(choice, Some("a"));
@@ -566,13 +566,13 @@ fn a_module_that_rolls_gives_every_option_the_same_numbers() {
         "w: { type: random }\n",
         "w: { type: weighted, scores: { main.a: { one: \"1\", two: \"0\" } } }\n",
     ] {
-        let game = Project {
+        let model = Project {
             nodes,
             policies,
             ..Project::default()
         }
         .build();
-        let report = options(&game, &plan(None, 1, 1000, 4));
+        let report = options(&model, &plan(None, 1, 1000, 4));
         let choice = &report.policies[0].choices[0];
         let [one, two] = ["one", "two"].map(|name| result(&report, choice, name, "x"));
         assert_eq!((one.mean, one.low), (two.mean, two.low));
@@ -597,7 +597,7 @@ fn trials_leave_the_campaign_as_it_was() {
   c: { type: end }
 ";
     let state = "variables:\n  total: { type: number, start: 0, lasts: campaign }\n";
-    let game = Project {
+    let model = Project {
         state,
         nodes,
         metrics: "total: { value: \"total\", at: run_end }\n",
@@ -605,7 +605,7 @@ fn trials_leave_the_campaign_as_it_was() {
         ..Project::default()
     }
     .build();
-    let report = options(&game, &campaigns(1, 100, 5, 4));
+    let report = options(&model, &campaigns(1, 100, 5, 4));
     let choice = &report.policies[0].choices[0];
     assert_eq!(choice.tests, 500);
     // Every player has the totals 1 to 5, so players do not differ at all,
@@ -620,7 +620,7 @@ fn trials_leave_the_campaign_as_it_was() {
 /// `b` wins twice as often as `a` and gives twice as much. A player's skill is
 /// 1 or 2, drawn once. So the truth for `b` is: it wins 0.6 of the time, 0.3
 /// more than `a`, and gives 6, 3 more.
-fn skilled() -> Game {
+fn skilled() -> Model {
     let nodes = "  a: { type: check, cases: [{ if: \"skill == 0\", next: born }], else: pick }
   born:
     type: chance
@@ -664,12 +664,12 @@ fn skilled() -> Game {
 
 #[test]
 fn intervals_of_options_hold_the_truth_about_19_times_in_20() {
-    let game = skilled();
+    let model = skilled();
     let seeds = 400;
     for (players, campaign) in [(400, 1), (100, 5)] {
         let mut held = [0u64; 4];
         for seed in 0..seeds {
-            let report = options(&game, &campaigns(seed, players, campaign, 4));
+            let report = options(&model, &campaigns(seed, players, campaign, 4));
             let choice = &report.policies[0].choices[0];
             let win = result(&report, choice, "b", "win");
             let m = result(&report, choice, "b", "m");
@@ -691,10 +691,10 @@ fn intervals_of_options_hold_the_truth_about_19_times_in_20() {
 
 #[test]
 fn any_number_of_threads_gives_the_same_options() {
-    let game = build(&Tower::new().load().into_project().unwrap());
+    let model = build(&Tower::new().load().into_project().unwrap());
     for campaign in [1, 4] {
-        let one = options(&game, &campaigns(5, 1500 / campaign, campaign, 1));
-        let eight = options(&game, &campaigns(5, 1500 / campaign, campaign, 8));
+        let one = options(&model, &campaigns(5, 1500 / campaign, campaign, 1));
+        let eight = options(&model, &campaigns(5, 1500 / campaign, campaign, 8));
         assert_eq!(one, eight);
     }
 }
@@ -728,14 +728,14 @@ impl Observer for &Impatient {
 
 #[test]
 fn a_test_of_options_can_be_stopped_between_trials() {
-    let game = best();
-    let policy = all(&game);
+    let model = best();
+    let policy = all(&model);
     let ask = |after| {
         let impatient = Impatient {
             after,
             asked: AtomicU64::new(0),
         };
-        let found = game.options_report(&plan(None, 1, 10, 1), &policy, &impatient);
+        let found = model.options_report(&plan(None, 1, 10, 1), &policy, &impatient);
         (found, impatient.asked.into_inner())
     };
     // Before each run and before each of the two trials of each.
@@ -767,7 +767,7 @@ fn a_failing_trial_names_the_run_node_visit_and_option() {
   c: { type: end }
 ";
     let state = variables(&["x", "z"]);
-    let game = Project {
+    let model = Project {
         state: &state,
         nodes,
         policies: "w: { type: weighted, scores: { main.b: { keep: \"1\", bad: \"0\" } } }\n",
@@ -775,15 +775,17 @@ fn a_failing_trial_names_the_run_node_visit_and_option() {
     }
     .build();
     let zero = |run: u64| {
-        let mut played = game.start(game.policy("w"), 4, run);
+        let mut played = model.start(model.policy("w"), 4, run);
         played.finish().unwrap();
-        game.variable(played.snapshot().state(), "z") == Some(Scalar::Number(0.0))
+        model.variable(played.snapshot().state(), "z") == Some(Scalar::Number(0.0))
     };
     let first = (0..).find(|&run| zero(run)).unwrap();
     let plan = plan(None, 4, 5000, 1);
     // `mcb run` sees nothing wrong.
-    simulated(&game, &plan);
-    let one = game.options_report(&plan, &all(&game), |_| {}).unwrap_err();
+    simulated(&model, &plan);
+    let one = model
+        .options_report(&plan, &all(&model), |_| {})
+        .unwrap_err();
     let OptionsError::Trial(error) = &one else {
         panic!("{one}");
     };
@@ -806,7 +808,7 @@ fn a_failing_trial_names_the_run_node_visit_and_option() {
             threads: std::num::NonZeroUsize::new(threads).unwrap(),
             ..plan
         };
-        let found = game.options_report(&plan, &all(&game), |_| {});
+        let found = model.options_report(&plan, &all(&model), |_| {});
         assert_eq!(found.unwrap_err(), one);
     }
 }
@@ -816,16 +818,18 @@ fn a_failing_run_is_reported_as_for_a_run() {
     let nodes = "  a: { type: choice, options: { one: { next: b }, two: { next: b } } }
   b: { type: end, do: [{ set: x, to: \"1 / x\" }] }
 ";
-    let game = Project {
+    let model = Project {
         nodes,
         ..Project::default()
     }
     .build();
     let plan = plan(None, 1, 100, 4);
-    let run = game
-        .report_policies(&plan, &all(&game), |_| {})
+    let run = model
+        .report_policies(&plan, &all(&model), |_| {})
         .unwrap_err();
-    let found = game.options_report(&plan, &all(&game), |_| {}).unwrap_err();
+    let found = model
+        .options_report(&plan, &all(&model), |_| {})
+        .unwrap_err();
     assert_eq!(found, OptionsError::Run(run));
 }
 
@@ -835,7 +839,7 @@ fn the_step_limit_can_be_passed_after_an_option_only() {
   b: { type: effect, do: [], next: c }
   c: { type: end }
 ";
-    let game = Project {
+    let model = Project {
         limit: 2,
         nodes,
         policies: "w: { type: weighted, scores: { main.a: { short: \"1\", long: \"0\" } } }\n",
@@ -843,8 +847,10 @@ fn the_step_limit_can_be_passed_after_an_option_only() {
     }
     .build();
     let plan = plan(None, 1, 10, 4);
-    simulated(&game, &plan);
-    let error = game.options_report(&plan, &all(&game), |_| {}).unwrap_err();
+    simulated(&model, &plan);
+    let error = model
+        .options_report(&plan, &all(&model), |_| {})
+        .unwrap_err();
     let OptionsError::Trial(error) = error else {
         panic!("{error}");
     };
@@ -861,15 +867,15 @@ fn something_must_be_measured() {
     let nodes = "  a: { type: choice, options: { one: { next: b }, two: { next: b } } }
   b: { type: end, outcome: win }
 ";
-    let game = Project {
+    let model = Project {
         nodes,
         metrics: "x: { value: \"x\", at: tick }\n",
         ..Project::default()
     }
     .build();
-    assert!(!game.measures_options());
+    assert!(!model.measures_options());
     let plan = plan(None, 1, 10, 1);
-    let found = game.options_report(&plan, &all(&game), |_| {});
+    let found = model.options_report(&plan, &all(&model), |_| {});
     assert_eq!(found, Err(OptionsError::NothingToMeasure));
     let message = OptionsError::NothingToMeasure.to_string();
     assert!(
@@ -887,14 +893,14 @@ fn a_boolean_metric_is_typed_and_keeps_the_normal_interval() {
       high: { do: [{ set: x, to: 1 }], next: b }
   b: { type: end }
 ";
-    let game = Project {
+    let model = Project {
         nodes,
         metrics: "high: { value: \"x > 0\", at: run_end }\n",
         policies: "w: { type: weighted, scores: { main.a: { low: \"1\", high: \"0\" } } }\n",
         ..Project::default()
     }
     .build();
-    let report = options(&game, &plan(None, 1, 10, 1));
+    let report = options(&model, &plan(None, 1, 10, 1));
     let measure = &report.measures[0];
     assert_eq!((measure.of, measure.kind), ("metric", "boolean"));
     let choice = &report.policies[0].choices[0];
@@ -910,16 +916,16 @@ fn a_boolean_metric_is_typed_and_keeps_the_normal_interval() {
 
 #[test]
 fn without_choice_nodes_there_is_nothing_to_list() {
-    let game = Project::default().build();
-    let report = options(&game, &plan(None, 1, 10, 1));
+    let model = Project::default().build();
+    let report = options(&model, &plan(None, 1, 10, 1));
     assert!(report.policies[0].choices.is_empty());
     assert_eq!(report.measures.len(), 1);
 }
 
 #[test]
 fn the_report_of_options_has_the_documented_shape() {
-    let game = build(&Tower::new().load().into_project().unwrap());
-    let report = options(&game, &plan(None, 1, 50, 2));
+    let model = build(&Tower::new().load().into_project().unwrap());
+    let report = options(&model, &plan(None, 1, 50, 2));
     let json = serde_json::to_value(report).unwrap();
     let keys = |value: &serde_json::Value| {
         let mut keys: Vec<String> = value.as_object().unwrap().keys().cloned().collect();

@@ -127,7 +127,17 @@ fn gives_the_results_that_options_prints() {
 fn starts_with_a_project_that_has_mistakes() {
     let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("a broken project to serve");
     std::fs::create_dir_all(&root).unwrap();
-    std::fs::write(root.join("game.yaml"), "version: [\n").unwrap();
+    std::fs::write(root.join("project.yaml"), "version: [\n").unwrap();
+    let server = serve(root);
+    let project = server.send("GET", "/api/project", "");
+    assert_eq!(project["errors"][0]["file"], "project.yaml");
+}
+
+#[test]
+fn starts_with_the_old_main_file_to_say_so() {
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("an old project to serve");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("game.yaml"), "version: 1\n").unwrap();
     let server = serve(root);
     let project = server.send("GET", "/api/project", "");
     assert_eq!(project["errors"][0]["file"], "game.yaml");
@@ -137,7 +147,7 @@ fn starts_with_a_project_that_has_mistakes() {
 fn does_not_start_without_a_project_or_a_free_port() {
     let mut nowhere = mcb(&["serve", "--port", "0"]);
     nowhere.arg(example("nowhere"));
-    assert!(failure(nowhere).contains("no game.yaml"));
+    assert!(failure(nowhere).contains("no project.yaml"));
 
     let taken = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let port = taken.local_addr().unwrap().port().to_string();

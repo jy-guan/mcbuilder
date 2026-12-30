@@ -9,11 +9,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use mcbuilder_engine::formula::{Parameter, Returns};
-use mcbuilder_engine::model::Scalar;
 use mcbuilder_engine::module::{
     Call, Cause, ChanceCall, EffectCall, Input, Module, StackView, Use,
 };
-use mcbuilder_engine::runtime::{Game, Snapshot, Solution, Trace, Unsolved, What};
+use mcbuilder_engine::project::Scalar;
+use mcbuilder_engine::runtime::{Model, Snapshot, Solution, Trace, Unsolved, What};
 use mcbuilder_engine::{Error, Registry};
 
 use crate::common::{Small, agrees, chain, close, finish, held, left, number};
@@ -131,18 +131,18 @@ fn a_module_reads_the_call_and_the_state_and_queues_effects() {
       do: [{ set: log, to: \"log * 10 + 3\" }]
 ";
     let nodes = drawn(&["{ emit: tick }"]);
-    let game = small(items, &nodes).build_with(&registry);
-    let end = finish(&game, 0, 0);
+    let model = small(items, &nodes).build_with(&registry);
+    let end = finish(&model, 0, 0);
     let state = end.state();
-    assert_eq!(number(&game, state, "log"), 64.0);
-    assert_eq!(number(&game, state, "x").to_bits(), 0);
-    assert_eq!(game.variable(state, "flag"), Some(Scalar::Boolean(true)));
+    assert_eq!(number(&model, state, "log"), 64.0);
+    assert_eq!(number(&model, state, "x").to_bits(), 0);
+    assert_eq!(model.variable(state, "flag"), Some(Scalar::Boolean(true)));
     assert_eq!(
-        game.variable(state, "mood"),
+        model.variable(state, "mood"),
         Some(Scalar::Text("angry".into()))
     );
     // Gained during `tick`, after the nested `tock`.
-    assert_eq!(left(&game, state, "s"), [2]);
+    assert_eq!(left(&model, state, "s"), [2]);
 }
 
 #[test]
@@ -153,8 +153,8 @@ fn a_module_at_a_node_has_no_item() {
         Ok(())
     });
     let nodes = chain(&["{ module: m }, { add: n, by: \"n * 10\" }"]);
-    let game = small("", &nodes).build_with(&registry);
-    assert_eq!(number(&game, finish(&game, 0, 0).state(), "n"), 11.0);
+    let model = small("", &nodes).build_with(&registry);
+    assert_eq!(number(&model, finish(&model, 0, 0).state(), "n"), 11.0);
 }
 
 /// A module that writes two rolls of 1 to 1000 after those in `log`.
@@ -171,9 +171,9 @@ fn roller() -> Registry {
     })
 }
 
-fn all_runs(game: &Game, threads: usize) -> Vec<Snapshot> {
+fn all_runs(model: &Model, threads: usize) -> Vec<Snapshot> {
     common::simulate(
-        game,
+        model,
         None,
         4,
         5000,
@@ -188,18 +188,18 @@ fn all_runs(game: &Game, threads: usize) -> Vec<Snapshot> {
 #[test]
 fn random_modules_can_be_reproduced() {
     let nodes = chain(&["{ module: m }, { module: m }", "{ module: m }"]);
-    let game = small("", &nodes).build_with(&roller());
-    let one = all_runs(&game, 1);
-    assert_eq!(all_runs(&game, 8), one);
+    let model = small("", &nodes).build_with(&roller());
+    let one = all_runs(&model, 1);
+    assert_eq!(all_runs(&model, 8), one);
     assert_ne!(one[0].state(), one[1].state());
     // Calls in one node visit carry on from each other.
-    let mut run = game.start(None, 4, 0);
+    let mut run = model.start(None, 4, 0);
     run.step().unwrap();
-    let log = number(&game, run.snapshot().state(), "log");
+    let log = number(&model, run.snapshot().state(), "log");
     let pairs = [(log / 1e6).floor(), (log % 1e6).floor()];
     assert_ne!(pairs[0], pairs[1]);
     loop {
-        let mut resumed = game.resume(run.snapshot().clone());
+        let mut resumed = model.resume(run.snapshot().clone());
         resumed.finish().unwrap();
         assert_eq!(*resumed.snapshot(), one[0]);
         if !run.step().unwrap() {
@@ -286,8 +286,8 @@ fn what_a_module_does_wrong_is_reported() {
     for (what, message) in cases {
         let effects = format!("{{ module: m, with: {{ what: \"'{what}'\" }} }}");
         let nodes = chain(&[&effects]);
-        let game = small("", &nodes).build_with(&registry);
-        let error = game.start(None, 0, 0).finish().unwrap_err();
+        let model = small("", &nodes).build_with(&registry);
+        let error = model.start(None, 0, 0).finish().unwrap_err();
         assert_eq!(error.message, format!("module 'm': {message}"));
         assert_eq!(error.path, "nodes.a.do[0].module");
         assert!(error.line.is_some());
@@ -302,8 +302,8 @@ fn a_queued_event_nests_like_any_other() {
     });
     let items = "a: { modifiers: [{ event: tick, do: [{ module: m }] }] }\n";
     let nodes = drawn(&["{ module: m }"]);
-    let game = small(items, &nodes).build_with(&registry);
-    let error: Error = game.start(None, 0, 0).finish().unwrap_err();
+    let model = small(items, &nodes).build_with(&registry);
+    let error: Error = model.start(None, 0, 0).finish().unwrap_err();
     assert_eq!(error.message, "events are nested more than 10 deep");
     assert_eq!(error.path, "a.modifiers[0].do[0].module");
 }
@@ -334,13 +334,13 @@ fn a_stacking_module_that_fails_is_reported() {
   stacking: { module: broken, with: { size: \"x + 1\" } }
   modifiers: []
 ";
-    let game = Small {
+    let model = Small {
         statuses,
         nodes: &chain(&["{ gain: s }"]),
         ..Small::default()
     }
     .build_with(&registry);
-    let error = game.start(None, 0, 0).finish().unwrap_err();
+    let error = model.start(None, 0, 0).finish().unwrap_err();
     assert_eq!(
         error.to_string(),
         "statuses.yaml: s.stacking.module: module 'broken': size 1 (line 3)"
@@ -468,12 +468,12 @@ fn wrong_uses_of_modules_do_not_load() {
 }
 
 #[test]
-fn a_game_built_with_another_registry_reports_what_is_missing() {
+fn a_model_built_with_another_registry_reports_what_is_missing() {
     let registry = with(Vec::new(), |_| Ok(()));
     let nodes = chain(&["{ module: m }"]);
     let loaded = small("", &nodes).load(&registry);
     let project = loaded.into_project().unwrap();
-    let errors = Game::new(&project, &Registry::default()).unwrap_err();
+    let errors = Model::new(&project, &Registry::default()).unwrap_err();
     assert_eq!(errors.len(), 1, "{errors:#?}");
     assert_eq!(errors[0].message, "no module called 'm'");
 }
@@ -504,14 +504,15 @@ fn a_registry_refuses_mistakes_of_the_program() {
 
 // Draws.
 
-fn solve(game: &Game) -> Solution {
-    game.solve(game.start(None, 0, 0).into_snapshot(), 100_000)
+fn solve(model: &Model) -> Solution {
+    model
+        .solve(model.start(None, 0, 0).into_snapshot(), 100_000)
         .unwrap()
 }
 
 /// The chance that `collection` ends with these items in this order.
-fn chance_of(game: &Game, solution: &Solution, collection: &str, items: &[&str]) -> f64 {
-    solution.chance(|end| held(game, &end.state, collection) == items)
+fn chance_of(model: &Model, solution: &Solution, collection: &str, items: &[&str]) -> f64 {
+    solution.chance(|end| held(model, &end.state, collection) == items)
 }
 
 /// Items `a`, `b` and `c`, with attribute `w` of 1, 2 and 3.
@@ -528,8 +529,8 @@ fn draw(fields: &str) -> String {
 #[test]
 fn a_draw_has_the_hand_calculated_chances() {
     let nodes = draw("count: 2, weight: \"item.w\"");
-    let game = small(ABC, &nodes).build();
-    let solution = solve(&game);
+    let model = small(ABC, &nodes).build();
+    let solution = solve(&model);
     assert_eq!(solution.ends.len(), 6);
     // The first by 1, 2 and 3 of 6, the second among what is left.
     for (items, chance) in [
@@ -540,9 +541,9 @@ fn a_draw_has_the_hand_calculated_chances() {
         (["c", "a"], 3.0 / 6.0 * 1.0 / 3.0),
         (["c", "b"], 3.0 / 6.0 * 2.0 / 3.0),
     ] {
-        close(chance_of(&game, &solution, "held", &items), chance);
+        close(chance_of(&model, &solution, "held", &items), chance);
     }
-    agrees(&game, None, &solution);
+    agrees(&model, None, &solution);
 }
 
 #[test]
@@ -554,20 +555,20 @@ fn a_draw_leaves_out_what_cannot_be_drawn() {
                  weight: \"if(item.w == 3, 0, 1)\" }, next: c }
   c: { type: end }
 ";
-    let game = small(ABC, nodes).build();
-    let end = finish(&game, 0, 0);
-    assert_eq!(held(&game, end.state(), "bag"), ["b"]);
-    assert_eq!(held(&game, end.state(), "held"), ["a"]);
-    assert_eq!(solve(&game).ends.len(), 1);
+    let model = small(ABC, nodes).build();
+    let end = finish(&model, 0, 0);
+    assert_eq!(held(&model, end.state(), "bag"), ["b"]);
+    assert_eq!(held(&model, end.state(), "held"), ["a"]);
+    assert_eq!(solve(&model).ends.len(), 1);
 
     // Each draw empties the collection first, even if nothing can be drawn.
     let nodes = "  a: { type: chance, draw: { from: items, count: 9, into: held }, next: b }
   b: { type: chance, draw: { from: items, count: 2, into: held, weight: \"x - 7\" }, next: c }
   c: { type: end }
 ";
-    let game = small(ABC, nodes).build();
-    assert!(held(&game, finish(&game, 0, 0).state(), "held").is_empty());
-    let solution = solve(&game);
+    let model = small(ABC, nodes).build();
+    assert!(held(&model, finish(&model, 0, 0).state(), "held").is_empty());
+    let solution = solve(&model);
     assert_eq!(solution.ends.len(), 1);
     close(solution.ends[0].chance, 1.0);
 }
@@ -576,8 +577,8 @@ fn a_draw_leaves_out_what_cannot_be_drawn() {
 fn bad_draws_are_reported() {
     let fail = |weight: &str| {
         let nodes = draw(&format!("count: 1, weight: \"{weight}\""));
-        let game = small(ABC, &nodes).build();
-        game.start(None, 0, 0).finish().unwrap_err()
+        let model = small(ABC, &nodes).build();
+        model.start(None, 0, 0).finish().unwrap_err()
     };
     let error = fail("2 - item.w");
     assert_eq!(error.message, "a weight cannot be negative: -1 for 'c'");
@@ -619,22 +620,22 @@ dud: {}
   b: { type: end, do: [{ set: x, to: 1 }, { set: n, to: 1 }, { emit: tick }, \
                  { set: log, to: \"x * n\" }] }
 ";
-    let game = small(items, nodes).build();
-    let solution = solve(&game);
-    let scoring = |score| solution.chance(|end| number(&game, &end.state, "log") == score);
+    let model = small(items, nodes).build();
+    let solution = solve(&model);
+    let scoring = |score| solution.chance(|end| number(&model, &end.state, "log") == score);
     // One pair of the three holds both.
     close(scoring(9.0), 1.0 / 3.0);
     close(scoring(3.0), 2.0 / 3.0);
-    agrees(&game, None, &solution);
+    agrees(&model, None, &solution);
 }
 
 #[test]
 fn many_orders_of_a_draw_are_bounded() {
     let items: String = (0..14).map(|i| format!("i{i}: {{}}\n")).collect();
     let nodes = draw("count: 14");
-    let game = small(&items, &nodes).build();
+    let model = small(&items, &nodes).build();
     // 14! orders, which could not all be built.
-    let result = game.solve(game.start(None, 0, 0).into_snapshot(), 1000);
+    let result = model.solve(model.start(None, 0, 0).into_snapshot(), 1000);
     assert_eq!(result, Err(Unsolved::TooLarge { most: 1000 }));
 
     // Nothing drawn at the last step is followed.
@@ -687,8 +688,8 @@ fn a_module_that_rolls_cannot_be_solved() {
         Ok(())
     });
     let solve = |nodes: &str| {
-        let game = small("", nodes).build_with(&registry);
-        game.solve(game.start(None, 0, 0).into_snapshot(), 100)
+        let model = small("", nodes).build_with(&registry);
+        model.solve(model.start(None, 0, 0).into_snapshot(), 100)
     };
     for nodes in [
         chain(&["{ module: m }"]),
@@ -706,8 +707,8 @@ fn a_module_that_rolls_cannot_be_solved() {
     }
     // Also if the module then fails, since the number was made up.
     let failing = with(Vec::new(), |call| Err(call.random().to_string()));
-    let game = small("", &chain(&["{ module: m }"])).build_with(&failing);
-    let error = game.solve(game.start(None, 0, 0).into_snapshot(), 100);
+    let model = small("", &chain(&["{ module: m }"])).build_with(&failing);
+    let error = model.solve(model.start(None, 0, 0).into_snapshot(), 100);
     assert!(matches!(error, Err(Unsolved::Random(e)) if e.message.contains("uses randomness")));
     // Only where it can be reached.
     let unreachable = "  a: { type: check, cases: [{ if: \"false\", next: b }], else: c }
@@ -750,11 +751,11 @@ t: { expires: { after: 1, event: tock }, modifiers: [] }
         statuses,
         ..small(items, nodes)
     };
-    let game = small.build_with(&registry);
-    let solution = solve(&game);
+    let model = small.build_with(&registry);
+    let solution = solve(&model);
     close(solution.chance(|_| true), 1.0);
     assert!(solution.ends.len() > 6, "{}", solution.ends.len());
-    agrees(&game, None, &solution);
+    agrees(&model, None, &solution);
 }
 
 /// A chance module that leaves a note, and fails if `fail` is true.
@@ -806,8 +807,8 @@ fn noting(fail: bool) -> (Registry, Arc<AtomicUsize>) {
     (registry, written)
 }
 
-fn traced(game: &Game) -> Trace {
-    game.trace(None, 1, 0, NonZeroU64::MIN)
+fn traced(model: &Model) -> Trace {
+    model.trace(None, 1, 0, NonZeroU64::MIN)
 }
 
 /// The notes, changes and outcomes of a trace, in order.
@@ -830,11 +831,11 @@ fn notes_come_before_what_the_module_does() {
   b: { type: chance, module: c, with: { fail: false }, outcomes: { yes: { next: z } } }
   z: { type: end }
 ";
-    let game = small("", nodes).build_with(&registry);
-    let plain = finish(&game, 1, 0);
+    let model = small("", nodes).build_with(&registry);
+    let plain = finish(&model, 1, 0);
     assert_eq!(written.load(Ordering::Relaxed), 0);
 
-    let trace = traced(&game);
+    let trace = traced(&model);
     assert_eq!(written.load(Ordering::Relaxed), 3);
     assert_eq!(
         told(&trace),
@@ -845,8 +846,8 @@ fn notes_come_before_what_the_module_does() {
         json["steps"][0]["events"][0],
         serde_json::json!({ "depth": 0, "type": "note", "module": "m", "text": "first" })
     );
-    assert_eq!(number(&game, plain.state(), "x"), 8.0);
-    let mut run = game.start(None, 1, 0);
+    assert_eq!(number(&model, plain.state(), "x"), 8.0);
+    let mut run = model.start(None, 1, 0);
     run.finish().unwrap();
     assert_eq!(run.snapshot().state(), plain.state());
 }
@@ -858,8 +859,8 @@ fn notes_of_a_module_that_fails_are_kept() {
         "  a: { type: chance, module: c, with: { fail: true }, outcomes: { yes: { next: z } } }\n  z: { type: end }\n",
     ] {
         let (registry, _) = noting(true);
-        let game = small("", nodes).build_with(&registry);
-        let trace = traced(&game);
+        let model = small("", nodes).build_with(&registry);
+        let trace = traced(&model);
         assert!(trace.error.is_some());
         let told = told(&trace);
         assert!(

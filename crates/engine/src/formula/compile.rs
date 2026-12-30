@@ -15,7 +15,7 @@ use super::{Compiled, Compiler, Expected, Scope, Type};
 use crate::error::suggestion;
 use crate::load::reader::FUNCTIONS;
 use crate::load::{Broken, Kind as FileKind};
-use crate::model::{Scalar, Table, TableKey, VarType};
+use crate::project::{Scalar, Table, TableKey, VarType};
 
 /// A compiled part of a formula.
 pub(super) type Code = Box<dyn Fn(&Env) -> Result<f64, Fault> + Send + Sync>;

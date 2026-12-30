@@ -22,7 +22,7 @@ A project with its own Rust modules is run with its own program instead of `mcb`
 | `--runs N` | `run`, `options`, `combos`, `tree` | Runs per policy, default 100000, or 10000 for `tree` and for `options`, which plays many more to try the options. Rounded up to whole campaigns. For `combos`, the runs with which each reported pair is measured, default 20000 |
 | `--screen N` | `combos` | Runs with which every pair is tried first, default 2000 |
 | `--top N` | `combos` | How many pairs to measure and report, default 10 |
-| `--measure NAME` | `combos` | What to compare, in place of the `measure` in `game.yaml` |
+| `--measure NAME` | `combos` | What to compare, in place of the `measure` in `project.yaml` |
 | `--threads N` | `run`, `options`, `combos`, `tree` | Default: one for each processor |
 | `--most N` | `exact` | The most states to follow, default 5000000. More need more time and memory |
 | `--run N` | `trace` | Which run to explain, counting from 0. Default 0 |
@@ -79,7 +79,7 @@ strong runs may simply take it more. That is what `mcb options` is for.
 
 ### Signals
 
-These are reported if `game.yaml` has [`signals`](FORMAT.md#signals). They describe; they do not
+These are reported if `project.yaml` has [`signals`](FORMAT.md#signals). They describe; they do not
 say whether a number is good. A run that ended with any outcome but `win` is *lost* here.
 
 **Losses** need `win` and `margin`. The distribution of `margin` over the lost runs and, with
@@ -116,7 +116,7 @@ runs won, and in the mean of `progress`: the first policy less the second.
 at random, if there was one, and tests it: from that same moment it tries every available option, and
 lets the policy finish the run each time. It measures how the run ends:
 
-- whether it was won, if `game.yaml` has `signals` with `win`;
+- whether it was won, if `project.yaml` has `signals` with `win`;
 - the value of every metric recorded at `run_end`. A boolean one counts as 1 or 0, as in `mcb run`.
 
 With neither there is nothing to measure, which is an error. The text shows `win` and the `progress`
@@ -324,7 +324,7 @@ project: Tower            # the name, or null
 seed: 1
 runs: 100000              # for each policy, after rounding
 campaign: 20
-signals:                  # as in game.yaml, with null for what is left out; null without any
+signals:                  # as in project.yaml, with null for what is left out; null without any
   { win: win, progress: floor_reached, margin: final_margin, near: 3, power: fight_margin }
 gaps:                     # each pair of policies, in order; empty if there are none to give
   - policy: big_spender

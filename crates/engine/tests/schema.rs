@@ -81,19 +81,19 @@ fn wrong_names_and_values_fail() {
     let good = schemas(&Tower::new());
     #[rustfmt::skip]
     let edits = [
-        ("game.yaml", "start: climb", "start: climbb"),
-        ("game.yaml", "fight_end]", "fight_end, run_end]"),
-        ("game.yaml", "version: 1", "version: 2"),
-        ("game.yaml", "limits:", "limit:"),
+        ("project.yaml", "start: climb", "start: climbb"),
+        ("project.yaml", "fight_end]", "fight_end, run_end]"),
+        ("project.yaml", "version: 1", "version: 2"),
+        ("project.yaml", "limits:", "limit:"),
         // Signals.
-        ("game.yaml", "win: win", "win: lose"),
-        ("game.yaml", "progress: floor_reached", "progress: fight_margin"),
-        ("game.yaml", "margin: final_margin", "margin: nope"),
-        ("game.yaml", "power: fight_margin", "power: gold_left"),
-        ("game.yaml", "near: 3", "near: -1"),
-        ("game.yaml", "near: 3", "near: \"3\""),
-        ("game.yaml", "  margin: final_margin", "  note: without one"),
-        ("game.yaml", "near: 3", "nearly: 3"),
+        ("project.yaml", "win: win", "win: lose"),
+        ("project.yaml", "progress: floor_reached", "progress: fight_margin"),
+        ("project.yaml", "margin: final_margin", "margin: nope"),
+        ("project.yaml", "power: fight_margin", "power: gold_left"),
+        ("project.yaml", "near: 3", "near: -1"),
+        ("project.yaml", "near: 3", "near: \"3\""),
+        ("project.yaml", "  margin: final_margin", "  note: without one"),
+        ("project.yaml", "near: 3", "nearly: 3"),
         // Events.
         ("items.yaml", "event: strike", "event: strik"),
         ("items.yaml", "event: strike", "event: run_end"),
@@ -253,7 +253,7 @@ fn wrong_module_uses_fail() {
 #[test]
 fn broken_names_do_not_block_schemas() {
     let tower = Tower::new()
-        .edit("game.yaml", "start: climb", "start: nope")
+        .edit("project.yaml", "start: climb", "start: nope")
         .edit("graphs/climb.yaml", "next: at_top", "next: nope")
         .edit("graphs/shop.yaml", "type: end", "type: nope")
         .edit("items.yaml", "event: strike", "event: nope")
@@ -284,7 +284,7 @@ fn broken_names_do_not_block_schemas() {
 fn a_project_with_nothing_declared_has_usable_schemas() {
     let tower = Tower::new()
         .set(
-            "game.yaml",
+            "project.yaml",
             "version: 1\nstart: a\ninclude: { state: state.yaml, graphs: graphs/fight.yaml }\n",
         )
         .set("state.yaml", "")
@@ -294,7 +294,7 @@ fn a_project_with_nothing_declared_has_usable_schemas() {
         );
     assert!(tower.errors().is_empty(), "{:?}", tower.errors());
     let schemas = schemas(&tower);
-    for file in ["game.yaml", "state.yaml", "graphs/fight.yaml"] {
+    for file in ["project.yaml", "state.yaml", "graphs/fight.yaml"] {
         assert!(passes(&schemas, &tower, file), "{file}");
     }
 }

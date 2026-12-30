@@ -5,7 +5,7 @@ mod common;
 use common::Tower;
 use mcbuilder_engine::Registry;
 use mcbuilder_engine::formula::{Compiler, Env, Expected, ItemId, Parameter, Returns, Scope};
-use mcbuilder_engine::model::{Effect, NodeKind, Policy, Project, Scalar, Value};
+use mcbuilder_engine::project::{Effect, NodeKind, Policy, Project, Scalar, Value};
 
 /// The Tower, with one formula changed or added, must give this one error.
 #[track_caller]
@@ -407,7 +407,7 @@ fn unreadable_files_do_not_cause_false_errors() {
     // or text.
     let tower = Tower::new()
         .edit(
-            "game.yaml",
+            "project.yaml",
             "items: items.yaml",
             "items: [items.yaml, more.yaml]",
         )

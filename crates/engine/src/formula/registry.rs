@@ -7,8 +7,8 @@ use indexmap::{IndexMap, IndexSet};
 
 use crate::chance::Table;
 use crate::load::reader::{FUNCTIONS, RESERVED, valid_name};
-use crate::model::Scalar;
 use crate::module::{Input, Module, Shape, Use};
+use crate::project::Scalar;
 use crate::spatial::Spatial;
 use crate::stacking::{Separate, Together};
 

@@ -1,4 +1,4 @@
-//! Times reports of a large game:
+//! Times reports of a large model:
 //! `cargo run --release -p mcbuilder-engine --example large -- THREADS RUNS`.
 
 #[path = "../tests/common/large.rs"]
@@ -16,10 +16,10 @@ fn main() {
     let usage = "usage: large THREADS RUNS";
     let threads: NonZeroUsize = args.next().and_then(|a| a.parse().ok()).expect(usage);
     let runs: u64 = args.next().and_then(|a| a.parse().ok()).expect(usage);
-    let game = large::game(40);
-    for name in game.policies() {
+    let model = large::model(40);
+    for name in model.policies() {
         let plan = Plan {
-            policy: game.policy(name),
+            policy: model.policy(name),
             seed: 1,
             players: runs,
             campaign: NonZeroU64::MIN,
@@ -28,7 +28,7 @@ fn main() {
         let start = Instant::now();
         let done = AtomicU64::new(0);
         let shown = Mutex::new(Instant::now());
-        let report = game.report(&plan, |more| {
+        let report = model.report(&plan, |more| {
             let done = done.fetch_add(more, Ordering::Relaxed) + more;
             let mut shown = shown.lock().unwrap();
             if shown.elapsed() > Duration::from_secs(2) {

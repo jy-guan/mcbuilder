@@ -2,11 +2,11 @@
 
 use super::random::Dice;
 use super::run::{Run, Snapshot, problem};
-use super::{Count, Effect, Game, Kind, ModuleChance, Reaction, Spot};
+use super::{Count, Effect, Kind, Model, ModuleChance, Reaction, Spot};
 use crate::error::Error;
 use crate::formula::{CompiledCall, ItemId, Stack};
-use crate::model::{Origin, Scalar};
 use crate::module::{Call, Cause, ChanceCall, EffectCall, Queued, Session, StackView};
+use crate::project::{Origin, Scalar};
 
 impl<'g> Run<'g> {
     /// An effect other than `set` and `add`.
@@ -47,14 +47,14 @@ impl<'g> Run<'g> {
     /// Raises an event from effects at `depth`: items react, then the stacks
     /// held now, and then those count towards their expiry.
     fn emit(&mut self, event: usize, depth: u32, origin: &Origin) -> Result<(), Error> {
-        let game = self.game;
-        if depth >= game.event_depth {
-            let most = game.event_depth;
+        let model = self.model;
+        if depth >= model.event_depth {
+            let most = model.event_depth;
             let message = format!("events are nested more than {most} deep");
             return Err(problem(origin, message));
         }
         let depth = depth + 1;
-        let reactions = &game.events[event];
+        let reactions = &model.events[event];
         // Stacks gained from here on neither react to this event nor count it.
         // Those that end are only marked, so these positions stay good.
         let held = self.snapshot.state.stacks.len();
@@ -65,7 +65,7 @@ impl<'g> Run<'g> {
         if !reactions.items.is_empty() {
             // What `item` meant to whatever raised the event.
             let outer = self.spot;
-            for &collection in &game.active {
+            for &collection in &model.active {
                 // No effect of a reaction moves items.
                 for index in 0..self.snapshot.state.collections[collection].len() {
                     let item = self.snapshot.state.collections[collection][index];
@@ -96,7 +96,7 @@ impl<'g> Run<'g> {
 
         self.counted.clear();
         for stack in &mut self.snapshot.state.stacks[..held] {
-            if !stack.ended && game.statuses[stack.status].expires == event {
+            if !stack.ended && model.statuses[stack.status].expires == event {
                 stack.left = stack.left.saturating_sub(1);
                 if !self.counted.contains(&stack.status) {
                     self.counted.push(stack.status);
@@ -140,7 +140,7 @@ impl<'g> Run<'g> {
     /// Changes a counter of the copy that `item` means.
     fn count(&mut self, count: &Count, item: ItemId) -> Result<(), Error> {
         let Some(slot) = count.slots[item.0] else {
-            let item = self.game.item(item).name();
+            let item = self.model.item(item).name();
             let message = format!("item '{item}' has no counter '{}'", count.name);
             return Err(problem(&count.origin, message));
         };
@@ -173,7 +173,7 @@ impl<'g> Run<'g> {
 
     /// Adds a stack of a status.
     fn gain(&mut self, status: usize, depth: u32) -> Result<(), Error> {
-        let after = &self.game.statuses[status].after;
+        let after = &self.model.statuses[status].after;
         let left = self.value(after, None)?;
         if !(left >= 1.0 && left <= f64::from(u32::MAX) && left.fract() == 0.0) {
             let message = format!(
@@ -210,8 +210,8 @@ impl<'g> Run<'g> {
 
     /// Lets the stacking module of a status decide what happens to its stacks.
     fn stack(&mut self, status: usize, cause: Cause) -> Result<(), Error> {
-        let game = self.game;
-        let rule = &game.statuses[status].stacking;
+        let model = self.model;
+        let rule = &model.statuses[status].stacking;
         let values = self.arguments(rule, None)?;
         let own = |stack: &Stack| stack.status == status && !stack.ended;
         let stacks = &mut self.snapshot.state.stacks;
@@ -222,7 +222,7 @@ impl<'g> Run<'g> {
             ended: false,
         }));
         let call = Call {
-            game,
+            model,
             state: &self.snapshot.state,
             item: None,
             with: &rule.with,
@@ -274,7 +274,7 @@ impl<'g> Run<'g> {
         let traced = self.log.is_some();
         let mut call = EffectCall {
             session: session(
-                self.game,
+                self.model,
                 &self.snapshot,
                 &mut self.dice,
                 node,
@@ -323,7 +323,7 @@ impl<'g> Run<'g> {
         let traced = self.log.is_some();
         let mut call = ChanceCall {
             session: session(
-                self.game,
+                self.model,
                 &self.snapshot,
                 &mut self.dice,
                 node,
@@ -374,7 +374,7 @@ impl<'g> Run<'g> {
 /// What a call that may roll is given, at node `node`.
 #[allow(clippy::too_many_arguments)]
 fn session<'a>(
-    game: &'a Game,
+    model: &'a Model,
     snapshot: &'a Snapshot,
     dice: &'a mut Dice,
     node: usize,
@@ -387,7 +387,7 @@ fn session<'a>(
     let visit = snapshot.visits.get(node).map_or(0, |count| count - 1);
     Session {
         call: Call {
-            game,
+            model,
             state: &snapshot.state,
             item,
             with: &rule.with,
@@ -397,7 +397,7 @@ fn session<'a>(
         visit: (
             snapshot.seed,
             snapshot.run,
-            game.nodes[node].identity,
+            model.nodes[node].identity,
             visit,
         ),
         dice,
@@ -412,7 +412,7 @@ fn failed(rule: &CompiledCall, message: impl std::fmt::Display) -> Error {
 }
 
 /// Resolving the effects that modules queue. The errors say what is wrong.
-impl Game {
+impl Model {
     fn variable_named(&self, name: &str) -> Result<(usize, &Kind), String> {
         let found = self.variables.get_full(name);
         let (index, _, kind) = found.ok_or_else(|| format!("no variable called '{name}'"))?;

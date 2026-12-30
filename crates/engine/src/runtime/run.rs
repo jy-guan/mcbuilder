@@ -5,15 +5,15 @@ use std::mem::size_of;
 use super::random::{Dice, Stream};
 use super::trace::Log;
 use super::trail::Trail;
-use super::{Action, Draw, Effect, Formula, Game, NodeId, Outcome, Pick, PolicyId, Return, Spot};
+use super::{Action, Draw, Effect, Formula, Model, NodeId, Outcome, Pick, PolicyId, Return, Spot};
 use crate::error::Error;
 use crate::formula::{Env, ItemId, State};
-use crate::model::Origin;
 use crate::module::StackView;
+use crate::project::Origin;
 
 /// Everything about a run at one moment, so that it can be saved and resumed.
 ///
-/// A snapshot belongs to the [`Game`] that made it: with another one its
+/// A snapshot belongs to the [`Model`] that made it: with another one its
 /// contents mean nothing, and using it may panic.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Snapshot {
@@ -103,7 +103,7 @@ impl Snapshot {
 /// One recording of a metric.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Record {
-    /// The metric, by its position among [`Game::metrics`].
+    /// The metric, by its position among [`Model::metrics`].
     pub metric: usize,
     /// Its value; a boolean is 0 or 1.
     pub value: f64,
@@ -127,7 +127,7 @@ pub(super) struct Place {
 
 /// A run in progress.
 pub struct Run<'g> {
-    pub(super) game: &'g Game,
+    pub(super) model: &'g Model,
     pub(super) snapshot: Snapshot,
     /// Room to work out the weights of a `chance` node.
     pub(super) weights: Vec<f64>,
@@ -171,9 +171,9 @@ pub(super) enum Open<'g> {
     Pick(&'g Pick, f64),
 }
 
-impl Game {
+impl Model {
     /// Starts run number `run`. `policy` makes its choices; without one, a
-    /// run that reaches a choice fails. It must be one of this game's.
+    /// run that reaches a choice fails. It must be one of this model's.
     pub fn start(&self, policy: Option<PolicyId>, seed: u64, run: u64) -> Run<'_> {
         self.resume(Snapshot {
             policy,
@@ -188,10 +188,10 @@ impl Game {
         })
     }
 
-    /// Carries on from a snapshot that this game made.
+    /// Carries on from a snapshot that this model made.
     pub fn resume(&self, snapshot: Snapshot) -> Run<'_> {
         Run {
-            game: self,
+            model: self,
             snapshot,
             weights: Vec::new(),
             dice: Dice::Unused,
@@ -256,56 +256,56 @@ impl<'g> Run<'g> {
 
     /// Starts again as another run, keeping the memory already set aside.
     pub(super) fn restart(&mut self, seed: u64, run: u64) {
-        let game = self.game;
+        let model = self.model;
         let snapshot = &mut self.snapshot;
         snapshot.seed = seed;
         snapshot.run = run;
-        snapshot.state.variables.clone_from(&game.start.variables);
+        snapshot.state.variables.clone_from(&model.start.variables);
         snapshot
             .state
             .collections
-            .clone_from(&game.start.collections);
-        if game.start.stride > 0 {
-            snapshot.state.counters.clone_from(&game.start.counters);
+            .clone_from(&model.start.collections);
+        if model.start.stride > 0 {
+            snapshot.state.counters.clone_from(&model.start.counters);
         }
-        snapshot.state.stacks.clone_from(&game.start.stacks);
+        snapshot.state.stacks.clone_from(&model.start.stacks);
         self.rewind();
     }
 
     /// Starts the next run of the same campaign: only what lasts a campaign is
     /// kept.
     pub(super) fn carry_on(&mut self, seed: u64, run: u64) {
-        let game = self.game;
+        let model = self.model;
         let snapshot = &mut self.snapshot;
         snapshot.seed = seed;
         snapshot.run = run;
         let state = &mut snapshot.state;
-        let variables = state.variables.iter_mut().zip(&game.start.variables);
-        for ((value, &start), &lasting) in variables.zip(&game.lasting_variables) {
+        let variables = state.variables.iter_mut().zip(&model.start.variables);
+        for ((value, &start), &lasting) in variables.zip(&model.lasting_variables) {
             if !lasting {
                 *value = start;
             }
         }
-        let collections = state.collections.iter_mut().zip(&game.start.collections);
-        for ((held, start), &lasting) in collections.zip(&game.lasting_collections) {
+        let collections = state.collections.iter_mut().zip(&model.start.collections);
+        for ((held, start), &lasting) in collections.zip(&model.lasting_collections) {
             if !lasting {
                 held.clone_from(start);
             }
         }
-        let counters = state.counters.iter_mut().zip(&game.start.counters);
-        for ((held, start), &lasting) in counters.zip(&game.lasting_collections) {
+        let counters = state.counters.iter_mut().zip(&model.start.counters);
+        for ((held, start), &lasting) in counters.zip(&model.lasting_collections) {
             if !lasting {
                 held.clone_from(start);
             }
         }
-        state.stacks.clone_from(&game.start.stacks);
+        state.stacks.clone_from(&model.start.stacks);
         self.rewind();
     }
 
     /// Goes back to the first node.
     fn rewind(&mut self) {
         let snapshot = &mut self.snapshot;
-        snapshot.node = self.game.entry;
+        snapshot.node = self.model.entry;
         snapshot.finished = false;
         snapshot.calls.clear();
         snapshot.visits.fill(0);
@@ -322,17 +322,17 @@ impl<'g> Run<'g> {
         if self.snapshot.finished {
             return Ok(false);
         }
-        let game = self.game;
+        let model = self.model;
         let id = self.snapshot.node;
-        let node = &game.nodes[id.0];
+        let node = &model.nodes[id.0];
         let visit = self.enter(id)?;
 
         let open = self.act(id)?;
         if matches!(open, Open::Nothing) {
             // Here rather than in `act`: there it made simulating slower, even
             // without metrics.
-            if self.snapshot.finished && !game.end_metrics.is_empty() {
-                self.record(&game.end_metrics)?;
+            if self.snapshot.finished && !model.end_metrics.is_empty() {
+                self.record(&model.end_metrics)?;
             }
             if self.trail.is_some() {
                 self.trail_moved(id);
@@ -395,10 +395,10 @@ impl<'g> Run<'g> {
     /// limit allows one more, and returns how often it had been there.
     #[inline(always)]
     pub(super) fn enter(&mut self, id: NodeId) -> Result<u32, Error> {
-        let game = self.game;
-        if self.snapshot.steps >= game.limit {
-            let message = format!("the run passed the limit of {} steps", game.limit);
-            return Err(problem(&game.nodes[id.0].origin, message));
+        let model = self.model;
+        if self.snapshot.steps >= model.limit {
+            let message = format!("the run passed the limit of {} steps", model.limit);
+            return Err(problem(&model.nodes[id.0].origin, message));
         }
         self.snapshot.steps += 1;
         let visit = self.snapshot.visits[id.0];
@@ -421,7 +421,7 @@ impl<'g> Run<'g> {
             }
             let picked = pick(&self.weights, total, stream.next_f64());
             self.weights[picked] = 0.0;
-            let counters = &self.game.new_counters[picked];
+            let counters = &self.model.new_counters[picked];
             self.snapshot
                 .state
                 .push(draw.into, ItemId(picked), counters);
@@ -456,7 +456,7 @@ impl<'g> Run<'g> {
     /// what is there and that leaves too little room.
     pub(super) fn room(&self, draw: &Draw) -> u32 {
         let held = self.snapshot.state.collections[draw.into].len();
-        match self.game.capacities[draw.into] {
+        match self.model.capacities[draw.into] {
             Some(capacity) => draw.count.min(capacity.saturating_sub(held as u32)),
             None => draw.count,
         }
@@ -468,8 +468,8 @@ impl<'g> Run<'g> {
     // This and what it calls are inlined: without that, simulating is slower.
     #[inline(always)]
     pub(super) fn act(&mut self, id: NodeId) -> Result<Open<'g>, Error> {
-        let game = self.game;
-        match &game.nodes[id.0].action {
+        let model = self.model;
+        match &model.nodes[id.0].action {
             Action::Effect { effects, next } => {
                 self.apply(effects, None, 0)?;
                 self.snapshot.node = *next;
@@ -511,13 +511,13 @@ impl<'g> Run<'g> {
                     self.snapshot.finished = true;
                     return Ok(Open::Nothing);
                 };
-                let Action::Call { next, .. } = &game.nodes[caller.0].action else {
+                let Action::Call { next, .. } = &model.nodes[caller.0].action else {
                     unreachable!("only call nodes are returned to");
                 };
                 self.snapshot.node = match next {
                     Return::One(next) => *next,
                     Return::ByOutcome(targets) => {
-                        let outcome = outcome.as_ref().expect("checked when the game was built");
+                        let outcome = outcome.as_ref().expect("checked when the model was built");
                         targets[outcome.index]
                     }
                 };
@@ -532,9 +532,9 @@ impl<'g> Run<'g> {
         if !self.recording {
             return Ok(());
         }
-        let game = self.game;
+        let model = self.model;
         for &index in metrics {
-            let metric = &game.metrics[index];
+            let metric = &model.metrics[index];
             // Adding 0 turns -0 into 0.
             let value = self.value(&metric.value, None)? + 0.0;
             let by = match &metric.by {
@@ -581,7 +581,7 @@ impl<'g> Run<'g> {
     #[inline(never)]
     fn counters_of(&self, item: ItemId) -> &[f64] {
         let (collection, index) = match self.spot {
-            Spot::New => return &self.game.new_counters[item.0],
+            Spot::New => return &self.model.new_counters[item.0],
             Spot::At(collection, index) => (collection, index),
             Spot::Picked => self.place.at,
         };
@@ -655,7 +655,7 @@ impl<'g> Run<'g> {
         } else {
             return Ok(total);
         };
-        Err(problem(&self.game.nodes[node.0].origin, message))
+        Err(problem(&self.model.nodes[node.0].origin, message))
     }
 
     /// Empties the collection a draw fills, unless it keeps it, then fills
@@ -676,7 +676,7 @@ impl<'g> Run<'g> {
         let mut total = 0.0;
         let candidates = match draw.from {
             Some(from) => self.snapshot.state.collections[from].len(),
-            None => self.game.items.len(),
+            None => self.model.items.len(),
         };
         for candidate in 0..candidates {
             let held = &self.snapshot.state.collections;
@@ -694,7 +694,7 @@ impl<'g> Run<'g> {
                     };
                     let weight = self.value(formula, Some(item))?;
                     if weight < 0.0 {
-                        let name = &self.game.items[item.0].name;
+                        let name = &self.model.items[item.0].name;
                         let message = format!("a weight cannot be negative: {weight} for '{name}'");
                         return Err(problem(&formula.origin, message));
                     }
@@ -706,7 +706,7 @@ impl<'g> Run<'g> {
             total += weight;
         }
         if !total.is_finite() {
-            let origin = &self.game.nodes[node.0].origin;
+            let origin = &self.model.nodes[node.0].origin;
             return Err(problem(origin, "the weights are too large to add up"));
         }
         Ok(())

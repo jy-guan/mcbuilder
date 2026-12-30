@@ -7,10 +7,10 @@ use super::{Compiler, Expected, ItemId, Registry, Scope, Type, compile, parse};
 use crate::check::choice_nodes;
 use crate::error::Error;
 use crate::load::Broken;
-use crate::model::{
+use crate::module::Use;
+use crate::project::{
     Effect, Modifier, ModuleCall, Node, NodeKind, Origin, Policy, Project, Ref, Value,
 };
-use crate::module::Use;
 
 pub(crate) fn check_project(
     errors: &mut Vec<Error>,

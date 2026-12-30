@@ -3,7 +3,7 @@
 mod common;
 
 use common::Tower;
-use mcbuilder_engine::model::{
+use mcbuilder_engine::project::{
     CallNext, Effect, NodeKind, Policy, Project, Scalar, SettingKind, TableKey, Value,
 };
 
@@ -196,17 +196,35 @@ fn duplicates_within_a_file() {
 }
 
 #[test]
+fn the_old_main_file_is_named_in_one_error() {
+    let mut tower = Tower::new();
+    let text = tower.0.remove("project.yaml").unwrap();
+    let old = tower.set("game.yaml", &text);
+    assert_eq!(
+        old.errors(),
+        ["game.yaml: the main file is now called project.yaml: rename game.yaml to project.yaml"]
+    );
+    assert!(old.load().schemas().is_none());
+
+    // Beside the new file the old one is not read.
+    Tower::new().set("game.yaml", "version: [").fails(&[]);
+    // A new file that is wrong is reported as it is.
+    old.set("project.yaml", "version: [")
+        .fails(&[("project.yaml: ", "invalid YAML")]);
+}
+
+#[test]
 fn duplicates_across_files_and_kinds() {
     Tower::new()
         .edit(
-            "game.yaml",
+            "project.yaml",
             "items: items.yaml",
             "items: [items.yaml, more.yaml]",
         )
         .set("more.yaml", "whetstone: {}\n")
         .edit("state.yaml", "offers: {}", "offers: {}\n  gold: {}")
         .edit(
-            "game.yaml",
+            "project.yaml",
             "graphs/shop.yaml]",
             "graphs/shop.yaml, graphs/again.yaml]",
         )
@@ -230,7 +248,7 @@ fn duplicates_across_files_and_kinds() {
 #[test]
 fn unknown_fields_are_all_reported() {
     Tower::new()
-        .edit("game.yaml", "limits:", "limit:")
+        .edit("project.yaml", "limits:", "limit:")
         .edit("items.yaml", "tags: [blade]", "tag: [blade]")
         .edit(
             "graphs/shop.yaml",
@@ -239,7 +257,7 @@ fn unknown_fields_are_all_reported() {
         )
         .fails(&[
             (
-                "game.yaml: limit: ",
+                "project.yaml: limit: ",
                 "unknown field 'limit' (did you mean 'limits'?)",
             ),
             ("items.yaml: whetstone.tag: ", "unknown field 'tag'"),
@@ -535,8 +553,11 @@ fn wrong_modules() {
 #[test]
 fn run_end_cannot_be_declared() {
     Tower::new()
-        .edit("game.yaml", "fight_end]", "fight_end, run_end]")
-        .fails(&[("game.yaml: events[3]: ", "built in and cannot be declared")]);
+        .edit("project.yaml", "fight_end]", "fight_end, run_end]")
+        .fails(&[(
+            "project.yaml: events[3]: ",
+            "built in and cannot be declared",
+        )]);
 }
 
 #[test]
@@ -601,15 +622,15 @@ fn the_tree_words_for_no_item_cannot_name_an_item() {
 #[test]
 fn bad_names_and_numbers() {
     Tower::new()
-        .edit("game.yaml", "version: 1", "version: 2")
-        .edit("game.yaml", "steps: 1000", "steps: 0")
+        .edit("project.yaml", "version: 1", "version: 2")
+        .edit("project.yaml", "steps: 1000", "steps: 0")
         .edit("state.yaml", "capacity: 3", "capacity: -1")
         .edit("graphs/shop.yaml", "count: 2", "count: 1.5")
         .edit("graphs/fight.yaml", "weight: 30", "weight: -1")
         .edit("items.yaml", "light_boots:", "Light-Boots:")
         .fails(&[
-            ("game.yaml: version: ", "must be 1"),
-            ("game.yaml: limits.steps: ", "whole number"),
+            ("project.yaml: version: ", "must be 1"),
+            ("project.yaml: limits.steps: ", "whole number"),
             ("state.yaml: collections.owned.capacity: ", "whole number"),
             ("graphs/shop.yaml: nodes.stock.draw.count: ", "whole number"),
             (
@@ -659,13 +680,17 @@ fn included_paths_stay_in_the_project() {
         ("/etc/passwd", "must be relative"),
         ("\"C:/items.yaml\"", "must be relative"),
         ("state.yaml", "already part of the project"),
-        ("game.yaml", "already part of the project"),
+        ("project.yaml", "already part of the project"),
     ] {
-        let tower = Tower::new().edit("game.yaml", "items: items.yaml", &format!("items: {path}"));
-        tower.fails(&[("game.yaml: include.items: ", what)]);
+        let tower = Tower::new().edit(
+            "project.yaml",
+            "items: items.yaml",
+            &format!("items: {path}"),
+        );
+        tower.fails(&[("project.yaml: include.items: ", what)]);
     }
     let tower = Tower::new().edit(
-        "game.yaml",
+        "project.yaml",
         "items: items.yaml",
         "items: ./graphs/../items.yaml",
     );
@@ -678,13 +703,13 @@ fn empty_and_odd_files_do_not_panic() {
     project(&Tower::new().set("policies.yaml", ""));
     // Without metrics, those that the signals name are missing.
     Tower::new().set("metrics.yaml", "").fails(&[
-        ("game.yaml: signals.progress: ", "no metric called"),
-        ("game.yaml: signals.margin: ", "no metric called"),
-        ("game.yaml: signals.power: ", "no metric called"),
+        ("project.yaml: signals.progress: ", "no metric called"),
+        ("project.yaml: signals.margin: ", "no metric called"),
+        ("project.yaml: signals.power: ", "no metric called"),
     ]);
     // Without items, the formulas that read their attributes and tags are wrong.
     Tower::new().set("items.yaml", "").fails(&[
-        ("game.yaml: combos: ", "at least two items"),
+        ("project.yaml: combos: ", "at least two items"),
         ("graphs/shop.yaml: nodes.stock.draw.weight: ", "'rarity'"),
         ("graphs/shop.yaml: nodes.buy.pick.if: ", "'cost'"),
         ("graphs/shop.yaml: nodes.buy.do[0].by: ", "'cost'"),

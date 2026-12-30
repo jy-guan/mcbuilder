@@ -9,7 +9,7 @@ export function NoCombos() {
     <>
       <p>
         This project has no <code>combos</code> block, so there are no pairs to try. Add one to{' '}
-        <code>game.yaml</code>, naming the collection that receives the items:
+        <code>project.yaml</code>, naming the collection that receives the items:
       </p>
       <pre className="example">{'combos:\n  into: owned   # the collection that receives the items'}</pre>
     </>

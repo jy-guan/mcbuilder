@@ -5,7 +5,7 @@ mod common;
 use std::num::NonZeroU64;
 
 use mcbuilder_engine::Registry;
-use mcbuilder_engine::runtime::{Game, Solution, What};
+use mcbuilder_engine::runtime::{Model, Solution, What};
 
 use crate::common::{Small, Tower, agrees, close, finish, held};
 
@@ -37,7 +37,7 @@ fn draws(entries: &[&str]) -> String {
     nodes
 }
 
-fn game(entries: &[&str]) -> Game {
+fn model(entries: &[&str]) -> Model {
     let nodes = draws(entries);
     Small {
         state: STATE,
@@ -48,28 +48,28 @@ fn game(entries: &[&str]) -> Game {
     .build()
 }
 
-fn solve(game: &Game) -> Solution {
-    let start = game.start(None, 0, 0).into_snapshot();
-    game.solve(start, 10_000).unwrap()
+fn solve(model: &Model) -> Solution {
+    let start = model.start(None, 0, 0).into_snapshot();
+    model.solve(start, 10_000).unwrap()
 }
 
 /// What `hand` holds at the end of one run.
-fn hand(game: &Game, run: u64) -> Vec<String> {
-    let snapshot = finish(game, 1, run);
-    let names = held(game, snapshot.state(), "hand");
+fn hand(model: &Model, run: u64) -> Vec<String> {
+    let snapshot = finish(model, 1, run);
+    let names = held(model, snapshot.state(), "hand");
     names.into_iter().map(str::to_string).collect()
 }
 
 /// The chance of ending with exactly these in `hand`, in order.
-fn chance(game: &Game, solution: &Solution, items: &[&str]) -> f64 {
-    solution.chance(|end| held(game, &end.state, "hand") == items)
+fn chance(model: &Model, solution: &Solution, items: &[&str]) -> f64 {
+    solution.chance(|end| held(model, &end.state, "hand") == items)
 }
 
 #[test]
 fn keeping_adds_and_not_keeping_empties() {
-    let kept = game(&["count: 1", "count: 1, keep: true"]);
-    let emptied = game(&["count: 1", "count: 1, keep: false"]);
-    let absent = game(&["count: 1", "count: 1"]);
+    let kept = model(&["count: 1", "count: 1, keep: true"]);
+    let emptied = model(&["count: 1", "count: 1, keep: false"]);
+    let absent = model(&["count: 1", "count: 1"]);
     for run in 0..50 {
         let two = hand(&kept, run);
         assert_eq!(two.len(), 2);
@@ -84,30 +84,30 @@ fn keep_is_worked_out_before_emptying() {
     // It is true for the second draw and false for the third, which therefore
     // empties the two held and draws one.
     let keep = "count: 1, keep: \"count(hand) < 2\"";
-    let game = game(&[keep, keep, keep]);
+    let model = model(&[keep, keep, keep]);
     for run in 0..20 {
-        assert_eq!(hand(&game, run).len(), 1);
+        assert_eq!(hand(&model, run).len(), 1);
     }
 }
 
 #[test]
 fn a_draw_that_keeps_stops_when_full() {
-    let game = game(&["count: 2", "count: 3, keep: true", "count: 1, keep: true"]);
+    let model = model(&["count: 2", "count: 3, keep: true", "count: 1, keep: true"]);
     for run in 0..20 {
-        assert_eq!(hand(&game, run).len(), 3);
+        assert_eq!(hand(&model, run).len(), 3);
     }
-    let solution = solve(&game);
+    let solution = solve(&model);
     close(
         solution.chance(|end| end.state.collections[0].len() == 3),
         1.0,
     );
-    agrees(&game, None, &solution);
+    agrees(&model, None, &solution);
 }
 
 #[test]
 fn excluding_what_is_drawn_into_prevents_repeats() {
     let one = "count: 1, weight: \"item.w\"";
-    let repeats = game(&[one, &format!("{one}, keep: true")]);
+    let repeats = model(&[one, &format!("{one}, keep: true")]);
     let solution = solve(&repeats);
     // Each of a, b and c is drawn twice with chance (w / 6) squared.
     for (name, expected) in [("a", 1.0), ("b", 4.0), ("c", 9.0)] {
@@ -116,7 +116,7 @@ fn excluding_what_is_drawn_into_prevents_repeats() {
     close(chance(&repeats, &solution, &["a", "c"]), 3.0 / 36.0);
     agrees(&repeats, None, &solution);
 
-    let without = game(&[one, &format!("{one}, keep: true, exclude: [hand]")]);
+    let without = model(&[one, &format!("{one}, keep: true, exclude: [hand]")]);
     let solution = solve(&without);
     close(chance(&without, &solution, &["a", "a"]), 0.0);
     close(chance(&without, &solution, &["c", "c"]), 0.0);
@@ -126,30 +126,30 @@ fn excluding_what_is_drawn_into_prevents_repeats() {
 #[test]
 fn a_kept_item_stays_while_every_order_of_more_is_followed() {
     let weight = "weight: \"item.w\", exclude: [hand]";
-    let game = game(&[
+    let model = model(&[
         &format!("count: 1, {weight}"),
         &format!("count: 2, keep: true, {weight}"),
     ]);
-    let solution = solve(&game);
+    let solution = solve(&model);
     // a first (1/6), then b (2/5) and c, or c (3/5) and b.
     close(
-        chance(&game, &solution, &["a", "b", "c"]),
+        chance(&model, &solution, &["a", "b", "c"]),
         1.0 / 6.0 * 2.0 / 5.0,
     );
     close(
-        chance(&game, &solution, &["a", "c", "b"]),
+        chance(&model, &solution, &["a", "c", "b"]),
         1.0 / 6.0 * 3.0 / 5.0,
     );
     // c first (3/6), then a (1/3) and b.
-    close(chance(&game, &solution, &["c", "a", "b"]), 3.0 / 6.0 / 3.0);
+    close(chance(&model, &solution, &["c", "a", "b"]), 3.0 / 6.0 / 3.0);
     assert_eq!(solution.ends.len(), 6);
-    agrees(&game, None, &solution);
+    agrees(&model, None, &solution);
 }
 
 #[test]
 fn a_trace_shows_only_what_was_newly_drawn() {
-    let game = game(&["count: 1", "count: 2, keep: true", "count: 1, keep: true"]);
-    let trace = game.trace(None, 1, 0, NonZeroU64::MIN);
+    let model = model(&["count: 1", "count: 2, keep: true", "count: 1, keep: true"]);
+    let trace = model.trace(None, 1, 0, NonZeroU64::MIN);
     let drawn: Vec<(usize, Vec<String>)> = trace
         .steps
         .iter()
@@ -159,7 +159,7 @@ fn a_trace_shows_only_what_was_newly_drawn() {
             _ => None,
         })
         .collect();
-    let all = hand(&game, 0);
+    let all = hand(&model, 0);
     assert_eq!(
         drawn,
         [

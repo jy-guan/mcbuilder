@@ -4,27 +4,27 @@ mod common;
 
 use std::num::NonZeroUsize;
 
-use mcbuilder_engine::model::Scalar;
-use mcbuilder_engine::runtime::{Game, Snapshot};
+use mcbuilder_engine::project::Scalar;
+use mcbuilder_engine::runtime::{Model, Snapshot};
 use mcbuilder_engine::{Error, Registry, load};
 
-use crate::common::{X, build, coinflip, game, main_graph, nested, project};
+use crate::common::{X, build, coinflip, main_graph, model, nested, project};
 
-fn number(game: &Game, snapshot: &Snapshot, name: &str) -> f64 {
-    match game.variable(snapshot.state(), name) {
+fn number(model: &Model, snapshot: &Snapshot, name: &str) -> f64 {
+    match model.variable(snapshot.state(), name) {
         Some(Scalar::Number(n)) => n,
         other => panic!("{name} is {other:?}"),
     }
 }
 
-fn finish(game: &Game, seed: u64, run: u64) -> Snapshot {
-    let mut run = game.start(None, seed, run);
+fn finish(model: &Model, seed: u64, run: u64) -> Snapshot {
+    let mut run = model.start(None, seed, run);
     run.finish().unwrap();
     run.into_snapshot()
 }
 
-fn fail(game: &Game) -> Error {
-    game.start(None, 0, 0).finish().unwrap_err()
+fn fail(model: &Model) -> Error {
+    model.start(None, 0, 0).finish().unwrap_err()
 }
 
 fn threads(count: usize) -> NonZeroUsize {
@@ -32,9 +32,9 @@ fn threads(count: usize) -> NonZeroUsize {
 }
 
 /// Every final snapshot, and a sum that depends on the order of addition.
-fn all_runs(game: &Game, runs: u64, count: usize) -> (Vec<Snapshot>, f64) {
+fn all_runs(model: &Model, runs: u64, count: usize) -> (Vec<Snapshot>, f64) {
     common::simulate(
-        game,
+        model,
         None,
         7,
         runs,
@@ -65,20 +65,20 @@ fn near(count: u64, runs: u64, chance: f64) {
 
 #[test]
 fn coinflip_matches_the_hand_calculation() {
-    let game = build(&coinflip());
+    let model = build(&coinflip());
     let runs = 200_000;
     // Wins, then matches of 3, 4 and 5 flips.
     let counts = common::simulate(
-        &game,
+        &model,
         None,
         1,
         runs,
         threads(4),
         || [0u64; 4],
         |counts, snapshot| {
-            let won = game.outcome(snapshot.end().unwrap()) == Some("win");
+            let won = model.outcome(snapshot.end().unwrap()) == Some("win");
             counts[0] += u64::from(won);
-            let flips = number(&game, snapshot, "heads") + number(&game, snapshot, "tails");
+            let flips = number(&model, snapshot, "heads") + number(&model, snapshot, "tails");
             counts[flips as usize - 2] += 1;
         },
         |counts, part| {
@@ -100,8 +100,8 @@ fn coinflip_matches_the_hand_calculation() {
 
 #[test]
 fn any_number_of_threads_gives_the_same_result() {
-    let game = build(&coinflip());
-    let one = all_runs(&game, 20_000, 1);
+    let model = build(&coinflip());
+    let one = all_runs(&model, 20_000, 1);
     assert_eq!(one.0.len(), 20_000);
     assert!(one.0.iter().enumerate().all(|(i, s)| s.run() == i as u64));
     // The sum really depends on the order it is added in.
@@ -113,19 +113,19 @@ fn any_number_of_threads_gives_the_same_result() {
         .sum();
     assert_ne!(one.1.to_bits(), backwards.to_bits());
     for count in [3, 8] {
-        let many = all_runs(&game, 20_000, count);
+        let many = all_runs(&model, 20_000, count);
         assert_eq!(many.0, one.0);
         assert_eq!(many.1.to_bits(), one.1.to_bits());
     }
     // Reusing a thread's memory changes nothing.
-    assert!(one.0.iter().all(|s| *s == finish(&game, 7, s.run())));
+    assert!(one.0.iter().all(|s| *s == finish(&model, 7, s.run())));
 }
 
 #[test]
 fn no_runs_give_the_initial_value() {
-    let game = build(&coinflip());
+    let model = build(&coinflip());
     let total = common::simulate(
-        &game,
+        &model,
         None,
         0,
         0,
@@ -140,9 +140,9 @@ fn no_runs_give_the_initial_value() {
 #[test]
 #[should_panic(expected = "from each")]
 fn a_panic_is_passed_on() {
-    let game = build(&coinflip());
+    let model = build(&coinflip());
     let _ = common::simulate(
-        &game,
+        &model,
         None,
         0,
         10,
@@ -157,13 +157,13 @@ fn a_panic_is_passed_on() {
 fn a_resumed_snapshot_matches_the_original() {
     let coin = build(&coinflip());
     let nested = build(&nested());
-    for game in [&coin, &nested] {
+    for model in [&coin, &nested] {
         for number in 0..20 {
-            let whole = finish(game, 3, number);
-            let mut run = game.start(None, 3, number);
+            let whole = finish(model, 3, number);
+            let mut run = model.start(None, 3, number);
             loop {
                 let saved = run.snapshot().clone();
-                let mut resumed = game.resume(saved);
+                let mut resumed = model.resume(saved);
                 resumed.finish().unwrap();
                 assert_eq!(*resumed.snapshot(), whole);
                 if !run.step().unwrap() {
@@ -177,8 +177,8 @@ fn a_resumed_snapshot_matches_the_original() {
 
 #[test]
 fn another_run_number_gives_other_rolls_from_the_same_position() {
-    let game = build(&coinflip());
-    let mut run = game.start(None, 1, 0);
+    let model = build(&coinflip());
+    let mut run = model.start(None, 1, 0);
     // To the second toss.
     for _ in 0..6 {
         run.step().unwrap();
@@ -192,7 +192,7 @@ fn another_run_number_gives_other_rolls_from_the_same_position() {
             assert_eq!(other.state(), saved.state());
             assert_eq!(other.position(), saved.position());
             assert_eq!(other.steps(), saved.steps());
-            let mut run = game.resume(other);
+            let mut run = model.resume(other);
             run.finish().unwrap();
             run.into_snapshot()
         })
@@ -202,14 +202,14 @@ fn another_run_number_gives_other_rolls_from_the_same_position() {
 
 #[test]
 fn a_finished_run_does_not_step() {
-    let game = build(&coinflip());
-    let mut run = game.start(None, 0, 0);
+    let model = build(&coinflip());
+    let mut run = model.start(None, 0, 0);
     assert_eq!(run.snapshot().end(), None);
     let end = run.finish().unwrap();
     let finished = run.snapshot().clone();
     assert_eq!(finished.end(), Some(end));
     assert_eq!(finished.position(), None);
-    assert_eq!(game.name(end).0, "match");
+    assert_eq!(model.name(end).0, "match");
     assert_eq!(run.step(), Ok(false));
     assert_eq!(run.finish(), Ok(end));
     assert_eq!(*run.snapshot(), finished);
@@ -245,7 +245,9 @@ nodes:
     let changed = load(&Registry::default(), |file| match file {
         "graphs/flip.yaml" => Ok(flip.to_string()),
         // The new graph comes first, so every node is numbered differently.
-        "game.yaml" => Ok(read(file)?.replace("[graphs/match", "[graphs/aside.yaml, graphs/match")),
+        "project.yaml" => {
+            Ok(read(file)?.replace("[graphs/match", "[graphs/aside.yaml, graphs/match"))
+        }
         "graphs/aside.yaml" => Ok("id: aside\nentry: a\nnodes:\n  a: { type: end }\n".into()),
         _ => read(file),
     });
@@ -284,7 +286,7 @@ fn a_run_may_use_exactly_the_step_limit() {
 
 #[test]
 fn an_endless_loop_is_reported() {
-    let game = game(
+    let model = model(
         X,
         "  a: { type: effect, do: [], next: b }
   b:
@@ -295,38 +297,38 @@ fn an_endless_loop_is_reported() {
 ",
     );
     assert_eq!(
-        fail(&game).message,
+        fail(&model).message,
         "the run passed the limit of 1000 steps"
     );
 }
 
 #[test]
 fn effects_run_in_order() {
-    let game = game(
+    let model = model(
         X,
         "  a:
     type: end
     do: [{ add: x, by: 2 }, { set: x, to: \"x * 10\" }, { add: x, by: \"x\" }]
 ",
     );
-    assert_eq!(number(&game, &finish(&game, 0, 0), "x"), 40.0);
+    assert_eq!(number(&model, &finish(&model, 0, 0), "x"), 40.0);
 }
 
 #[test]
 fn minus_zero_is_never_stored() {
-    let game = game(
+    let model = model(
         "  x: { type: number, start: -0.0 }\n  y: { type: number, start: 1 }\n  z: { type: number, start: -0.0 }\n",
         "  a: { type: end, do: [{ set: y, to: \"0 * -1\" }, { add: z, by: -0.0 }] }\n",
     );
-    let end = finish(&game, 0, 0);
+    let end = finish(&model, 0, 0);
     for name in ["x", "y", "z"] {
-        assert_eq!(number(&game, &end, name).to_bits(), 0, "{name}");
+        assert_eq!(number(&model, &end, name).to_bits(), 0, "{name}");
     }
 }
 
 #[test]
 fn variables_come_back_in_their_own_type() {
-    let game = game(
+    let model = model(
         "  mood: { type: text, values: [calm, angry], start: calm }
   seen: { type: text, values: [calm, angry], start: calm }
   done: { type: boolean, start: false }
@@ -337,24 +339,24 @@ fn variables_come_back_in_their_own_type() {
 ",
     );
     let text = |text: &str| Some(Scalar::Text(text.to_string()));
-    let start = game.start(None, 0, 0);
+    let start = model.start(None, 0, 0);
     assert_eq!(
-        game.variable(start.snapshot().state(), "mood"),
+        model.variable(start.snapshot().state(), "mood"),
         text("calm")
     );
-    let end = finish(&game, 0, 0);
-    assert_eq!(game.variable(end.state(), "mood"), text("angry"));
-    assert_eq!(game.variable(end.state(), "seen"), text("calm"));
+    let end = finish(&model, 0, 0);
+    assert_eq!(model.variable(end.state(), "mood"), text("angry"));
+    assert_eq!(model.variable(end.state(), "seen"), text("calm"));
     assert_eq!(
-        game.variable(end.state(), "done"),
+        model.variable(end.state(), "done"),
         Some(Scalar::Boolean(true))
     );
-    assert_eq!(game.variable(end.state(), "other"), None);
+    assert_eq!(model.variable(end.state(), "other"), None);
 }
 
 /// A chance between two outcomes, with these weights.
-fn weighted(first: &str, second: &str) -> Game {
-    game(
+fn weighted(first: &str, second: &str) -> Model {
+    model(
         "  w: { type: number, start: -3 }\n  z: { type: number, start: 0 }\n",
         &format!(
             "  a:
@@ -392,17 +394,17 @@ fn a_zero_weight_is_never_picked() {
         ("\"z\"", "0.1", "two"),
         ("1", "0", "one"),
     ] {
-        let game = weighted(first, second);
+        let model = weighted(first, second);
         for number in 0..2000 {
-            let end = finish(&game, 0, number).end().unwrap();
-            assert_eq!(game.outcome(end), Some(only));
+            let end = finish(&model, 0, number).end().unwrap();
+            assert_eq!(model.outcome(end), Some(only));
         }
     }
 }
 
 #[test]
 fn an_outcome_next_overrides_the_nodes() {
-    let game = game(
+    let model = model(
         X,
         "  a:
     type: chance
@@ -416,10 +418,10 @@ fn an_outcome_next_overrides_the_nodes() {
     );
     let mut own = 0;
     for run in 0..200 {
-        let end = finish(&game, 0, run);
-        let x = number(&game, &end, "x");
+        let end = finish(&model, 0, run);
+        let x = number(&model, &end, "x");
         let expected = if x == 1.0 { "own" } else { "default" };
-        assert_eq!(game.outcome(end.end().unwrap()), Some(expected));
+        assert_eq!(model.outcome(end.end().unwrap()), Some(expected));
         own += u32::from(x == 1.0);
     }
     assert!((50..150).contains(&own));
@@ -427,13 +429,13 @@ fn an_outcome_next_overrides_the_nodes() {
 
 #[test]
 fn calls_nest_and_recurse() {
-    let game = build(&nested());
+    let model = build(&nested());
     let mut seen = [false; 2];
     for run in 0..20 {
-        let end = finish(&game, 0, run);
-        assert_eq!(number(&game, &end, "x"), 105.0);
-        assert_eq!(number(&game, &end, "returns"), 4.0);
-        let outcome = game.outcome(end.end().unwrap()).unwrap();
+        let end = finish(&model, 0, run);
+        assert_eq!(number(&model, &end, "x"), 105.0);
+        assert_eq!(number(&model, &end, "returns"), 4.0);
+        let outcome = model.outcome(end.end().unwrap()).unwrap();
         seen[usize::from(outcome == "even")] = true;
     }
     assert_eq!(seen, [true, true]);
@@ -442,13 +444,13 @@ fn calls_nest_and_recurse() {
 #[test]
 fn endless_recursion_meets_the_step_limit() {
     let main = main_graph("  a: { type: call, graph: main, next: b }\n  b: { type: end }\n");
-    let game = build(&project(50, X, &[&main]));
-    assert_eq!(fail(&game).message, "the run passed the limit of 50 steps");
+    let model = build(&project(50, X, &[&main]));
+    assert_eq!(fail(&model).message, "the run passed the limit of 50 steps");
 }
 
 #[test]
 fn a_fault_names_the_file_field_and_line() {
-    let game = game(
+    let model = model(
         X,
         "  a:
     type: end
@@ -456,7 +458,7 @@ fn a_fault_names_the_file_field_and_line() {
       - { add: x, by: \"1 / x\" }
 ",
     );
-    let error = fail(&game);
+    let error = fail(&model);
     assert_eq!(
         error.to_string(),
         "g0.yaml: nodes.a.do[0].by: division by zero (line 7)"
@@ -465,18 +467,18 @@ fn a_fault_names_the_file_field_and_line() {
 
 #[test]
 fn a_sum_too_large_is_reported() {
-    let game = game(
+    let model = model(
         "  x: { type: number, start: 1e308 }\n",
         "  a: { type: end, do: [{ add: x, by: 1e308 }] }\n",
     );
-    let error = fail(&game);
+    let error = fail(&model);
     assert_eq!(error.message, "the result is too large to represent");
     assert_eq!(error.path, "nodes.a.do[0].by");
 }
 
 #[test]
 fn the_lowest_failing_run_is_reported() {
-    let game = game(
+    let model = model(
         X,
         "  a:
     type: chance
@@ -487,10 +489,10 @@ fn the_lowest_failing_run_is_reported() {
   c: { type: end, do: [{ set: x, to: \"1 / x\" }] }
 ",
     );
-    let first = (0..).find(|&run| game.start(None, 11, run).finish().is_err());
+    let first = (0..).find(|&run| model.start(None, 11, run).finish().is_err());
     let failure = |count| {
         common::simulate(
-            &game,
+            &model,
             None,
             11,
             100_000,
@@ -518,7 +520,7 @@ fn an_invalid_project_gives_errors() {
     project.variables["heads"].start = None;
     project.graphs["match"].entry = None;
     project.graphs["flip"].nodes.shift_remove("tails");
-    let errors = Game::new(&project, &Registry::default()).unwrap_err();
+    let errors = Model::new(&project, &Registry::default()).unwrap_err();
     for message in [
         "missing 'start'",
         "missing 'entry'",

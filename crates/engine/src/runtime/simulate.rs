@@ -9,7 +9,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread;
 
 use super::run::Run;
-use super::{Game, PolicyId};
+use super::{Model, PolicyId};
 use crate::error::Error;
 
 /// About as many runs as are folded together by one thread. It must not depend
@@ -20,7 +20,7 @@ const CHUNK: u64 = 1024;
 /// What to simulate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Plan {
-    /// Makes the choices, as in [`Game::start`].
+    /// Makes the choices, as in [`Model::start`].
     pub policy: Option<PolicyId>,
     pub seed: u64,
     /// Each plays one campaign.
@@ -98,7 +98,7 @@ impl<F: Fn(u64) + Sync> Observer for F {
     }
 }
 
-/// Why [`Game::simulate_with`] is to give up a run.
+/// Why [`Model::simulate_with`] is to give up a run.
 pub(crate) enum Halt<E> {
     /// The observer asked to stop.
     Stopped,
@@ -155,7 +155,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-impl Game {
+impl Model {
     /// Simulates the campaigns of `plan.players` players and collects their
     /// results. Players beyond those whose runs can be numbered are left out.
     ///
@@ -188,7 +188,7 @@ impl Game {
         })
     }
 
-    /// [`Game::simulate`], with runs that the caller plays: `play` is given a
+    /// [`Model::simulate`], with runs that the caller plays: `play` is given a
     /// run at its start, to finish and add to the result, along with what
     /// `worker` made for its thread.
     ///
@@ -206,7 +206,7 @@ impl Game {
         self.simulate_in_chunks(plan, CHUNK, init, worker, play, merge, observer)
     }
 
-    /// [`Game::simulate_with`], with chunks of about `chunk_runs` runs, for
+    /// [`Model::simulate_with`], with chunks of about `chunk_runs` runs, for
     /// runs that each take long. It must not depend on the number of threads.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn simulate_in_chunks<'g, T: Send, W, E: Send>(

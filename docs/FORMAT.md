@@ -1,6 +1,6 @@
 # Project format
 
-A project is a folder with a `game.yaml`, which links to the other files.
+A project is a folder with a `project.yaml`, which links to the other files.
 [examples/tower](../examples/tower) is a complete example of everything here, and
 [examples/coinflip](../examples/coinflip) is the smallest one.
 
@@ -24,7 +24,7 @@ A project is a folder with a `game.yaml`, which links to the other files.
 plain value and a YAML string is always a formula: `by: 1`, `by: "2 + floor"`.
 Text inside a formula takes single quotes: `"tagged(item, 'crit')"`.
 
-## game.yaml
+## project.yaml
 
 | Field | Meaning |
 |---|---|

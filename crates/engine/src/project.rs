@@ -96,7 +96,7 @@ pub struct Project {
     pub combos: Option<Combos>,
 }
 
-/// The `combos` of `game.yaml`.
+/// The `combos` of `project.yaml`.
 #[derive(Debug)]
 pub struct Combos {
     /// Where the block is.
@@ -113,7 +113,7 @@ pub struct Combos {
     pub measure: Option<Ref>,
 }
 
-/// The `signals` of `game.yaml`. Each field may be left out.
+/// The `signals` of `project.yaml`. Each field may be left out.
 #[derive(Debug)]
 pub struct Signals {
     /// An outcome of the start graph.

@@ -30,17 +30,17 @@ struct Cli {
 enum Command {
     /// Check a project, and refresh its editor schemas if it is valid.
     Validate {
-        /// The project folder, which holds game.yaml.
+        /// The project folder, which holds project.yaml.
         project: PathBuf,
     },
     /// Write JSON Schemas for editor drop-downs.
     Schema {
-        /// The project folder, which holds game.yaml.
+        /// The project folder, which holds project.yaml.
         project: PathBuf,
     },
     /// Simulate many runs and report the statistics.
     Run {
-        /// The project folder, which holds game.yaml.
+        /// The project folder, which holds project.yaml.
         project: PathBuf,
         /// A policy to follow; may be repeated. All of them if left out.
         #[arg(long = "policy", value_name = "NAME")]
@@ -63,7 +63,7 @@ enum Command {
     },
     /// Try every option at the choices of many runs, to see what each is worth.
     Options {
-        /// The project folder, which holds game.yaml.
+        /// The project folder, which holds project.yaml.
         project: PathBuf,
         /// A policy to follow; may be repeated. All of them if left out.
         #[arg(long = "policy", value_name = "NAME")]
@@ -87,12 +87,12 @@ enum Command {
     },
     /// Give runs every pair of items, to see which work together.
     Combos {
-        /// The project folder, which holds game.yaml.
+        /// The project folder, which holds project.yaml.
         project: PathBuf,
         /// A policy to follow; may be repeated. All of them if left out.
         #[arg(long = "policy", value_name = "NAME")]
         policies: Vec<String>,
-        /// What to compare, in place of the `measure` of game.yaml: `win`, or
+        /// What to compare, in place of the `measure` of project.yaml: `win`, or
         /// a metric recorded at run_end.
         #[arg(long, value_name = "NAME")]
         measure: Option<String>,
@@ -117,7 +117,7 @@ enum Command {
     },
     /// Show the paths that runs took, as a tree opened from any node.
     Tree {
-        /// The project folder, which holds game.yaml.
+        /// The project folder, which holds project.yaml.
         project: PathBuf,
         /// A policy to follow; may be repeated. All of them if left out.
         #[arg(long = "policy", value_name = "NAME")]
@@ -148,7 +148,7 @@ enum Command {
     },
     /// Work out the exact chances, if the project is small enough.
     Exact {
-        /// The project folder, which holds game.yaml.
+        /// The project folder, which holds project.yaml.
         project: PathBuf,
         /// A policy to follow; may be repeated. All of them if left out.
         #[arg(long = "policy", value_name = "NAME")]
@@ -162,7 +162,7 @@ enum Command {
     },
     /// Explain a single run, step by step.
     Trace {
-        /// The project folder, which holds game.yaml.
+        /// The project folder, which holds project.yaml.
         project: PathBuf,
         /// The policy to follow; needed if the project has several.
         #[arg(long, value_name = "NAME")]
@@ -186,7 +186,7 @@ enum Command {
     },
     /// Serve a project to the web app, until stopped.
     Serve {
-        /// The project folder, which holds game.yaml.
+        /// The project folder, which holds project.yaml.
         project: PathBuf,
         /// The port on 127.0.0.1; 0 for any free one.
         #[arg(long, default_value_t = 8420, value_name = "N")]

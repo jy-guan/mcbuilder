@@ -203,7 +203,7 @@ describe('the signals', () => {
     show(data({ [field]: null }, nothing));
     for (const question of questions) {
       const region = screen.getByRole('region', { name: question });
-      expect(region.textContent).toMatch(new RegExp(`add ${field} to signals in game.yaml`));
+      expect(region.textContent).toMatch(new RegExp(`add ${field} to signals in project.yaml`));
       expect(region.querySelector('table, .histogram, .share-row')).toBeNull();
     }
   });

@@ -10,8 +10,8 @@ use std::ops::Deref;
 use indexmap::IndexSet;
 
 use crate::formula::{Argument, Compiled, ItemId, Parameter, State, Type};
-use crate::model::{Origin, Scalar};
-use crate::runtime::{Dice, Game, Item};
+use crate::project::{Origin, Scalar};
+use crate::runtime::{Dice, Item, Model};
 
 /// A named rule. It must take all it works from out of its call, so that runs
 /// can be reproduced.
@@ -250,7 +250,7 @@ impl<'a> Given<'a> {
 
 /// What every call can read: its entries of `with`, and the state.
 pub struct Call<'a> {
-    pub(crate) game: &'a Game,
+    pub(crate) model: &'a Model,
     pub(crate) state: &'a State,
     pub(crate) item: Option<ItemId>,
     pub(crate) with: &'a [Entry],
@@ -287,19 +287,19 @@ impl<'a> Call<'a> {
 
     /// The value of a variable, or `None` if there is no such variable.
     pub fn variable(&self, name: &str) -> Option<Scalar> {
-        self.game.variable(self.state, name)
+        self.model.variable(self.state, name)
     }
 
     /// The items of a collection in order, or `None` if there is no such
     /// collection.
     pub fn items(&self, collection: &str) -> Option<impl Iterator<Item = &'a Item> + use<'a>> {
-        self.game.held(self.state, collection)
+        self.model.held(self.state, collection)
     }
 
     /// The item this call is about: the one that owns the modifier it is in,
     /// or the one picked.
     pub fn item(&self) -> Option<&'a Item> {
-        self.item.map(|item| self.game.item(item))
+        self.item.map(|item| self.model.item(item))
     }
 }
 
@@ -374,25 +374,25 @@ impl EffectCall<'_> {
     /// A name, type or value that does not fit stops the run, here as in the
     /// other effects.
     pub fn set(&mut self, variable: &str, value: Scalar) {
-        let queued = self.session.call.game.set_to(variable, &value);
+        let queued = self.session.call.model.set_to(variable, &value);
         self.queue(queued);
     }
 
     /// Queues adding to a number variable.
     pub fn add(&mut self, variable: &str, by: f64) {
-        let queued = self.session.call.game.add_to(variable, by);
+        let queued = self.session.call.model.add_to(variable, by);
         self.queue(queued);
     }
 
     /// Queues raising an event.
     pub fn emit(&mut self, event: &str) {
-        let queued = self.session.call.game.emitting(event);
+        let queued = self.session.call.model.emitting(event);
         self.queue(queued);
     }
 
     /// Queues adding one stack of a status.
     pub fn gain(&mut self, status: &str) {
-        let queued = self.session.call.game.gaining(status);
+        let queued = self.session.call.model.gaining(status);
         self.queue(queued);
     }
 

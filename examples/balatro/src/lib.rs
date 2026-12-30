@@ -7,8 +7,8 @@ pub mod cards;
 
 use mcbuilder_engine::Registry;
 use mcbuilder_engine::formula::Parameter;
-use mcbuilder_engine::model::Scalar;
 use mcbuilder_engine::module::{Call, EffectCall, Input, Module, Use};
+use mcbuilder_engine::project::Scalar;
 
 use crate::cards::{Aim, DECK};
 

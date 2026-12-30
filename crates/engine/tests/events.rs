@@ -3,7 +3,7 @@
 mod common;
 
 use mcbuilder_engine::module::{Call, Cause, Input, Module, StackView, Use};
-use mcbuilder_engine::runtime::Game;
+use mcbuilder_engine::runtime::Model;
 use mcbuilder_engine::{Error, Registry};
 
 use crate::common::{Small, Tower, chain, finish, left, number};
@@ -34,16 +34,16 @@ fn status(name: &str, after: &str, event: &str, modifiers: &str) -> String {
     )
 }
 
-fn value(game: &Game, name: &str) -> f64 {
-    number(game, finish(game, 0, 0).state(), name)
+fn value(model: &Model, name: &str) -> f64 {
+    number(model, finish(model, 0, 0).state(), name)
 }
 
-fn stacks(game: &Game, status: &str) -> Vec<u32> {
-    left(game, finish(game, 0, 0).state(), status)
+fn stacks(model: &Model, status: &str) -> Vec<u32> {
+    left(model, finish(model, 0, 0).state(), status)
 }
 
-fn fail(game: &Game) -> Error {
-    game.start(None, 0, 0).finish().unwrap_err()
+fn fail(model: &Model) -> Error {
+    model.start(None, 0, 0).finish().unwrap_err()
 }
 
 /// Nodes that run these `do` lists after the items are drawn.
@@ -89,7 +89,7 @@ collections:
         draw("early", "early", "item.w", "c"),
         draw("unused", "unused", "1", "d"),
     );
-    let game = Small {
+    let model = Small {
         state,
         items: &items,
         statuses: &statuses,
@@ -97,7 +97,7 @@ collections:
         ..Small::default()
     }
     .build();
-    assert_eq!(value(&game, "log"), 1234565.0);
+    assert_eq!(value(&model, "log"), 1234565.0);
 }
 
 #[test]
@@ -109,28 +109,28 @@ fn a_condition_sees_the_changes_made_before_it() {
     - { event: tick, if: \"n == 1\", do: [{ add: n, by: 10 }] }
     - { event: tick, if: \"n == 1\", do: [{ add: n, by: 100 }] }
 ";
-    let game = Small {
+    let model = Small {
         state: STATE,
         items,
         nodes: &after_draw(&["{ emit: tick }"]),
         ..Small::default()
     }
     .build();
-    assert_eq!(value(&game, "n"), 11.0);
+    assert_eq!(value(&model, "n"), 11.0);
 }
 
 #[test]
 fn an_item_reads_itself_and_a_conditions_item() {
     let items = "a: { attrs: { w: 1, worth: 7 }, modifiers: [{ event: tick, if: \"item.worth > 5\", \
                  do: [{ add: n, by: \"item.worth\" }] }] }\n";
-    let game = Small {
+    let model = Small {
         state: STATE,
         items,
         nodes: &after_draw(&["{ emit: tick }"]),
         ..Small::default()
     }
     .build();
-    assert_eq!(value(&game, "n"), 7.0);
+    assert_eq!(value(&model, "n"), 7.0);
 }
 
 #[test]
@@ -145,7 +145,7 @@ fn gains_overlap_as_the_format_says() {
     let record = "{ set: n, to: 0 }, { emit: tick }, { set: log, to: \"log * 10 + n\" }, \
                   { emit: round_end }";
     let gained = format!("{{ gain: s }}, {record}");
-    let game = Small {
+    let model = Small {
         events: "tick, round_end",
         state: STATE,
         statuses: &statuses,
@@ -153,8 +153,8 @@ fn gains_overlap_as_the_format_says() {
         ..Small::default()
     }
     .build();
-    assert_eq!(value(&game, "log"), 12210.0);
-    assert_eq!(stacks(&game, "s"), Vec::<u32>::new());
+    assert_eq!(value(&model, "log"), 12210.0);
+    assert_eq!(stacks(&model, "s"), Vec::<u32>::new());
 }
 
 #[test]
@@ -165,15 +165,15 @@ fn each_stack_runs_the_modifiers_once() {
         "tick",
         "{ event: tick, do: [{ set: x, to: \"x * 2\" }] }",
     );
-    let game = Small {
+    let model = Small {
         state: STATE,
         statuses: &statuses,
         nodes: &chain(&["{ gain: s }, { gain: s }, { emit: tick }"]),
         ..Small::default()
     }
     .build();
-    assert_eq!(value(&game, "x"), 4.0);
-    assert_eq!(stacks(&game, "s"), [1, 1]);
+    assert_eq!(value(&model, "x"), 4.0);
+    assert_eq!(stacks(&model, "s"), [1, 1]);
 }
 
 #[test]
@@ -207,7 +207,7 @@ fn a_stack_ended_by_a_nested_event_no_longer_reacts() {
         "inner",
         "{ event: tick, do: [{ emit: inner }] }, { event: tick, do: [{ add: n, by: 1 }] }",
     );
-    let game = Small {
+    let model = Small {
         events: "tick, inner",
         state: STATE,
         statuses: &statuses,
@@ -215,8 +215,8 @@ fn a_stack_ended_by_a_nested_event_no_longer_reacts() {
         ..Small::default()
     }
     .build();
-    assert_eq!(value(&game, "n"), 0.0);
-    assert_eq!(stacks(&game, "s"), Vec::<u32>::new());
+    assert_eq!(value(&model, "n"), 0.0);
+    assert_eq!(stacks(&model, "s"), Vec::<u32>::new());
 
     // Items react first, so here it ends before any status reacts.
     let items = "a: { attrs: { w: 1 }, modifiers: [{ event: tick, do: [{ emit: inner }] }] }\n";
@@ -226,7 +226,7 @@ fn a_stack_ended_by_a_nested_event_no_longer_reacts() {
         "inner",
         "{ event: tick, do: [{ add: n, by: 1 }] }",
     );
-    let game = Small {
+    let model = Small {
         events: "tick, inner",
         state: STATE,
         items,
@@ -235,11 +235,11 @@ fn a_stack_ended_by_a_nested_event_no_longer_reacts() {
         ..Small::default()
     }
     .build();
-    assert_eq!(value(&game, "n"), 0.0);
+    assert_eq!(value(&model, "n"), 0.0);
 }
 
 /// `tick` raises itself until `n` is `times`, with this depth limit.
-fn echo(times: u32, limit: u32) -> Game {
+fn echo(times: u32, limit: u32) -> Model {
     let items = format!(
         "a:\n  attrs: {{ w: 1 }}\n  modifiers:\n    - event: tick\n      if: \"n < {times}\"\n      \
          do: [{{ add: n, by: 1 }}, {{ emit: tick }}]\n"
@@ -268,31 +268,34 @@ fn events_nest_only_to_the_limit() {
     // The deepest a project may ask for fits on a thread's stack.
     assert_eq!(value(&echo(99, 100), "n"), 99.0);
     Tower::new()
-        .edit("game.yaml", "event_depth: 10", "event_depth: 101")
-        .fails(&[("game.yaml: limits.event_depth: ", "cannot be more than 100")]);
+        .edit("project.yaml", "event_depth: 10", "event_depth: 101")
+        .fails(&[(
+            "project.yaml: limits.event_depth: ",
+            "cannot be more than 100",
+        )]);
 }
 
 #[test]
 fn the_length_of_a_stack_is_fixed_when_it_is_gained() {
     let statuses = status("s", "\"k\"", "tick", "");
-    let game = Small {
+    let model = Small {
         state: STATE,
         statuses: &statuses,
         nodes: &chain(&["{ gain: s }, { set: k, to: 1 }, { gain: s }, { set: k, to: 9 }"]),
         ..Small::default()
     }
     .build();
-    assert_eq!(stacks(&game, "s"), [3, 1]);
+    assert_eq!(stacks(&model, "s"), [3, 1]);
 
     for after in ["0", "2.5", "-1", "5000000000"] {
         let statuses = status("s", &format!("\"{after}\""), "tick", "");
-        let game = Small {
+        let model = Small {
             statuses: &statuses,
             nodes: &chain(&["{ gain: s }"]),
             ..Small::default()
         }
         .build();
-        let error = fail(&game);
+        let error = fail(&model);
         assert!(
             error
                 .message
@@ -305,7 +308,7 @@ fn the_length_of_a_stack_is_fixed_when_it_is_gained() {
 }
 
 /// Stacks lasting `k`, stacking by `module`, and these `do` lists.
-fn stacking(registry: &Registry, module: &str, effects: &[&str]) -> Game {
+fn stacking(registry: &Registry, module: &str, effects: &[&str]) -> Model {
     let statuses = format!(
         "s:\n  expires: {{ after: \"k\", event: tick }}\n  stacking: {module}\n  modifiers:\n    \
          - {{ event: tick, do: [{{ add: n, by: 1 }}] }}\n"
@@ -339,8 +342,8 @@ fn together_keeps_run_out_stacks_until_all_have_run_out() {
     let module = "{ module: together, with: { when: \"keep\" } }";
     let start = "{ set: k, to: 1 }, { gain: s }, { set: k, to: 5 }, { gain: s }, { emit: tick }";
     let held = |effects: &[&str]| {
-        let game = stacking(&Registry::default(), module, effects);
-        (value(&game, "n"), stacks(&game, "s"))
+        let model = stacking(&Registry::default(), module, effects);
+        (value(&model, "n"), stacks(&model, "s"))
     };
     // A run-out stack stays active.
     assert_eq!(held(&[start, "{ emit: tick }"]), (4.0, vec![0, 3]));
@@ -400,14 +403,14 @@ fn a_project_can_decide_how_stacks_end() {
     registry.register_module("three", Three);
 
     let effects = ["{ gain: s }, { emit: tick }, { gain: s }, { emit: tick }"];
-    let game = stacking(&registry, "{ module: refresh }", &effects);
-    assert_eq!(stacks(&game, "s"), [2, 2]);
+    let model = stacking(&registry, "{ module: refresh }", &effects);
+    assert_eq!(stacks(&model, "s"), [2, 2]);
 
     let four = "{ set: k, to: 4 }, { gain: s }, { set: k, to: 5 }, { gain: s }, \
                 { set: k, to: 6 }, { gain: s }, { set: k, to: 7 }, { gain: s }, { emit: tick }";
-    let game = stacking(&registry, "{ module: three }", &[four]);
+    let model = stacking(&registry, "{ module: three }", &[four]);
     assert_eq!(
-        (value(&game, "n"), stacks(&game, "s")),
+        (value(&model, "n"), stacks(&model, "s")),
         (3.0, vec![4, 5, 6])
     );
 }
@@ -439,7 +442,7 @@ fn items_change_how_a_status_stacks() {
              weight: \"{weight}\" }}, next: b }}\n{}",
             rest.replacen("  a:", "  b:", 1)
         );
-        let game = Small {
+        let model = Small {
             events: "fight_end",
             state: "variables: {}\ncollections:\n  owned: { active: true }\n",
             items,
@@ -448,7 +451,7 @@ fn items_change_how_a_status_stacks() {
             ..Small::default()
         }
         .build();
-        stacks(&game, "focused")
+        stacks(&model, "focused")
     };
     assert_eq!(held("none"), [1]);
     assert_eq!(held("steady"), [0, 1]);

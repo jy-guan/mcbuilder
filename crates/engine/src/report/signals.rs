@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use super::stats::{Clusters, key, normal, value_of, wilson};
 use super::{Cell, PolicyReport, Quantiles, Summary};
-use crate::runtime::{Game, Run};
+use crate::runtime::{Model, Run};
 
 /// The most different values of `progress` a wall is made for.
 const WALL: usize = 50;
@@ -17,7 +17,7 @@ const WALL: usize = 50;
 /// worked out from.
 const GROUPS: u64 = 65_536;
 
-/// The `signals` of `game.yaml`, with `None` for what is left out.
+/// The `signals` of `project.yaml`, with `None` for what is left out.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Signals {
@@ -117,9 +117,9 @@ pub struct Difference {
 }
 
 /// The signals the report names, if the project has any.
-pub(super) fn names(game: &Game) -> Option<Signals> {
-    let signals = game.signals.as_ref()?;
-    let metric = |index: Option<usize>| index.map(|index| game.metrics[index].name.clone());
+pub(super) fn names(model: &Model) -> Option<Signals> {
+    let signals = model.signals.as_ref()?;
+    let metric = |index: Option<usize>| index.map(|index| model.metrics[index].name.clone());
     Some(Signals {
         win: signals.win.as_ref().map(|(_, name)| name.clone()),
         progress: metric(signals.progress),
@@ -283,10 +283,10 @@ pub(super) struct Tally {
 }
 
 impl Tally {
-    /// For a game with signals. `compared` says whether there are several
+    /// For a model with signals. `compared` says whether there are several
     /// policies.
-    pub fn new(game: &Game, players: u64, campaign: u64, compared: bool) -> Option<Self> {
-        let signals = game.signals.as_ref()?;
+    pub fn new(model: &Model, players: u64, campaign: u64, compared: bool) -> Option<Self> {
+        let signals = model.signals.as_ref()?;
         let win = signals.win.as_ref().map(|&(index, _)| index);
         let wanted = Wanted {
             win,

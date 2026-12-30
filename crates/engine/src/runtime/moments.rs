@@ -1,5 +1,5 @@
 //! Moments of runs at which every option is tried, for
-//! [`Game::options_report`].
+//! [`Model::options_report`].
 //!
 //! From each run one open visit to each choice node is picked, each open visit
 //! as likely as any other. A visit is open if it offers at least two different
@@ -7,7 +7,7 @@
 
 use super::random::{Stream, keyed};
 use super::run::{Run, pick};
-use super::{Action, ChoiceNode, Game, NodeId, Policy, PolicyId, Scores, Snapshot};
+use super::{Action, ChoiceNode, Model, NodeId, Policy, PolicyId, Scores, Snapshot};
 use crate::error::Error;
 
 /// What the streams of a choice node that are not for playing are for.
@@ -41,7 +41,7 @@ pub(crate) struct Tried {
 
 /// The moments of one run after another.
 pub(crate) struct Moments<'g> {
-    game: &'g Game,
+    model: &'g Model,
     kept: Vec<Kept>,
     /// The position in `kept` of each node that is a choice.
     at: Vec<Option<usize>>,
@@ -50,8 +50,8 @@ pub(crate) struct Moments<'g> {
 }
 
 impl<'g> Moments<'g> {
-    pub fn new(game: &'g Game, policy: Option<PolicyId>, seed: u64) -> Self {
-        let kept: Vec<Kept> = game
+    pub fn new(model: &'g Model, policy: Option<PolicyId>, seed: u64) -> Self {
+        let kept: Vec<Kept> = model
             .choice_nodes()
             .map(|node| Kept {
                 node,
@@ -60,14 +60,14 @@ impl<'g> Moments<'g> {
                 snapshot: None,
             })
             .collect();
-        let mut at = vec![None; game.node_count()];
+        let mut at = vec![None; model.node_count()];
         for (index, kept) in kept.iter().enumerate() {
             at[kept.node.id.0] = Some(index);
         }
-        let mut trial = game.start(policy, seed, 0);
+        let mut trial = model.start(policy, seed, 0);
         trial.keep_apart();
         Self {
-            game,
+            model,
             kept,
             at,
             trial,
@@ -88,7 +88,7 @@ impl<'g> Moments<'g> {
                 kept.open += 1;
                 let snapshot = &run.snapshot;
                 let rolls = kept.rolls.get_or_insert_with(|| {
-                    let key = keyed(self.game.nodes[id.0].identity, MOMENT);
+                    let key = keyed(self.model.nodes[id.0].identity, MOMENT);
                     Stream::new(snapshot.seed, snapshot.run, key, 0)
                 });
                 // The j-th is kept with chance 1/j, so each is as likely.
@@ -134,7 +134,7 @@ impl<'g> Moments<'g> {
     fn resume(&mut self, index: usize) {
         let kept = &self.kept[index];
         let moment = kept.snapshot.as_ref().expect("a moment was picked");
-        let identity = self.game.nodes[kept.node.id.0].identity;
+        let identity = self.model.nodes[kept.node.id.0].identity;
         let key = keyed(identity, CONTINUATION);
         let seed = Stream::new(moment.seed, moment.run, key, 0).next_u64();
         let trial = &mut self.trial;
@@ -161,8 +161,8 @@ impl<'g> Run<'g> {
     /// options. It changes nothing of the run. A node that cannot be worked
     /// out is not open: running it will say why.
     fn is_open(&mut self, id: NodeId) -> bool {
-        let game = self.game;
-        let total = match &game.nodes[id.0].action {
+        let model = self.model;
+        let total = match &model.nodes[id.0].action {
             Action::Choice { conditions, .. } => self.offer_options(id, conditions),
             Action::Pick(choice) => self.offer_items(choice),
             _ => return false,
@@ -173,11 +173,11 @@ impl<'g> Run<'g> {
     /// What can be tried at the choice node the run is at, and what the policy
     /// would choose there.
     fn tried(&mut self, id: NodeId) -> Result<Tried, Error> {
-        let game = self.game;
-        let node = &game.nodes[id.0];
+        let model = self.model;
+        let node = &model.nodes[id.0];
         let visit = self.snapshot.visits[id.0] + 1;
         let policy = self.snapshot.policy.expect("a choice was made before");
-        let scores = match &game.policies[policy.0] {
+        let scores = match &model.policies[policy.0] {
             Policy::Random => None,
             Policy::Weighted(scores) => scores[id.0].as_ref(),
         };
@@ -245,7 +245,7 @@ impl<'g> Run<'g> {
                         Some(pick(&weights, total, own_roll.next_f64()))
                     }
                 };
-                options.push((game.items.len(), pass));
+                options.push((model.items.len(), pass));
                 (options, own)
             }
             _ => unreachable!("moments are of choice nodes"),
@@ -260,10 +260,10 @@ impl<'g> Run<'g> {
     /// Runs the choice node the run is at, taking the option at `place`
     /// whatever the policy would do. Nothing has been rolled for the visit.
     fn take_at(&mut self, place: usize) -> Result<(), Error> {
-        let game = self.game;
+        let model = self.model;
         let id = self.snapshot.node;
         self.enter(id)?;
-        match &game.nodes[id.0].action {
+        match &model.nodes[id.0].action {
             Action::Choice { options, .. } => self.take(&options[place]),
             Action::Pick(choice) => self.take_pick(choice, place),
             _ => unreachable!("moments are of choice nodes"),

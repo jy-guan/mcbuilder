@@ -5,7 +5,7 @@ use std::sync::Arc;
 use indexmap::IndexMap;
 
 use crate::error::{Error, suggestion};
-use crate::model::{Formula, ModuleCall, Origin, Ref, Scalar, Setting, SettingKind, Value};
+use crate::project::{Formula, ModuleCall, Origin, Ref, Scalar, Setting, SettingKind, Value};
 use crate::yaml::{Node, Yaml, line_of};
 
 /// A node together with the file and field path that lead to it.

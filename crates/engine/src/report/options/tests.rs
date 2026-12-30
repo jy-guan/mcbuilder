@@ -6,26 +6,26 @@ use std::num::{NonZeroU64, NonZeroUsize};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
-use crate::runtime::{Game, Moments, Plan, Snapshot};
+use crate::runtime::{Model, Moments, Plan, Snapshot};
 use crate::{Registry, load};
 
-fn tower() -> Game {
+fn tower() -> Model {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/tower");
     let registry = Registry::default();
     let loaded = load(&registry, |file| {
         std::fs::read_to_string(format!("{root}/{file}")).map_err(|e| e.to_string())
     });
-    Game::new(&loaded.into_project().unwrap(), &registry).unwrap()
+    Model::new(&loaded.into_project().unwrap(), &registry).unwrap()
 }
 
 /// The exact chance of winning from a position, the mean floor reached, and the
 /// variances of one continuation's.
-fn exact(game: &Game, from: Snapshot) -> [f64; 4] {
-    let solution = game.solve(from, 100_000_000).unwrap();
+fn exact(model: &Model, from: Snapshot) -> [f64; 4] {
+    let solution = model.solve(from, 100_000_000).unwrap();
     assert_eq!(solution.unfinished, 0.0);
-    let win = solution.chance(|end| game.outcome(end.node) == Some("win"));
-    let floor = |state| match game.variable(state, "floor") {
-        Some(crate::model::Scalar::Number(floor)) => floor,
+    let win = solution.chance(|end| model.outcome(end.node) == Some("win"));
+    let floor = |state| match model.variable(state, "floor") {
+        Some(crate::project::Scalar::Number(floor)) => floor,
         other => panic!("floor is {other:?}"),
     };
     let (mut mean, mut square) = (0.0, 0.0);
@@ -42,14 +42,14 @@ fn exact(game: &Game, from: Snapshot) -> [f64; 4] {
     ]
 }
 
-fn solve_all(game: &Game, positions: HashMap<String, Snapshot>) -> HashMap<String, [f64; 4]> {
+fn solve_all(model: &Model, positions: HashMap<String, Snapshot>) -> HashMap<String, [f64; 4]> {
     let positions: Vec<(String, Snapshot)> = positions.into_iter().collect();
     let next = AtomicUsize::new(0);
     let threads = thread::available_parallelism().map_or(1, NonZeroUsize::get);
     let work = || {
         let mut solved = Vec::new();
         while let Some((key, from)) = positions.get(next.fetch_add(1, Ordering::Relaxed)) {
-            solved.push((key.clone(), exact(game, from.clone())));
+            solved.push((key.clone(), exact(model, from.clone())));
         }
         solved
     };
@@ -70,10 +70,10 @@ struct Sums {
 
 #[test]
 fn tower_options_are_worth_what_the_exact_solver_says() {
-    let game = tower();
+    let model = tower();
     let (seed, runs) = (11, 200);
     for name in ["big_spender", "combo_seeker"] {
-        let policy = game.policy(name);
+        let policy = model.policy(name);
         let plan = Plan {
             policy,
             seed,
@@ -81,18 +81,18 @@ fn tower_options_are_worth_what_the_exact_solver_says() {
             campaign: NonZeroU64::MIN,
             threads: NonZeroUsize::new(4).unwrap(),
         };
-        let report = game.options_report(&plan, &[policy], |_| {}).unwrap();
+        let report = model.options_report(&plan, &[policy], |_| {}).unwrap();
         let measures: Vec<&str> = report.measures.iter().map(|m| &*m.measure).collect();
         assert_eq!(&measures[..2], ["win", "floor_reached"]);
         let choices = &report.policies[0].choices;
 
         // The moments first, and the positions after their options, so that the
         // solving, which takes longest, can be shared between threads.
-        let mut moments = Moments::new(&game, policy, seed);
+        let mut moments = Moments::new(&model, policy, seed);
         let mut positions = HashMap::new();
         let mut tests = Vec::new();
         for number in 0..runs {
-            let mut run = game.start(policy, seed, number);
+            let mut run = model.start(policy, seed, number);
             moments.play(&mut run).unwrap();
             for index in 0..choices.len() {
                 let Some(tried) = moments.tried(index).unwrap() else {
@@ -110,7 +110,7 @@ fn tower_options_are_worth_what_the_exact_solver_says() {
                 tests.push((index, tried, keys));
             }
         }
-        let solved = solve_all(&game, positions);
+        let solved = solve_all(&model, positions);
         let mut sums: HashMap<(usize, usize), Sums> = HashMap::new();
         for (index, tried, keys) in tests {
             for (position, &(option, _)) in tried.options.iter().enumerate() {
@@ -124,11 +124,11 @@ fn tower_options_are_worth_what_the_exact_solver_says() {
             }
         }
 
-        let nodes: Vec<_> = game.choice_nodes().collect();
+        let nodes: Vec<_> = model.choice_nodes().collect();
         let mut compared = 0;
         for ((index, option), sums) in sums {
             let found = &choices[index];
-            let named = game.option_name(&nodes[index], option);
+            let named = model.option_name(&nodes[index], option);
             let found = found.options.iter().find(|o| o.option.as_deref() == named);
             let found = found.unwrap();
             assert_eq!(found.tests, sums.tests, "{name} {named:?}");

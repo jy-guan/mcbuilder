@@ -690,7 +690,7 @@ signals: Signals | null,
 gaps: Array<Gap>, policies: Array<PolicyReport>, };
 
 /**
- * The `signals` of `game.yaml`, with `None` for what is left out.
+ * The `signals` of `project.yaml`, with `None` for what is left out.
  */
 export type Signals = { win: string | null, progress: string | null, margin: string | null, near: number | null, power: string | null, };
 

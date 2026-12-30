@@ -1,12 +1,12 @@
 //! Running a project: one run at a time, many on several threads, or every
 //! possible run at once.
 //!
-//! A [`Game`] is built once from a valid project and then only read. A [`Run`]
+//! A [`Model`] is built once from a valid project and then only read. A [`Run`]
 //! goes through it node by node, and its [`Snapshot`] can be saved and resumed.
 //! Results depend only on the project, the seed and the run number.
-//! [`Game::solve`] follows every outcome instead of picking one, so it gives the
+//! [`Model::solve`] follows every outcome instead of picking one, so it gives the
 //! exact chance of each way to end, for projects with few enough states.
-//! [`Game::trace`] explains a single run.
+//! [`Model::trace`] explains a single run.
 //!
 //! Events run the reactions of items and statuses as soon as they are raised,
 //! and Rust [modules](crate::module) add effects, weigh the outcomes of chance
@@ -41,19 +41,19 @@ pub use self::solve::{End, Solution, Unsolved};
 pub use self::trace::{Counters, Entry, Odds, Step, Trace, Value, What};
 pub(crate) use self::trail::{Rules, StepKey, Walker};
 use crate::formula::{Compiled, CompiledCall, ItemId, State};
-use crate::model::{Origin, Scalar};
+use crate::project::{Origin, Scalar};
 
-/// A node of a [`Game`].
+/// A node of a [`Model`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct NodeId(pub(crate) usize);
 
-/// A policy of a [`Game`].
+/// A policy of a [`Model`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PolicyId(usize);
 
 /// A project ready to run: names are resolved and formulas compiled. It can be
 /// shared between threads.
-pub struct Game {
+pub struct Model {
     /// The project's display name.
     pub(crate) name: Option<String>,
     /// The nodes of all graphs.
@@ -104,7 +104,7 @@ pub struct Game {
     pub(crate) combos: Option<Granting>,
 }
 
-/// The `signals` of `game.yaml`, resolved.
+/// The `signals` of `project.yaml`, resolved.
 #[derive(Debug)]
 pub(crate) struct Signals {
     /// Its position among the outcomes of the start graph, in the order of
@@ -311,7 +311,7 @@ enum Effect {
         origin: Origin,
     },
     /// Runs an ability of the picked item, by its position among
-    /// [`Game::abilities`]. Only among the effects of a `pick` node.
+    /// [`Model::abilities`]. Only among the effects of a `pick` node.
     Use {
         ability: usize,
     },
@@ -399,7 +399,7 @@ struct EndOutcome {
     index: usize,
 }
 
-impl Game {
+impl Model {
     /// The graph and name of a node.
     pub fn name(&self, node: NodeId) -> (&str, &str) {
         let node = &self.nodes[node.0];
@@ -420,7 +420,7 @@ impl Game {
         self.metrics.iter().map(|metric| metric.name.as_str())
     }
 
-    /// The name of a policy of this game.
+    /// The name of a policy of this model.
     pub(crate) fn policy_name(&self, policy: PolicyId) -> &str {
         let (name, _) = self.policies.get_index(policy.0).expect("its own policy");
         name
@@ -604,9 +604,9 @@ impl Game {
     }
 }
 
-impl fmt::Debug for Game {
+impl fmt::Debug for Model {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Game")
+        f.debug_struct("Model")
             .field("nodes", &self.nodes.len())
             .finish_non_exhaustive()
     }

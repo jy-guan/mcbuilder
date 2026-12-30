@@ -1,14 +1,14 @@
-//! A large made-up game, to try the engine at size. It is the same every time
+//! A large made-up model, to try the engine at size. It is the same every time
 //! it is made. The example `large` times it, and a test runs it.
 
 use std::fmt::Write;
 
-use mcbuilder_engine::runtime::Game;
+use mcbuilder_engine::runtime::Model;
 use mcbuilder_engine::{Registry, load};
 
 const ITEMS: usize = 150;
 const STATUSES: usize = 6;
-const GAME: &str = "version: 1
+const PROJECT: &str = "version: 1
 name: Large
 start: climb
 events: [fight_start, strike, crit, spark, fight_end]
@@ -194,13 +194,13 @@ fn statuses() -> String {
     out
 }
 
-/// The game with this many floors; 40 is its full size.
-pub fn game(floors: usize) -> Game {
+/// The model with this many floors; 40 is its full size.
+pub fn model(floors: usize) -> Model {
     let registry = Registry::default();
     let climb = CLIMB.replace("FLOORS", &floors.to_string());
     let loaded = load(&registry, |file| {
         Ok(match file {
-            "game.yaml" => GAME.to_string(),
+            "project.yaml" => PROJECT.to_string(),
             "state.yaml" => STATE.to_string(),
             "items.yaml" => items(),
             "statuses.yaml" => statuses(),
@@ -213,5 +213,5 @@ pub fn game(floors: usize) -> Game {
         })
     });
     let project = loaded.into_project().unwrap();
-    Game::new(&project, &registry).unwrap()
+    Model::new(&project, &registry).unwrap()
 }

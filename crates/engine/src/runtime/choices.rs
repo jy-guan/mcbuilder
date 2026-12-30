@@ -5,10 +5,10 @@
 //! chance. A weighted one takes it here, rolling nothing.
 
 use super::run::{Open, Place, Run, problem};
-use super::{Formula, Game, NodeId, Outcome, Pick, Policy, Scores, Spot};
+use super::{Formula, Model, NodeId, Outcome, Pick, Policy, Scores, Spot};
 use crate::error::Error;
 use crate::formula::ItemId;
-use crate::model::Origin;
+use crate::project::Origin;
 
 impl<'g> Run<'g> {
     /// A choice between named options.
@@ -28,7 +28,7 @@ impl<'g> Run<'g> {
             return Ok(Open::Choice(options, total));
         };
         let Some(Scores::Options(scores)) = &scores[node.0] else {
-            unreachable!("checked when the game was built");
+            unreachable!("checked when the model was built");
         };
         let index = self.best_option(scores)?;
         if self.recording {
@@ -64,7 +64,7 @@ impl<'g> Run<'g> {
             total += weight;
         }
         if total == 0.0 {
-            let origin = &self.game.nodes[node.0].origin;
+            let origin = &self.model.nodes[node.0].origin;
             return Err(problem(origin, "no option is available"));
         }
         Ok(total)
@@ -105,7 +105,7 @@ impl<'g> Run<'g> {
             return Ok(Open::Pick(choice, total));
         };
         let Some(Scores::Pick { pick, pass }) = &scores[node.0] else {
-            unreachable!("checked when the game was built");
+            unreachable!("checked when the model was built");
         };
         let index = self.best_item(choice, pick, pass)?;
         if self.recording {
@@ -192,7 +192,7 @@ impl<'g> Run<'g> {
     /// `total`.
     #[inline(always)]
     fn note_options(&mut self, node: NodeId, total: f64) {
-        let base = self.game.nodes[node.0].notes;
+        let base = self.model.nodes[node.0].notes;
         for (index, &weight) in self.weights.iter().enumerate() {
             if weight != 0.0 {
                 self.notes.push(base + index);
@@ -205,7 +205,7 @@ impl<'g> Run<'g> {
 
     #[inline(always)]
     pub(super) fn note_taken(&mut self, node: NodeId, index: usize) {
-        let base = self.game.nodes[node.0].notes;
+        let base = self.model.nodes[node.0].notes;
         self.notes.push(base + self.weights.len() + index);
     }
 
@@ -216,7 +216,7 @@ impl<'g> Run<'g> {
         if total == 1.0 {
             return;
         }
-        let base = self.game.nodes[node.0].notes;
+        let base = self.model.nodes[node.0].notes;
         let held = &self.snapshot.state.collections[choice.from];
         for (index, &item) in held.iter().enumerate() {
             let offered = |i: usize| self.weights[i] != 0.0 && held[i] == item;
@@ -224,25 +224,25 @@ impl<'g> Run<'g> {
                 self.notes.push(base + item.0);
             }
         }
-        self.notes.push(base + 2 * (self.game.items.len() + 1));
+        self.notes.push(base + 2 * (self.model.items.len() + 1));
     }
 
     /// Notes the item at `index` of the collection as taken, or passing.
     #[inline(always)]
     pub(super) fn note_picked(&mut self, node: NodeId, choice: &Pick, index: usize) {
-        let base = self.game.nodes[node.0].notes;
+        let base = self.model.nodes[node.0].notes;
         let held = &self.snapshot.state.collections[choice.from];
-        let pass = self.game.items.len();
+        let pass = self.model.items.len();
         let option = held.get(index).map_or(pass, |item| item.0);
         self.notes.push(base + pass + 1 + option);
     }
 
     fn policy(&self, node: NodeId) -> Result<&'g Policy, Error> {
-        let game: &'g Game = self.game;
+        let model: &'g Model = self.model;
         match self.snapshot.policy {
-            Some(policy) => Ok(&game.policies[policy.0]),
+            Some(policy) => Ok(&model.policies[policy.0]),
             None => {
-                let origin = &game.nodes[node.0].origin;
+                let origin = &model.nodes[node.0].origin;
                 Err(problem(origin, "a policy is needed to choose here"))
             }
         }
@@ -269,8 +269,8 @@ impl<'g> Run<'g> {
 
     /// Whether `item` has this ability and its `if` is true.
     fn usable(&self, ability: usize, item: ItemId) -> Result<bool, Error> {
-        let game: &'g Game = self.game;
-        Ok(match &game.abilities[ability][item.0] {
+        let model: &'g Model = self.model;
+        Ok(match &model.abilities[ability][item.0] {
             Some(ability) => match &ability.condition {
                 Some(condition) => self.value(condition, Some(item))? != 0.0,
                 None => true,
@@ -287,8 +287,8 @@ impl<'g> Run<'g> {
         item: ItemId,
         depth: u32,
     ) -> Result<(), Error> {
-        let game: &'g Game = self.game;
-        let (_, by_item) = game.abilities.get_index(ability).expect("its own ability");
+        let model: &'g Model = self.model;
+        let (_, by_item) = model.abilities.get_index(ability).expect("its own ability");
         let used = by_item[item.0]
             .as_ref()
             .expect("only items with it are offered");
@@ -318,8 +318,8 @@ impl<'g> Run<'g> {
             let message = format!(
                 "'{}' is no longer in '{}', where it was last put (a 'move: all' took it), \
                  so it cannot be moved",
-                self.game.item(item).name(),
-                self.game.collections[from],
+                self.model.item(item).name(),
+                self.model.collections[from],
             );
             return Err(problem(origin, message));
         };
@@ -410,9 +410,9 @@ impl<'g> Run<'g> {
     /// Fails if `number` more items do not fit in a collection.
     fn fits(&self, to: usize, number: usize, then: &str, origin: &Origin) -> Result<(), Error> {
         let held = self.snapshot.state.collections[to].len();
-        match self.game.capacities[to] {
+        match self.model.capacities[to] {
             Some(capacity) if held + number > capacity as usize => {
-                let name = &self.game.collections[to];
+                let name = &self.model.collections[to];
                 let message = format!("'{name}' is full: it holds at most {capacity}; {then}");
                 Err(problem(origin, message))
             }

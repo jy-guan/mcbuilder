@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Instant;
 
-use mcbuilder_engine::Game;
+use mcbuilder_engine::Model;
 use mcbuilder_engine::report::{
     ComboSettings, CombosReport, Opened, OptionsReport, Report, Tree, TreeInfo, TreeSettings,
 };
@@ -89,7 +89,7 @@ pub(crate) struct Work {
     pub total: u64,
     /// For combos only.
     pub combos: Option<ComboSettings>,
-    pub game: Arc<Game>,
+    pub model: Arc<Model>,
     pub plan: Plan,
     pub policies: Vec<Option<PolicyId>>,
 }
@@ -151,7 +151,7 @@ impl Jobs {
             .spawn(move || {
                 let kind = worker.settings.kind;
                 let combos = work.combos.as_ref();
-                worker.work(kind, &work.game, &work.plan, &work.policies, combos)
+                worker.work(kind, &work.model, &work.plan, &work.policies, combos)
             });
         if let Err(error) = spawned {
             let message = format!("cannot start a thread: {error}");
@@ -264,7 +264,7 @@ impl Job {
     fn work(
         &self,
         kind: Kind,
-        game: &Arc<Game>,
+        model: &Arc<Model>,
         plan: &Plan,
         policies: &[Option<PolicyId>],
         combos: Option<&ComboSettings>,
@@ -274,20 +274,20 @@ impl Job {
         // again, so it does not matter what state a panic left it in.
         let report = panic::catch_unwind(AssertUnwindSafe(|| match kind {
             Kind::Run => {
-                let report = game.report_policies(plan, policies, self);
+                let report = model.report_policies(plan, policies, self);
                 report.map(Made::Run).map_err(|error| error.to_string())
             }
             Kind::Options => {
-                let report = game.options_report(plan, policies, self);
+                let report = model.options_report(plan, policies, self);
                 report.map(Made::Options).map_err(|error| error.to_string())
             }
             Kind::Combos => {
                 let settings = combos.expect("set for combos");
-                let report = game.combos_report(plan, policies, settings, self);
+                let report = model.combos_report(plan, policies, settings, self);
                 report.map(Made::Combos).map_err(|error| error.to_string())
             }
             Kind::Tree => {
-                let made = self.tree_of(game, plan, policies);
+                let made = self.tree_of(model, plan, policies);
                 made.map(|(tree, report)| {
                     made_tree = Some(Arc::new(tree));
                     Made::Tree(report)
@@ -308,7 +308,7 @@ impl Job {
     /// Plays the runs of a tree and opens its start.
     fn tree_of(
         &self,
-        game: &Arc<Game>,
+        model: &Arc<Model>,
         plan: &Plan,
         policies: &[Option<PolicyId>],
     ) -> Result<(Tree, TreeReport), String> {
@@ -319,7 +319,7 @@ impl Job {
             unfold: self.settings.unfold.clone().unwrap_or_default(),
             ..TreeSettings::new(policies.to_vec())
         };
-        let tree = game.tree(settings, self);
+        let tree = model.tree(settings, self);
         let tree = tree.map_err(|error| error.to_string())?;
         let root = tree.open(&[], Uncounted(self));
         let root = root.map_err(|error| error.to_string())?;

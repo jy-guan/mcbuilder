@@ -10,7 +10,7 @@ use super::signals::{Difference, interval, newcombe};
 use super::stats::{Clusters, normal};
 use super::{Lent, PolicyError, ReportError};
 use crate::error::Error;
-use crate::runtime::{Failure, Game, Halt, Moments, NodeId, Observer, Plan, PolicyId, Run, Tried};
+use crate::runtime::{Failure, Halt, Model, Moments, NodeId, Observer, Plan, PolicyId, Run, Tried};
 
 /// What every option of the choices is worth.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -163,7 +163,7 @@ impl fmt::Display for OptionsError {
             Self::Trial(error) => error.fmt(f),
             Self::NothingToMeasure => f.write_str(
                 "there is nothing to measure: add a metric recorded at run_end to the metrics, \
-                 or `signals` with `win` to game.yaml",
+                 or `signals` with `win` to project.yaml",
             ),
         }
     }
@@ -243,8 +243,8 @@ struct Tally {
 }
 
 impl Tally {
-    fn new(game: &Game, measures: usize) -> Self {
-        let nodes = game.choice_nodes().map(|node| NodeTally {
+    fn new(model: &Model, measures: usize) -> Self {
+        let nodes = model.choice_nodes().map(|node| NodeTally {
             tests: 0,
             current: 0,
             own: vec![Sum::default(); measures],
@@ -259,7 +259,7 @@ impl Tally {
             ],
         });
         Self {
-            counts: Counts::new(game),
+            counts: Counts::new(model),
             nodes: nodes.collect(),
         }
     }
@@ -343,11 +343,11 @@ pub(super) enum Source<'g> {
 }
 
 impl Source<'_> {
-    pub fn value(self, game: &Game, run: &Run) -> f64 {
+    pub fn value(self, model: &Model, run: &Run) -> f64 {
         match self {
             Self::Win(outcome) => {
                 let end = run.snapshot().end().expect("a finished run");
-                f64::from(u8::from(game.outcome(end) == Some(outcome)))
+                f64::from(u8::from(model.outcome(end) == Some(outcome)))
             }
             Self::Metric(metric) => {
                 // Those recorded at `run_end` come last.
@@ -444,7 +444,7 @@ fn phi(compared: &Compared) -> f64 {
     }
 }
 
-impl Game {
+impl Model {
     /// Whether a run ends in anything that the options can be compared by.
     pub fn measures_options(&self) -> bool {
         !self.sources().is_empty()
@@ -473,7 +473,7 @@ impl Game {
     }
 
     /// Plays the runs of `plan` under each of `policies`, as
-    /// [`Game::report_policies`] does, and from each run tries every option at
+    /// [`Model::report_policies`] does, and from each run tries every option at
     /// one open visit to each choice node, if there was one.
     ///
     /// The observer is told of the runs played, not of those that try options,

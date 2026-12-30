@@ -10,11 +10,11 @@ use std::sync::Arc;
 
 use mcbuilder_engine::formula::Parameter;
 use mcbuilder_engine::formula::State;
-use mcbuilder_engine::model::{Project, Scalar};
 use mcbuilder_engine::module::{ChanceCall, EffectCall, Input, Module, Use};
+use mcbuilder_engine::project::{Project, Scalar};
 use mcbuilder_engine::report::{Tree, TreeSettings, TreeStep};
 use mcbuilder_engine::runtime::{
-    End, Failure, Game, Plan, PolicyId, SimulateError, Snapshot, Solution,
+    End, Failure, Model, Plan, PolicyId, SimulateError, Snapshot, Solution,
 };
 use mcbuilder_engine::{Loaded, Registry, load};
 
@@ -67,7 +67,7 @@ pub fn registry() -> Registry {
 }
 
 pub const FILES: [&str; 9] = [
-    "game.yaml",
+    "project.yaml",
     "state.yaml",
     "items.yaml",
     "statuses.yaml",
@@ -179,14 +179,14 @@ pub fn coinflip() -> Project {
     example("coinflip").into_project().unwrap()
 }
 
-pub fn build(project: &Project) -> Game {
-    Game::new(project, &Registry::default()).unwrap()
+pub fn build(project: &Project) -> Model {
+    Model::new(project, &Registry::default()).unwrap()
 }
 
 /// A project with these variables and graphs, starting in graph `main`.
 pub fn project(limit: u32, variables: &str, graphs: &[&str]) -> Project {
     let files: Vec<String> = (0..graphs.len()).map(|i| format!("g{i}.yaml")).collect();
-    let game = format!(
+    let main = format!(
         "version: 1\nstart: main\nlimits: {{ steps: {limit} }}\n\
          include: {{ state: state.yaml, graphs: [{}] }}\n",
         files.join(", ")
@@ -194,7 +194,7 @@ pub fn project(limit: u32, variables: &str, graphs: &[&str]) -> Project {
     let state = format!("variables:\n{variables}");
     let loaded = load(&Registry::default(), |file| {
         Ok(match file {
-            "game.yaml" => game.clone(),
+            "project.yaml" => main.clone(),
             "state.yaml" => state.clone(),
             _ => graphs[files.iter().position(|f| f == file).unwrap()].to_string(),
         })
@@ -202,8 +202,8 @@ pub fn project(limit: u32, variables: &str, graphs: &[&str]) -> Project {
     loaded.into_project().unwrap()
 }
 
-/// A game of one graph, `main`, with these nodes; `entry` is `a`.
-pub fn game(variables: &str, nodes: &str) -> Game {
+/// A model of one graph, `main`, with these nodes; `entry` is `a`.
+pub fn model(variables: &str, nodes: &str) -> Model {
     build(&project(1000, variables, &[&main_graph(nodes)]))
 }
 
@@ -279,7 +279,7 @@ impl Default for Small<'_> {
 
 impl Small<'_> {
     pub fn load(&self, registry: &Registry) -> Loaded {
-        let game = format!(
+        let main = format!(
             "version: 1\nstart: main\nevents: [{}]\nlimits: {{ {} }}\n\
              include: {{ state: state.yaml, items: items.yaml, statuses: statuses.yaml, \
              graphs: main.yaml, policies: policies.yaml }}\n",
@@ -287,7 +287,7 @@ impl Small<'_> {
         );
         load(registry, |file| {
             Ok(match file {
-                "game.yaml" => game.clone(),
+                "project.yaml" => main.clone(),
                 "state.yaml" => self.state.to_string(),
                 "items.yaml" => self.items.to_string(),
                 "statuses.yaml" => self.statuses.to_string(),
@@ -297,12 +297,12 @@ impl Small<'_> {
         })
     }
 
-    pub fn build_with(&self, registry: &Registry) -> Game {
+    pub fn build_with(&self, registry: &Registry) -> Model {
         let project = self.load(registry).into_project().unwrap();
-        Game::new(&project, registry).unwrap()
+        Model::new(&project, registry).unwrap()
     }
 
-    pub fn build(&self) -> Game {
+    pub fn build(&self) -> Model {
         self.build_with(&Registry::default())
     }
 }
@@ -327,15 +327,15 @@ pub fn chain(effects: &[&str]) -> String {
 
 /// The end of one run.
 #[track_caller]
-pub fn finish(game: &Game, seed: u64, run: u64) -> Snapshot {
-    let mut run = game.start(None, seed, run);
+pub fn finish(model: &Model, seed: u64, run: u64) -> Snapshot {
+    let mut run = model.start(None, seed, run);
     run.finish().unwrap();
     run.into_snapshot()
 }
 
 #[track_caller]
-pub fn number(game: &Game, state: &State, name: &str) -> f64 {
-    match game.variable(state, name) {
+pub fn number(model: &Model, state: &State, name: &str) -> f64 {
+    match model.variable(state, name) {
         Some(Scalar::Number(n)) => n,
         other => panic!("{name} is {other:?}"),
     }
@@ -343,23 +343,23 @@ pub fn number(game: &Game, state: &State, name: &str) -> f64 {
 
 /// What is left of each stack of a status.
 #[track_caller]
-pub fn left(game: &Game, state: &State, status: &str) -> Vec<u32> {
-    game.stacks(state, status).unwrap().collect()
+pub fn left(model: &Model, state: &State, status: &str) -> Vec<u32> {
+    model.stacks(state, status).unwrap().collect()
 }
 
 /// The names of the items in a collection.
 #[track_caller]
-pub fn held<'a>(game: &'a Game, state: &'a State, collection: &str) -> Vec<&'a str> {
-    game.items(state, collection).unwrap().collect()
+pub fn held<'a>(model: &'a Model, state: &'a State, collection: &str) -> Vec<&'a str> {
+    model.items(state, collection).unwrap().collect()
 }
 
 /// Asserts that simulating gives each end of the solution about as often as
 /// its chance says.
 #[track_caller]
-pub fn agrees(game: &Game, policy: Option<PolicyId>, solution: &Solution) {
+pub fn agrees(model: &Model, policy: Option<PolicyId>, solution: &Solution) {
     let runs = 100_000;
     let counts = simulate(
-        game,
+        model,
         policy,
         2,
         runs,
@@ -413,10 +413,10 @@ pub fn plan(policy: Option<PolicyId>, seed: u64, runs: u64, threads: usize) -> P
     }
 }
 
-/// [`Game::simulate`] without campaigns, for tests that look at the ends only.
+/// [`Model::simulate`] without campaigns, for tests that look at the ends only.
 #[allow(clippy::too_many_arguments)]
 pub fn simulate<T: Send>(
-    game: &Game,
+    model: &Model,
     policy: Option<PolicyId>,
     seed: u64,
     runs: u64,
@@ -425,33 +425,34 @@ pub fn simulate<T: Send>(
     each: impl Fn(&mut T, &Snapshot) + Sync,
     merge: impl Fn(&mut T, T) + Sync,
 ) -> Result<T, Failure> {
-    game.simulate(
-        &plan(policy, seed, runs, threads.get()),
-        init,
-        |total, run| each(total, run.snapshot()),
-        merge,
-        |_| {},
-    )
-    .map_err(|error| match error {
-        SimulateError::Failed(failure) => failure,
-        SimulateError::Stopped => unreachable!("a closure never stops"),
-    })
+    model
+        .simulate(
+            &plan(policy, seed, runs, threads.get()),
+            init,
+            |total, run| each(total, run.snapshot()),
+            merge,
+            |_| {},
+        )
+        .map_err(|error| match error {
+            SimulateError::Failed(failure) => failure,
+            SimulateError::Stopped => unreachable!("a closure never stops"),
+        })
 }
 
-/// Every policy of a game, or none if it has none.
-pub fn all_policies(game: &Game) -> Vec<Option<PolicyId>> {
-    game.choose_policies(&[]).unwrap()
+/// Every policy of a model, or none if it has none.
+pub fn all_policies(model: &Model) -> Vec<Option<PolicyId>> {
+    model.choose_policies(&[]).unwrap()
 }
 
 /// A tree of every policy with these runs and unfolded graphs.
-pub fn tree(game: &Arc<Game>, runs: u64, unfold: &[&str]) -> Tree {
+pub fn tree(model: &Arc<Model>, runs: u64, unfold: &[&str]) -> Tree {
     let settings = TreeSettings {
         runs: NonZeroU64::new(runs).unwrap(),
         threads: NonZeroUsize::new(4).unwrap(),
         unfold: unfold.iter().map(ToString::to_string).collect(),
-        ..TreeSettings::new(all_policies(game))
+        ..TreeSettings::new(all_policies(model))
     };
-    game.tree(settings, |_| {}).unwrap()
+    model.tree(settings, |_| {}).unwrap()
 }
 
 /// Opens every node of a tree and gives each leaf: its full path, and its runs
@@ -483,12 +484,12 @@ pub fn leaves(tree: &Tree) -> Vec<(Vec<TreeStep>, Vec<u64>)> {
 /// of a report with the same seed, and that the root says of what follows what
 /// the report does.
 #[track_caller]
-pub fn ends_add_up(game: &Arc<Game>, runs: u64, unfold: &[&str]) {
-    let policies = all_policies(game);
-    let report = game
+pub fn ends_add_up(model: &Arc<Model>, runs: u64, unfold: &[&str]) {
+    let policies = all_policies(model);
+    let report = model
         .report_policies(&plan(None, 1, runs, 4), &policies, |_| {})
         .unwrap();
-    let tree = tree(game, runs, unfold);
+    let tree = tree(model, runs, unfold);
     let leaves = leaves(&tree);
     let root = tree.open(&[], |_| {}).unwrap();
     for (index, (policy, node)) in report.policies.iter().zip(&root.policies).enumerate() {

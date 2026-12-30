@@ -13,7 +13,7 @@ use indexmap::IndexMap;
 
 use super::random::Dice;
 use super::run::{Open, Run, Snapshot};
-use super::{Draw, Game, NodeId};
+use super::{Draw, Model, NodeId};
 use crate::error::Error;
 use crate::formula::{ItemId, State};
 
@@ -132,7 +132,7 @@ const PROGRESS: usize = 100_000;
 
 /// The work of solving.
 struct Search<'g> {
-    game: &'g Game,
+    model: &'g Model,
     most: usize,
     /// The chance of each unfinished state that is to be run next.
     layer: IndexMap<Position, f64>,
@@ -150,7 +150,7 @@ impl Search<'_> {
             // Only running an `end` node finishes a run, so there are never
             // more ends than states run, or 1.
             *self.ends.entry(Position(snapshot)).or_insert(0.0) += chance;
-        } else if snapshot.steps >= self.game.limit {
+        } else if snapshot.steps >= self.model.limit {
             // It will never be run, so it need not be kept or counted.
             self.unfinished += chance;
         } else {
@@ -164,10 +164,10 @@ impl Search<'_> {
 
     /// Runs one node of a state, and reaches everything that can follow.
     fn follow(&mut self, mut snapshot: Snapshot, chance: f64) -> Result<(), Unsolved> {
-        let game = self.game;
+        let model = self.model;
         let id = snapshot.node;
         snapshot.steps += 1;
-        let mut run = exact(game, snapshot);
+        let mut run = exact(model, snapshot);
         match run.act(id).map_err(|error| stopped(&run, error))? {
             Open::Nothing => self.reach(run.snapshot, chance),
             Open::Outcomes(outcomes, total) | Open::Choice(outcomes, total) => {
@@ -178,7 +178,7 @@ impl Search<'_> {
                     if share == 0.0 {
                         continue;
                     }
-                    let mut branch = exact(game, from.clone());
+                    let mut branch = exact(model, from.clone());
                     let taken = branch.take(outcome);
                     taken.map_err(|error| stopped(&branch, error))?;
                     self.reach(branch.snapshot, share)?;
@@ -192,7 +192,7 @@ impl Search<'_> {
                     if share == 0.0 {
                         continue;
                     }
-                    let mut branch = exact(game, from.clone());
+                    let mut branch = exact(model, from.clone());
                     let taken = branch.take_pick(choice, picked);
                     taken.map_err(|error| stopped(&branch, error))?;
                     self.reach(branch.snapshot, share)?;
@@ -204,7 +204,7 @@ impl Search<'_> {
                 let (mut snapshot, mut weights) = (run.snapshot, run.weights);
                 snapshot.node = draw.next;
                 // Nothing drawn at the last step is ever looked at.
-                if snapshot.steps >= game.limit {
+                if snapshot.steps >= model.limit {
                     self.unfinished += chance;
                     return Ok(());
                 }
@@ -240,7 +240,7 @@ impl Search<'_> {
                 continue;
             }
             weights[item] = 0.0;
-            let counters = &self.game.new_counters[item];
+            let counters = &self.model.new_counters[item];
             let place = snapshot.state.collections[draw.into].len();
             snapshot.state.push(draw.into, ItemId(item), counters);
             self.draws(draw, snapshot, weights, left - 1, share)?;
@@ -320,8 +320,8 @@ fn alike(state: &State, from: usize, weights: &[f64]) -> Vec<Copies> {
 }
 
 /// A run that rolls nothing.
-fn exact(game: &Game, snapshot: Snapshot) -> Run<'_> {
-    let mut run = game.resume(snapshot);
+fn exact(model: &Model, snapshot: Snapshot) -> Run<'_> {
+    let mut run = model.resume(snapshot);
     run.dice = Dice::Exact;
     run.recording = false;
     run
@@ -336,8 +336,8 @@ fn stopped(run: &Run, error: Error) -> Unsolved {
     }
 }
 
-impl Game {
-    /// Follows every outcome from a snapshot that this game made, such as
+impl Model {
+    /// Follows every outcome from a snapshot that this model made, such as
     /// `start(None, 0, 0).into_snapshot()`, and gives the exact chance of each
     /// way to end. The snapshot's policy makes the choices; a random one has
     /// every available option followed. The seed, the run number and the visit
@@ -355,7 +355,7 @@ impl Game {
         self.solve_with(from, most, |_| {})
     }
 
-    /// [`Game::solve`], calling `progress` with the number of states run so
+    /// [`Model::solve`], calling `progress` with the number of states run so
     /// far: after every 100,000, and at the end.
     pub fn solve_with(
         &self,
@@ -364,7 +364,7 @@ impl Game {
         mut progress: impl FnMut(usize),
     ) -> Result<Solution, Unsolved> {
         let mut search = Search {
-            game: self,
+            model: self,
             most,
             layer: IndexMap::new(),
             ends: IndexMap::new(),

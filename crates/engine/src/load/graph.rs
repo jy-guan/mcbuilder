@@ -4,7 +4,7 @@ use indexmap::IndexMap;
 
 use super::items::effects;
 use super::reader::{At, Fields, Reader};
-use crate::model::{CallNext, Case, Choice, Effect, Graph, Node, NodeKind, Outcome, Ref, Value};
+use crate::project::{CallNext, Case, Choice, Effect, Graph, Node, NodeKind, Outcome, Ref, Value};
 use crate::yaml::Yaml;
 
 /// Reads a graph file, returning its id if it has one.

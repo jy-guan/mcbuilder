@@ -34,7 +34,7 @@ pub use self::tree::{
 use crate::error::Error;
 pub use crate::runtime::Value;
 use crate::runtime::{
-    Failure, Game, Metric, NodeId, Observer, Plan, PolicyId, Record, Run, SimulateError, Unsolved,
+    Failure, Metric, Model, NodeId, Observer, Plan, PolicyId, Record, Run, SimulateError, Unsolved,
     env, problem,
 };
 
@@ -359,7 +359,7 @@ impl fmt::Display for ExactError {
 
 impl std::error::Error for ExactError {}
 
-/// The ways a run of a game can end.
+/// The ways a run of a model can end.
 struct Layout {
     /// The `end` nodes of the start graph.
     ends: Vec<NodeId>,
@@ -372,13 +372,13 @@ struct Layout {
 }
 
 impl Layout {
-    fn new(game: &Game) -> Self {
-        let ends: Vec<NodeId> = game.ends().collect();
+    fn new(model: &Model) -> Self {
+        let ends: Vec<NodeId> = model.ends().collect();
         let mut outcomes: Vec<Option<String>> = Vec::new();
         let mut outcome_of = Vec::with_capacity(ends.len());
-        let mut end_at = vec![usize::MAX; game.node_count()];
+        let mut end_at = vec![usize::MAX; model.node_count()];
         for (index, &end) in ends.iter().enumerate() {
-            let outcome = game.outcome(end).map(str::to_string);
+            let outcome = model.outcome(end).map(str::to_string);
             let found = outcomes.iter().position(|known| *known == outcome);
             outcome_of.push(found.unwrap_or_else(|| {
                 outcomes.push(outcome);
@@ -545,11 +545,11 @@ struct Tally {
 }
 
 impl Tally {
-    fn new(game: &Game, layout: &Layout, plan: &Plan, compared: bool) -> Self {
+    fn new(model: &Model, layout: &Layout, plan: &Plan, compared: bool) -> Self {
         let campaign = plan.campaign.get();
-        let signals = signals::Tally::new(game, plan.players, campaign, compared);
+        let signals = signals::Tally::new(model, plan.players, campaign, compared);
         let outcomes = layout.outcomes.len();
-        let metrics = game.metrics.iter().map(|metric| {
+        let metrics = model.metrics.iter().map(|metric| {
             let at_end = metric.at == "run_end";
             Recorded::new(if at_end { outcomes } else { 0 })
         });
@@ -559,14 +559,14 @@ impl Tally {
             first: vec![0; outcomes],
             firsts: vec![BTreeMap::new(); outcomes],
             metrics: metrics.collect(),
-            choices: Counts::new(game),
+            choices: Counts::new(model),
             cells: Vec::new(),
             signals: signals.map(Box::new),
         }
     }
 
-    fn add(&mut self, game: &Game, layout: &Layout, run: &Run, campaign: u64) {
-        self.choices.add(game, run);
+    fn add(&mut self, model: &Model, layout: &Layout, run: &Run, campaign: u64) {
+        self.choices.add(model, run);
         let snapshot = run.snapshot();
         let node = snapshot.end().expect("a finished run");
         let end = layout.end_at[node.0];
@@ -682,12 +682,12 @@ fn first(outcome: Option<String>, seen: &BTreeMap<u64, u64>, players: u64) -> Fi
 
 /// The groups of a metric in order, or what is wrong with them.
 fn groups<S>(
-    game: &Game,
+    model: &Model,
     metric: usize,
     recorded: &Recorded,
     summarize: impl Fn(&Cell) -> (Option<f64>, S),
 ) -> Result<Vec<ByGroup<S>>, Error> {
-    let metric = &game.metrics[metric];
+    let metric = &model.metrics[metric];
     let Some(by) = &metric.by else {
         return Ok(Vec::new());
     };
@@ -762,13 +762,13 @@ fn share_bins(cells: Vec<&mut Cell>) {
 
 /// The report of one metric.
 fn metric_report<S>(
-    game: &Game,
+    model: &Model,
     layout: &Layout,
     index: usize,
     recorded: &Recorded,
     summarize: impl Fn(&Cell) -> (Option<f64>, S),
 ) -> Result<MetricReport<S>, Error> {
-    let metric = &game.metrics[index];
+    let metric = &model.metrics[index];
     let fixed = recorded.cells.len() - recorded.groups.len();
     let outcomes = layout.outcomes.iter().zip(&recorded.cells[1..fixed]);
     Ok(MetricReport {
@@ -776,7 +776,7 @@ fn metric_report<S>(
         at: metric.at.clone(),
         kind: metric.kind(),
         all: summarize(&recorded.cells[0]).1,
-        by: groups(game, index, recorded, &summarize)?,
+        by: groups(model, index, recorded, &summarize)?,
         outcomes: outcomes
             .map(|(outcome, cell)| {
                 let (share, summary) = summarize(cell);
@@ -800,15 +800,15 @@ impl Metric {
     }
 }
 
-impl Game {
-    /// Simulates a plan and reports its statistics; see [`Game::simulate`].
+impl Model {
+    /// Simulates a plan and reports its statistics; see [`Model::simulate`].
     /// The report holds the one policy of the plan.
     pub fn report(&self, plan: &Plan, observer: impl Observer) -> Result<Report, ReportError> {
         self.report_policies(plan, &[plan.policy], observer)
             .map_err(|error| error.error)
     }
 
-    /// One report of several policies, each simulated as [`Game::report`] does
+    /// One report of several policies, each simulated as [`Model::report`] does
     /// with `plan`, whose own policy is not used. The observer's progress adds
     /// up over all of them.
     pub fn report_policies(
@@ -958,7 +958,7 @@ impl Game {
     }
 
     /// The exact chances under one policy, for the first run of a new player;
-    /// see [`Game::solve`], which also explains `most` and `progress`.
+    /// see [`Model::solve`], which also explains `most` and `progress`.
     pub fn report_exact(
         &self,
         policy: Option<PolicyId>,

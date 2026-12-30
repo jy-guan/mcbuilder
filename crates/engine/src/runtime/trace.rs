@@ -12,7 +12,7 @@ use serde::{Serialize, Serializer};
 
 use super::run::{Record, Run};
 use super::{
-    Action, Draw, EXAMPLE, Formula, Game, Granting, Kind, NodeId, Pick, PolicyId, Spot, Ungiven,
+    Action, Draw, EXAMPLE, Formula, Granting, Kind, Model, NodeId, Pick, PolicyId, Spot, Ungiven,
 };
 use crate::error::Error;
 use crate::formula::{ItemId, State, Type};
@@ -228,17 +228,17 @@ impl Run<'_> {
     #[cold]
     #[inline(never)]
     pub(super) fn log_changes(&mut self) {
-        let game = self.game;
+        let model = self.model;
         let state = &self.snapshot.state;
         let Some(log) = &mut self.log else { return };
-        let variables = game.variables.iter().enumerate();
+        let variables = model.variables.iter().enumerate();
         for (index, (name, kind)) in variables {
             let (from, to) = (log.last.variables[index], state.variables[index]);
             if from.to_bits() != to.to_bits() {
                 let value = |number: f64| match kind {
                     Kind::Number => Value::Number(number),
                     Kind::Boolean => Value::Boolean(number != 0.0),
-                    Kind::Text(_) => Value::Text(game.texts[number as usize].clone()),
+                    Kind::Text(_) => Value::Text(model.texts[number as usize].clone()),
                 };
                 log.push(What::Change {
                     variable: name.clone(),
@@ -247,21 +247,21 @@ impl Run<'_> {
                 });
             }
         }
-        for (index, name) in game.collections.iter().enumerate() {
+        for (index, name) in model.collections.iter().enumerate() {
             let (from, to) = (&log.last.collections[index], &state.collections[index]);
             if from != to || log.last.counters.get(index) != state.counters.get(index) {
                 let what = What::Collection {
                     collection: name.clone(),
-                    from: names(game, from),
-                    to: names(game, to),
-                    from_counters: counters(game, &log.last, index, 0),
-                    to_counters: counters(game, state, index, 0),
+                    from: names(model, from),
+                    to: names(model, to),
+                    from_counters: counters(model, &log.last, index, 0),
+                    to_counters: counters(model, state, index, 0),
                 };
                 log.push(what);
             }
         }
         for (index, stack) in state.stacks.iter().enumerate() {
-            let status = || status_name(game, stack.status);
+            let status = || status_name(model, stack.status);
             match log.last.stacks.get(index).copied() {
                 None => log.push(What::Gained {
                     status: status(),
@@ -316,7 +316,7 @@ impl Run<'_> {
     #[cold]
     #[inline(never)]
     pub(super) fn log_event(&mut self, event: usize) {
-        let (name, _) = self.game.events.get_index(event).expect("its own event");
+        let (name, _) = self.model.events.get_index(event).expect("its own event");
         let event = name.clone();
         self.log_enter(What::Event { event });
     }
@@ -326,10 +326,10 @@ impl Run<'_> {
     pub(super) fn log_reaction(&mut self, item: Option<ItemId>, status: Option<usize>) {
         let what = match (item, status) {
             (Some(item), _) => What::Item {
-                item: self.game.item(item).name().to_string(),
+                item: self.model.item(item).name().to_string(),
             },
             (None, status) => What::Status {
-                status: status_name(self.game, status.expect("an item or status")),
+                status: status_name(self.model, status.expect("an item or status")),
             },
         };
         self.log_enter(what);
@@ -339,12 +339,12 @@ impl Run<'_> {
     #[inline(never)]
     pub(super) fn log_ability(&mut self, item: ItemId, ability: usize) {
         let (name, _) = self
-            .game
+            .model
             .abilities
             .get_index(ability)
             .expect("its own ability");
         let what = What::Ability {
-            item: self.game.item(item).name().to_string(),
+            item: self.model.item(item).name().to_string(),
             ability: name.clone(),
         };
         self.log_enter(what);
@@ -361,14 +361,14 @@ impl Run<'_> {
         counter: &str,
         slot: usize,
     ) {
-        let game = self.game;
+        let model = self.model;
         let after = self.snapshot.state.counters[collection][slot];
         let Some(log) = &mut self.log else { return };
         let before = std::mem::replace(&mut log.last.counters[collection][slot], after);
         log.push(What::Counter {
-            collection: game.collections[collection].clone(),
+            collection: model.collections[collection].clone(),
             index,
-            item: game.item(item).name().to_string(),
+            item: model.item(item).name().to_string(),
             counter: counter.to_string(),
             from: before,
             to: after,
@@ -399,12 +399,12 @@ impl Run<'_> {
     #[cold]
     #[inline(never)]
     fn log_grant(&mut self, into: usize, items: &[ItemId]) {
-        let game = self.game;
+        let model = self.model;
         let state = &self.snapshot.state;
         let Some(log) = &mut self.log else { return };
         log.push(What::Grant {
-            items: names(game, items),
-            to: game.collections[into].clone(),
+            items: names(model, items),
+            to: model.collections[into].clone(),
         });
         log.last.collections[into].clone_from(&state.collections[into]);
         if state.stride > 0 {
@@ -415,7 +415,7 @@ impl Run<'_> {
     #[cold]
     #[inline(never)]
     pub(super) fn log_record(&mut self, record: Record) {
-        let metric = &self.game.metrics[record.metric];
+        let metric = &self.model.metrics[record.metric];
         let by = metric.by.as_ref().zip(record.by);
         let what = What::Record {
             metric: metric.name.clone(),
@@ -429,16 +429,16 @@ impl Run<'_> {
     #[cold]
     #[inline(never)]
     pub(super) fn log_draw(&mut self, draw: &Draw, kept: usize) {
-        let (game, into) = (self.game, draw.into);
+        let (model, into) = (self.model, draw.into);
         let state = &self.snapshot.state;
         let held = &state.collections[into];
         let Some(log) = &mut self.log else { return };
         log.push(What::Draw {
-            from: draw.from.map(|from| game.collections[from].clone()),
-            into: game.collections[into].clone(),
+            from: draw.from.map(|from| model.collections[from].clone()),
+            into: model.collections[into].clone(),
             kept,
-            items: names(game, &held[kept..]),
-            counters: counters(game, state, into, kept),
+            items: names(model, &held[kept..]),
+            counters: counters(model, state, into, kept),
         });
         log.last.collections[into].clone_from(held);
         if state.stride > 0 {
@@ -452,7 +452,7 @@ impl Run<'_> {
     #[cold]
     #[inline(never)]
     pub(super) fn log_outcome(&mut self, node: NodeId, total: f64, picked: usize) {
-        let node = &self.game.nodes[node.0];
+        let node = &self.model.nodes[node.0];
         let choice = matches!(node.action, Action::Choice { .. });
         let options = node.options.iter().zip(&self.weights);
         let options = options
@@ -474,7 +474,7 @@ impl Run<'_> {
     /// The names of what a `pick` node offers: its collection, then passing.
     fn offered(&self, choice: &Pick) -> Vec<String> {
         let held = &self.snapshot.state.collections[choice.from];
-        let mut offered = names(self.game, held);
+        let mut offered = names(self.model, held);
         offered.push("pass".to_string());
         offered
     }
@@ -506,7 +506,7 @@ impl Run<'_> {
         scores: &[Formula],
         picked: usize,
     ) -> Result<(), Error> {
-        let names = &self.game.nodes[node.0].options;
+        let names = &self.model.nodes[node.0].options;
         let mut options = Vec::new();
         for (index, (name, formula)) in names.iter().zip(scores).enumerate() {
             let available = self.weights[index] > 0.0;
@@ -558,16 +558,18 @@ impl Run<'_> {
     }
 }
 
-fn names(game: &Game, items: &[ItemId]) -> Vec<String> {
-    let names = items.iter().map(|&item| game.item(item).name().to_string());
+fn names(model: &Model, items: &[ItemId]) -> Vec<String> {
+    let names = items
+        .iter()
+        .map(|&item| model.item(item).name().to_string());
     names.collect()
 }
 
 /// The counters of the copies in a collection from place `first` on; none if
 /// none of them has any.
-fn counters(game: &Game, state: &State, collection: usize, first: usize) -> Vec<Counters> {
+fn counters(model: &Model, state: &State, collection: usize, first: usize) -> Vec<Counters> {
     let held = &state.collections[collection];
-    let counted = |item: &ItemId| !game.counter_names[item.0].is_empty();
+    let counted = |item: &ItemId| !model.counter_names[item.0].is_empty();
     if !held[first..].iter().any(counted) {
         return Vec::new();
     }
@@ -575,19 +577,19 @@ fn counters(game: &Game, state: &State, collection: usize, first: usize) -> Vec<
         .enumerate()
         .skip(first)
         .map(|(place, item)| {
-            let names = game.counter_names[item.0].iter().cloned();
+            let names = model.counter_names[item.0].iter().cloned();
             let values = state.counters_at(collection, place).iter().copied();
             Counters(names.zip(values).collect())
         })
         .collect()
 }
 
-fn status_name(game: &Game, status: usize) -> String {
-    let (name, _) = game.statuses.get_index(status).expect("its own status");
+fn status_name(model: &Model, status: usize) -> String {
+    let (name, _) = model.statuses.get_index(status).expect("its own status");
     name.clone()
 }
 
-impl Game {
+impl Model {
     /// Explains run number `run` of a simulation with this policy, seed and
     /// campaign; see [`Plan`](super::Plan). The earlier runs of the same player
     /// are played first, and if one of them fails it is the one explained.
@@ -602,7 +604,7 @@ impl Game {
     }
 
     /// Explains run number `run`, of a new player, that is given these items as
-    /// [`Game::combos_report`] gives them: when it begins, or before the first
+    /// [`Model::combos_report`] gives them: when it begins, or before the first
     /// visit to the node of `combos` at which there is room. Room is needed for
     /// as many as are given, and at a node for two at least. The error says why
     /// the items cannot be given at all.
@@ -615,7 +617,7 @@ impl Game {
     ) -> Result<Trace, String> {
         let Some(granting) = &self.combos else {
             return Err(format!(
-                "to give items, the project needs a `combos` block in game.yaml, such as:\n\
+                "to give items, the project needs a `combos` block in project.yaml, such as:\n\
                  {EXAMPLE}"
             ));
         };

@@ -1,5 +1,5 @@
 //! Items given to runs for free, to see what they add together, for
-//! [`Game::combos_report`] and [`Game::trace_granting`].
+//! [`Model::combos_report`] and [`Model::trace_granting`].
 //!
 //! The items are given when a run begins, or before the first visit to a node
 //! at which the collection has room for them. Runs that are given different
@@ -10,7 +10,7 @@
 
 use super::random::{Stream, keyed};
 use super::run::Run;
-use super::{Game, NodeId, PolicyId, Snapshot};
+use super::{Model, NodeId, PolicyId, Snapshot};
 use crate::error::Error;
 use crate::formula::ItemId;
 
@@ -21,7 +21,7 @@ pub(crate) const EXAMPLE: &str =
 /// What makes the seed of the screening.
 const SCREENING: &str = "combos: screening";
 
-/// The `combos` of `game.yaml`, resolved.
+/// The `combos` of `project.yaml`, resolved.
 #[derive(Debug)]
 pub(crate) struct Granting {
     /// The collection that receives the items.
@@ -61,15 +61,15 @@ impl Run<'_> {
             None => snapshot.steps == 0,
         };
         let held = snapshot.state.collections[granting.into].len();
-        let capacity = self.game.capacities[granting.into];
+        let capacity = self.model.capacities[granting.into];
         there && capacity.is_none_or(|capacity| held + room <= capacity as usize)
     }
 
     /// Adds new copies of `items` to a collection, without any event.
     pub(crate) fn give(&mut self, into: usize, items: &[ItemId]) {
-        let game = self.game;
+        let model = self.model;
         for &item in items {
-            let counters = &game.new_counters[item.0];
+            let counters = &model.new_counters[item.0];
             self.snapshot.state.push(into, item, counters);
         }
     }
@@ -88,14 +88,14 @@ pub(crate) struct Grants<'g> {
 
 impl<'g> Grants<'g> {
     pub fn new(
-        game: &'g Game,
+        model: &'g Model,
         granting: &'g Granting,
         policy: Option<PolicyId>,
         seed: u64,
     ) -> Self {
-        let mut trial = game.start(policy, seed, 0);
+        let mut trial = model.start(policy, seed, 0);
         trial.keep_apart();
-        let mut kept = game.start(policy, seed, 0);
+        let mut kept = model.start(policy, seed, 0);
         kept.keep_apart();
         Self {
             granting,

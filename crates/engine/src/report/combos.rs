@@ -13,7 +13,7 @@ use super::{Lent, Mean, Measure};
 use crate::error::Error;
 use crate::formula::ItemId;
 use crate::runtime::{
-    EXAMPLE, Game, Granting, Grants, Halt, Observer, Plan, PolicyId, Run, screening_seed,
+    EXAMPLE, Granting, Grants, Halt, Model, Observer, Plan, PolicyId, Run, screening_seed,
 };
 
 /// About as many runs as a thread plays before its results are put away, the
@@ -31,7 +31,7 @@ pub struct ComboSettings {
     pub screen: NonZeroU64,
     /// How many pairs are measured and reported.
     pub top: NonZeroU64,
-    /// What is compared, in place of the `measure` of `game.yaml`.
+    /// What is compared, in place of the `measure` of `project.yaml`.
     pub measure: Option<String>,
 }
 
@@ -169,7 +169,7 @@ impl fmt::Display for CombosError {
         match self {
             Self::NoBlock => write!(
                 f,
-                "the project has no `combos` block; add one to game.yaml, such as:\n{EXAMPLE}"
+                "the project has no `combos` block; add one to project.yaml, such as:\n{EXAMPLE}"
             ),
             Self::Measure { asked, known } => write!(
                 f,
@@ -313,7 +313,7 @@ struct Worker<'g> {
 
 /// What every stage shares.
 struct Trial<'g> {
-    game: &'g Game,
+    model: &'g Model,
     granting: &'g Granting,
     source: Source<'g>,
     policy: Option<PolicyId>,
@@ -345,12 +345,12 @@ impl<'g> Trial<'g> {
             threads: self.threads,
         };
         let arms = stage.arms();
-        let mut single = vec![None; self.game.item_count()];
+        let mut single = vec![None; self.model.item_count()];
         for (position, item) in stage.singles.iter().enumerate() {
             single[item.0] = Some(position);
         }
         let worker = || Worker {
-            grants: Grants::new(self.game, self.granting, self.policy, seed),
+            grants: Grants::new(self.model, self.granting, self.policy, seed),
             values: Vec::with_capacity(arms + 16),
             has: vec![false; stage.singles.len()],
             held: vec![false; stage.pairs.len()],
@@ -380,7 +380,7 @@ impl<'g> Trial<'g> {
             }
             if reached {
                 values.clear();
-                values.push(self.source.value(self.game, run));
+                values.push(self.source.value(self.model, run));
                 for arm in 1..arms {
                     if observer.stopped() {
                         return Err(Halt::Stopped);
@@ -389,14 +389,14 @@ impl<'g> Trial<'g> {
                     let items = &items[..count];
                     let end = grants.given(items);
                     let end = end.map_err(|error| Halt::Failed((items.to_vec(), error)))?;
-                    values.push(self.source.value(self.game, end));
+                    values.push(self.source.value(self.model, end));
                 }
                 tally.add(stage, values);
             }
             observer.progress(planned);
             Ok(())
         };
-        self.game.simulate_in_chunks(
+        self.model.simulate_in_chunks(
             &plan,
             (CHUNK / arms as u64).max(1),
             || Tally::new(stage),
@@ -434,7 +434,7 @@ fn planned(items: u64, top: u64) -> (u64, u64) {
     (screening, 1 + items.min(kept.saturating_mul(2)) + kept)
 }
 
-impl Game {
+impl Model {
     /// What `combos` compares unless told otherwise, and all that it can, if
     /// the project has a `combos` block.
     pub fn combo_measures(&self) -> Option<(&str, Vec<String>)> {
@@ -465,7 +465,7 @@ impl Game {
     /// stand out, with the `players` of `plan` as runs. Its policy is not used,
     /// and nor is its campaign: each run is a new player's first.
     ///
-    /// The observer is told of every run played, up to [`Game::combos_work`]
+    /// The observer is told of every run played, up to [`Model::combos_work`]
     /// for each policy, and can stop between any of them.
     pub fn combos_report(
         &self,
@@ -496,7 +496,7 @@ impl Game {
         let mut reports = Vec::with_capacity(policies.len());
         for &policy in policies {
             let trial = Trial {
-                game: self,
+                model: self,
                 granting,
                 source,
                 policy,

@@ -5,35 +5,35 @@ use std::num::{NonZeroU64, NonZeroUsize};
 
 use super::ComboSettings;
 use crate::formula::ItemId;
-use crate::runtime::{Game, Plan, PolicyId};
+use crate::runtime::{Model, Plan, PolicyId};
 use crate::{Registry, load};
 
-fn tower() -> Game {
+fn tower() -> Model {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/tower");
     let registry = Registry::default();
     let loaded = load(&registry, |file| {
         std::fs::read_to_string(format!("{root}/{file}")).map_err(|e| e.to_string())
     });
-    Game::new(&loaded.into_project().unwrap(), &registry).unwrap()
+    Model::new(&loaded.into_project().unwrap(), &registry).unwrap()
 }
 
 /// The exact chance of winning a run that is given these items.
-fn exact(game: &Game, policy: Option<PolicyId>, items: &[usize]) -> f64 {
-    let into = game.combos.as_ref().unwrap().into;
-    let mut run = game.start(policy, 0, 0);
+fn exact(model: &Model, policy: Option<PolicyId>, items: &[usize]) -> f64 {
+    let into = model.combos.as_ref().unwrap().into;
+    let mut run = model.start(policy, 0, 0);
     let items: Vec<ItemId> = items.iter().map(|&item| ItemId(item)).collect();
     run.give(into, &items);
-    let solution = game.solve(run.into_snapshot(), 20_000_000).unwrap();
+    let solution = model.solve(run.into_snapshot(), 20_000_000).unwrap();
     assert_eq!(solution.unfinished, 0.0);
-    solution.chance(|end| game.outcome(end.node) == Some("win"))
+    solution.chance(|end| model.outcome(end.node) == Some("win"))
 }
 
 /// The standard policies only: the random one has too many states to solve
 /// in the time of a test.
 #[test]
 fn tower_combos_are_what_the_exact_solver_says() {
-    let game = tower();
-    let policies = ["big_spender", "combo_seeker"].map(|name| game.policy(name));
+    let model = tower();
+    let policies = ["big_spender", "combo_seeker"].map(|name| model.policy(name));
     let plan = Plan {
         policy: None,
         seed: 3,
@@ -46,7 +46,7 @@ fn tower_combos_are_what_the_exact_solver_says() {
         top: NonZeroU64::new(10).unwrap(),
         measure: None,
     };
-    let report = game.combos_report(&plan, &policies, &settings, |_| {});
+    let report = model.combos_report(&plan, &policies, &settings, |_| {});
     let report = report.unwrap();
     assert_eq!((report.screen, report.tried), (0, 10));
     // The normal quantile for 10 intervals at once.
@@ -60,11 +60,11 @@ fn tower_combos_are_what_the_exact_solver_says() {
         );
     };
     for (&policy, found) in policies.iter().zip(&report.policies) {
-        let neither = exact(&game, policy, &[]);
+        let neither = exact(&model, policy, &[]);
         let normal = found.normal.as_ref().unwrap();
         let error = (neither * (1.0 - neither) / 10_000.0).sqrt();
         assert!((normal.mean - neither).abs() <= 4.0 * error);
-        let single: Vec<f64> = (0..5).map(|a| exact(&game, policy, &[a])).collect();
+        let single: Vec<f64> = (0..5).map(|a| exact(&model, policy, &[a])).collect();
         assert_eq!(found.pairs.len(), 10);
         for pair in &found.pairs {
             let [a, b] = pair.items.each_ref().map(|name| {
@@ -72,7 +72,7 @@ fn tower_combos_are_what_the_exact_solver_says() {
                 item.unwrap()
             });
             assert!(a < b);
-            let both = exact(&game, policy, &[a, b]);
+            let both = exact(&model, policy, &[a, b]);
             let combo = both - single[a] - single[b] + neither;
             let what = format!("{:?} {:?}", found.policy, pair.items);
             println!(

@@ -31,7 +31,7 @@ examples/         tower, coinflip, shop, target, dice, balatro (the last two inc
 projects/         gitignored; optional home for private projects
 ```
 
-A project is any folder containing `game.yaml`, so private projects can live
+A project is any folder containing `project.yaml`, so private projects can live
 outside this repo: `mcb run ../my-game`.
 
 **Frontend:** a plain single-page app. In development, Vite serves it and proxies
@@ -320,7 +320,7 @@ memory only. Comparing before and after an edit remains in milestone 4.
 ### Signals
 
 The engine cannot know which metric means "how far you got", so the project says. An optional
-`signals` block in `game.yaml` names an outcome and metrics that already exist:
+`signals` block in `project.yaml` names an outcome and metrics that already exist:
 
 ```yaml
 signals:
@@ -378,7 +378,7 @@ beyond the two separate effects.
 
 - **What is measured:** win rate or the mean of any `run_end` metric. Balatro needs
   `blinds_beaten`, because almost no run wins.
-- **Where:** a `combos` block in `game.yaml` gives the collection that receives the items,
+- **Where:** a `combos` block in `project.yaml` gives the collection that receives the items,
   a tag to limit which are tried, and optionally the node at which they are granted. The
   default is the start of the run. If the collection may lack room, all four runs are left out
   or none is, or the comparison would not be fair.

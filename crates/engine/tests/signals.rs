@@ -1,4 +1,4 @@
-//! The signals of `game.yaml`: how they are read, and what reports say of them.
+//! The signals of `project.yaml`: how they are read, and what reports say of them.
 
 mod common;
 
@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::num::NonZeroU64;
 
 use mcbuilder_engine::report::{Gap, PolicySignals, Report, WallRow};
-use mcbuilder_engine::runtime::{Game, Plan, PolicyId};
+use mcbuilder_engine::runtime::{Model, Plan, PolicyId};
 use mcbuilder_engine::{Loaded, Registry, load};
 
 use crate::common::{Tower, build, coinflip, plan};
@@ -35,7 +35,7 @@ impl Default for Project<'_> {
 
 impl Project<'_> {
     fn load(&self) -> Loaded {
-        let game = format!(
+        let main = format!(
             "version: 1\nstart: main\n{}include: {{ state: state.yaml, graphs: main.yaml, \
              policies: policies.yaml, metrics: metrics.yaml }}\n",
             self.signals
@@ -46,7 +46,7 @@ impl Project<'_> {
         );
         load(&Registry::default(), |file| {
             Ok(match file {
-                "game.yaml" => game.clone(),
+                "project.yaml" => main.clone(),
                 "state.yaml" => state.clone(),
                 "policies.yaml" => self.policies.to_string(),
                 "metrics.yaml" => self.metrics.to_string(),
@@ -55,7 +55,7 @@ impl Project<'_> {
         })
     }
 
-    fn build(&self) -> Game {
+    fn build(&self) -> Model {
         build(&self.load().into_project().unwrap())
     }
 }
@@ -68,13 +68,13 @@ fn campaigns(seed: u64, players: u64, campaign: u64, threads: usize) -> Plan {
 }
 
 /// A report of every policy.
-fn report(game: &Game, plan: &Plan) -> Report {
+fn report(model: &Model, plan: &Plan) -> Report {
     let mut policies: Vec<Option<PolicyId>> =
-        game.policies().map(|name| game.policy(name)).collect();
+        model.policies().map(|name| model.policy(name)).collect();
     if policies.is_empty() {
         policies.push(None);
     }
-    game.report_policies(plan, &policies, |_| {}).unwrap()
+    model.report_policies(plan, &policies, |_| {}).unwrap()
 }
 
 fn signals(report: &Report, policy: usize) -> &PolicySignals {
@@ -120,7 +120,7 @@ fn choosers(count: usize) -> String {
 
 /// A player's run `k`, from 1, is the `k`th step of the script of the policy,
 /// the same for every player. With two scripts there are two policies.
-fn scripted(scripts: &[&[Step]]) -> Game {
+fn scripted(scripts: &[&[Step]]) -> Model {
     let mut nodes = String::from("  a: { type: effect, do: [{ add: k, by: 1 }], next: pick }\n");
     nodes += &choice(scripts.len());
     let mut outcomes: Vec<&str> = vec!["win"];
@@ -164,7 +164,7 @@ fn scripted(scripts: &[&[Step]]) -> Game {
 
 #[test]
 fn mistakes_in_signals_name_the_file_line_and_field() {
-    let edit = |from: &str, to: &str| Tower::new().edit("game.yaml", from, to);
+    let edit = |from: &str, to: &str| Tower::new().edit("project.yaml", from, to);
     for (from, to, line, path, what) in [
         (
             "win: win",
@@ -238,7 +238,7 @@ fn mistakes_in_signals_name_the_file_line_and_field() {
         ),
         ("win: win", "win: 3   ", 15, "win", "expected text"),
     ] {
-        let place = format!("game.yaml: signals.{path}: ");
+        let place = format!("project.yaml: signals.{path}: ");
         let errors = edit(from, to).errors();
         assert_eq!(errors.len(), 1, "{to}: {errors:#?}");
         assert!(errors[0].starts_with(&place), "{errors:?}");
@@ -249,7 +249,7 @@ fn mistakes_in_signals_name_the_file_line_and_field() {
     for value in ["\"gold > 0\"", "true"] {
         Tower::new()
             .edit(metrics, "value: \"floor\"", &format!("value: {value}"))
-            .fails(&[("game.yaml: signals.progress: ", "a number is needed")]);
+            .fails(&[("project.yaml: signals.progress: ", "a number is needed")]);
     }
     // A formula that is wrong is reported once, at the metric.
     Tower::new()
@@ -309,8 +309,8 @@ const LOSSES: [Step; 4] = [
 
 #[test]
 fn losses_are_all_runs_not_won_and_near_ones_are_within_near() {
-    let game = scripted(&[&LOSSES]);
-    let report = report(&game, &campaigns(1, 3, 4, 2));
+    let model = scripted(&[&LOSSES]);
+    let report = report(&model, &campaigns(1, 3, 4, 2));
     let losses = signals(&report, 0).losses.as_ref().unwrap();
     // Margins -1, -5 and -3 for each of 3 players; -1 and -3 are near.
     let margin = &losses.margin;
@@ -329,7 +329,7 @@ fn losses_are_all_runs_not_won_and_near_ones_are_within_near() {
     close(near.high, high);
 
     // One run each: only the crash.
-    let one = self::report(&game, &campaigns(1, 5, 1, 1));
+    let one = self::report(&model, &campaigns(1, 5, 1, 1));
     let near = signals(&one, 0)
         .losses
         .as_ref()
@@ -343,8 +343,8 @@ fn losses_are_all_runs_not_won_and_near_ones_are_within_near() {
 
 #[test]
 fn without_a_loss_there_is_no_near_share() {
-    let game = scripted(&[&[("win", 1.0, 1.0), ("win", 1.0, 1.0)]]);
-    let report = report(&game, &campaigns(1, 3, 2, 1));
+    let model = scripted(&[&[("win", 1.0, 1.0), ("win", 1.0, 1.0)]]);
+    let report = report(&model, &campaigns(1, 3, 2, 1));
     let losses = signals(&report, 0).losses.as_ref().unwrap();
     assert_eq!((losses.margin.count, losses.margin.mean), (0, None));
     assert_eq!(losses.near, None);
@@ -380,7 +380,7 @@ fn row(found: &WallRow, value: f64, reached: u64, stopped: u64, runs: u64, playe
 
 #[test]
 fn the_wall_counts_the_runs_that_reached_each_value() {
-    let game = scripted(&[
+    let model = scripted(&[
         &[("loss", -2.5, -1.0), ("win", 0.0, 1.0), ("loss", 0.0, -1.0)],
         // 7 is only here, and a run that won there.
         &[
@@ -389,7 +389,7 @@ fn the_wall_counts_the_runs_that_reached_each_value() {
             ("win", 7.0, 1.0),
         ],
     ]);
-    let report = report(&game, &campaigns(1, 2, 3, 2));
+    let report = report(&model, &campaigns(1, 2, 3, 2));
     let first = signals(&report, 0).wall.as_ref().unwrap();
     assert_eq!(first.len(), 3);
     row(&first[0], -2.5, 6, 2, 6, 2.0);
@@ -403,7 +403,7 @@ fn the_wall_counts_the_runs_that_reached_each_value() {
 
 /// Each run `k` of a player, from 1, wins with a `progress` of `k` and the
 /// offset of the policy.
-fn climbing(offsets: &[u32]) -> Game {
+fn climbing(offsets: &[u32]) -> Model {
     let mut nodes = String::from("  a: { type: effect, do: [{ add: k, by: 1 }], next: pick }\n");
     nodes += &choice(offsets.len());
     for (i, offset) in offsets.iter().enumerate() {
@@ -437,7 +437,7 @@ fn there_is_no_wall_with_more_than_50_values() {
 }
 
 /// Players who differ, so that the runs of one are alike.
-fn varied() -> Game {
+fn varied() -> Model {
     Project {
         state: "  skill: { type: number, start: 0, lasts: campaign }\n",
         nodes: "  a: { type: check, cases: [{ if: \"skill == 0\", next: born }], else: go }
@@ -463,28 +463,29 @@ fn varied() -> Game {
 }
 
 /// What every run of a plan gave, by player: whether won, progress, margin.
-fn runs(game: &Game, plan: &Plan) -> Vec<Vec<(bool, f64, f64)>> {
+fn runs(model: &Model, plan: &Plan) -> Vec<Vec<(bool, f64, f64)>> {
     let campaign = plan.campaign.get();
-    let names: Vec<&str> = game.metrics().collect();
+    let names: Vec<&str> = model.metrics().collect();
     let at = |name| names.iter().position(|n| *n == name).unwrap();
     let (p, m) = (at("p"), at("m"));
-    game.simulate(
-        plan,
-        BTreeMap::new,
-        |all: &mut BTreeMap<u64, (bool, f64, f64)>, run| {
-            let value = |i| run.records().iter().find(|r| r.metric == i).unwrap().value;
-            let won = game.outcome(run.snapshot().end().unwrap()) == Some("win");
-            all.insert(run.snapshot().run(), (won, value(p), value(m)));
-        },
-        |all, part| all.extend(part),
-        |_| {},
-    )
-    .unwrap()
-    .into_values()
-    .collect::<Vec<_>>()
-    .chunks(campaign as usize)
-    .map(<[_]>::to_vec)
-    .collect()
+    model
+        .simulate(
+            plan,
+            BTreeMap::new,
+            |all: &mut BTreeMap<u64, (bool, f64, f64)>, run| {
+                let value = |i| run.records().iter().find(|r| r.metric == i).unwrap().value;
+                let won = model.outcome(run.snapshot().end().unwrap()) == Some("win");
+                all.insert(run.snapshot().run(), (won, value(p), value(m)));
+            },
+            |all, part| all.extend(part),
+            |_| {},
+        )
+        .unwrap()
+        .into_values()
+        .collect::<Vec<_>>()
+        .chunks(campaign as usize)
+        .map(<[_]>::to_vec)
+        .collect()
 }
 
 /// A share that is a ratio over players, and its interval, from what each
@@ -517,7 +518,7 @@ fn ratio(each: &[(u64, u64)], campaign: u64) -> (f64, f64, f64) {
 
 #[test]
 fn shares_that_are_ratios_match_a_direct_calculation() {
-    let game = varied();
+    let model = varied();
     let mut narrower = 0;
     for (seed, players, campaign) in [
         (1, 2, 5),
@@ -528,8 +529,8 @@ fn shares_that_are_ratios_match_a_direct_calculation() {
         (6, 3000, 7),
     ] {
         let plan = campaigns(seed, players, campaign, 3);
-        let found = report(&game, &plan);
-        let each = runs(&game, &plan);
+        let found = report(&model, &plan);
+        let each = runs(&model, &plan);
         let check = |low: f64, high: f64, share: f64, direct: (f64, f64, f64)| {
             close(share, direct.0);
             close(low, direct.1);
@@ -573,9 +574,9 @@ fn shares_that_are_ratios_match_a_direct_calculation() {
 
 #[test]
 fn any_number_of_threads_gives_the_same() {
-    let game = build(&Tower::new().load().into_project().unwrap());
-    let one = report(&game, &campaigns(3, 700, 20, 1));
-    let many = report(&game, &campaigns(3, 700, 20, 8));
+    let model = build(&Tower::new().load().into_project().unwrap());
+    let one = report(&model, &campaigns(3, 700, 20, 1));
+    let many = report(&model, &campaigns(3, 700, 20, 8));
     assert_eq!(one, many);
     assert_eq!(one.gaps.len(), 3);
     let pairs: Vec<(&str, &str)> = one
@@ -596,16 +597,16 @@ fn any_number_of_threads_gives_the_same() {
 /// The `random` policy takes millions of states to solve, so is left out.
 #[test]
 fn tower_agrees_with_its_exact_chances() {
-    let game = build(&Tower::new().load().into_project().unwrap());
+    let model = build(&Tower::new().load().into_project().unwrap());
     let runs = 200_000;
     let names = ["big_spender", "combo_seeker"];
-    let policies = names.map(|name| game.policy(name));
-    let found = game.report_policies(&plan(None, 11, runs, 8), &policies, |_| {});
+    let policies = names.map(|name| model.policy(name));
+    let found = model.report_policies(&plan(None, 11, runs, 8), &policies, |_| {});
     let found = found.unwrap();
     let mut wins = Vec::new();
     let mut floors = Vec::new();
     for (index, name) in names.into_iter().enumerate() {
-        let exact = game.report_exact(game.policy(name), 1_000_000, |_| {});
+        let exact = model.report_exact(model.policy(name), 1_000_000, |_| {});
         let exact = exact.unwrap().policies.remove(0);
         let metric = |name: &str| exact.metrics.iter().find(|m| m.metric == name).unwrap();
         let outcome = |name: &str| {
@@ -710,7 +711,7 @@ fn tower_agrees_with_its_exact_chances() {
 }
 
 /// Every run wins with a chance of 0.3.
-fn coin() -> Game {
+fn coin() -> Model {
     Project {
         nodes: "  a:
     type: chance
@@ -729,7 +730,7 @@ fn coin() -> Game {
 
 #[test]
 fn waits_of_a_coin_are_geometric_however_short_the_campaigns() {
-    let game = coin();
+    let model = coin();
     // The share of waits no longer than t is 1 - 0.7^t: 0.3, 0.51, 0.657,
     // 0.76, ..., 0.942 at 8 and 0.96 at 9.
     let expected = [
@@ -741,7 +742,7 @@ fn waits_of_a_coin_are_geometric_however_short_the_campaigns() {
     ];
     for (campaign, expected) in expected {
         let players = 600_000 / campaign;
-        let report = report(&game, &campaigns(1, players, campaign, 8));
+        let report = report(&model, &campaigns(1, players, campaign, 8));
         let waits = signals(&report, 0).waits.as_ref().unwrap();
         let q = waits.quantiles;
         let found = [q.p5, q.p25, q.p50, q.p75, q.p95];
@@ -761,13 +762,13 @@ fn waits_of_a_coin_are_geometric_however_short_the_campaigns() {
         assert!((waits.cut_off as f64 / cut - 1.0).abs() < 0.02, "{waits:?}");
     }
     // Without campaigns there is nothing to wait for.
-    let report = report(&game, &campaigns(1, 100, 1, 1));
+    let report = report(&model, &campaigns(1, 100, 1, 1));
     assert_eq!(signals(&report, 0).waits, None);
 }
 
 #[test]
 fn leaving_out_the_waits_cut_off_would_make_them_look_short() {
-    let game = Project {
+    let model = Project {
         nodes: "  a:
     type: chance
     outcomes:
@@ -783,7 +784,7 @@ fn leaving_out_the_waits_cut_off_would_make_them_look_short() {
     .build();
     let plan = campaigns(1, 40_000, 5, 8);
     let mut ended = Vec::new();
-    for player in runs(&game, &plan) {
+    for player in runs(&model, &plan) {
         let wins: Vec<usize> = (0..player.len()).filter(|&i| player[i].0).collect();
         ended.extend(wins.windows(2).map(|w| w[1] - w[0]));
     }
@@ -792,14 +793,14 @@ fn leaving_out_the_waits_cut_off_would_make_them_look_short() {
     // 4 are as 4, 3 x 0.7, 2 x 0.49 and 0.343.
     let at = |percent: usize| ended[(ended.len() * percent).div_ceil(100) - 1];
     assert_eq!([at(5), at(25), at(50), at(75), at(95)], [1, 1, 1, 2, 3]);
-    let report = report(&game, &plan);
+    let report = report(&model, &plan);
     let q = signals(&report, 0).waits.as_ref().unwrap().quantiles;
     assert_eq!([q.p50, q.p75, q.p95], [Some(2), Some(4), None]);
 }
 
 /// Two policies: the second wins less and stops sooner. A player is good or
 /// bad, either for the whole campaign or anew in each run.
-fn skilled(alike: bool, hopeless: bool) -> Game {
+fn skilled(alike: bool, hopeless: bool) -> Model {
     let redraw = if alike { "skill == 0" } else { "skill >= 0" };
     let weights = |good: [u32; 3], bad: [u32; 3]| -> String {
         ["won", "close", "far"]
@@ -859,10 +860,10 @@ two: { type: weighted, scores: { main.pick: { one: \"0\", two: \"1\" } } }
 fn intervals_hold_the_truth_about_19_times_in_20() {
     let seeds = 400;
     for alike in [true, false] {
-        let game = skilled(alike, false);
+        let model = skilled(alike, false);
         let mut covered = [0u32; 6];
         for seed in 0..seeds {
-            let report = report(&game, &campaigns(seed, 60, 8, 2));
+            let report = report(&model, &campaigns(seed, 60, 8, 2));
             let holds = |low: f64, high: f64, truth: f64| u32::from(low <= truth && truth <= high);
             let near = |p: usize| signals(&report, p).losses.as_ref().unwrap().near.clone();
             // Close and far losses are 0.3 and 0.4 of runs under the first
@@ -895,8 +896,8 @@ fn intervals_hold_the_truth_about_19_times_in_20() {
 
 #[test]
 fn a_gap_between_policies_that_never_win_is_not_empty() {
-    let game = skilled(true, true);
-    let report = report(&game, &campaigns(1, 60, 8, 2));
+    let model = skilled(true, true);
+    let report = report(&model, &campaigns(1, 60, 8, 2));
     let win = report.gaps[0].win.as_ref().unwrap();
     assert_eq!(win.difference, 0.0);
     assert!(win.low.unwrap() < 0.0 && win.high.unwrap() > 0.0, "{win:?}");
@@ -958,11 +959,11 @@ fn gaps(report: &Report) -> [(f64, f64, f64); 2] {
 }
 
 /// What a plan's runs gave under one policy.
-fn under(game: &Game, policy: &str, plan: &Plan) -> Vec<Vec<(bool, f64, f64)>> {
+fn under(model: &Model, policy: &str, plan: &Plan) -> Vec<Vec<(bool, f64, f64)>> {
     runs(
-        game,
+        model,
         &Plan {
-            policy: game.policy(policy),
+            policy: model.policy(policy),
             ..*plan
         },
     )
@@ -970,17 +971,17 @@ fn under(game: &Game, policy: &str, plan: &Plan) -> Vec<Vec<(bool, f64, f64)>> {
 
 #[test]
 fn gaps_match_a_direct_calculation() {
-    let game = skilled(true, false);
+    let model = skilled(true, false);
     for plan in [campaigns(1, 500, 6, 3), campaigns(2, 3000, 1, 2)] {
-        let found = gaps(&report(&game, &plan));
-        let direct = direct_gaps(&under(&game, "one", &plan), &under(&game, "two", &plan));
+        let found = gaps(&report(&model, &plan));
+        let direct = direct_gaps(&under(&model, "one", &plan), &under(&model, "two", &plan));
         for (found, direct) in found.iter().zip(direct) {
             close(found.0, direct.0);
             close(found.1, direct.1);
             close(found.2, direct.2);
         }
     }
-    let one = report(&game, &campaigns(1, 1, 6, 1));
+    let one = report(&model, &campaigns(1, 1, 6, 1));
     let progress = one.gaps[0].progress.as_ref().unwrap();
     assert_eq!((progress.low, progress.high), (None, None));
     assert!(one.gaps[0].win.as_ref().unwrap().low.is_some());
@@ -988,11 +989,11 @@ fn gaps_match_a_direct_calculation() {
 
 #[test]
 fn many_players_are_compared_in_groups_to_much_the_same_effect() {
-    let game = skilled(false, false);
+    let model = skilled(false, false);
     // Over 65,536, so players are taken two at a time.
     let plan = campaigns(1, 70_000, 2, 8);
-    let found = gaps(&report(&game, &plan));
-    let direct = direct_gaps(&under(&game, "one", &plan), &under(&game, "two", &plan));
+    let found = gaps(&report(&model, &plan));
+    let direct = direct_gaps(&under(&model, "one", &plan), &under(&model, "two", &plan));
     for (found, direct) in found.iter().zip(direct) {
         close(found.0, direct.0);
         let (width, expected) = (found.2 - found.1, direct.2 - direct.1);
@@ -1012,9 +1013,15 @@ fn a_project_without_signals_reports_none_and_the_rest_as_before() {
 
     let tower = Tower::new();
     let with = build(&tower.load().into_project().unwrap());
-    let text = &tower.0["game.yaml"];
+    let text = &tower.0["project.yaml"];
     let text = text[..text.find("signals:").unwrap()].to_string();
-    let without = build(&tower.set("game.yaml", &text).load().into_project().unwrap());
+    let without = build(
+        &tower
+            .set("project.yaml", &text)
+            .load()
+            .into_project()
+            .unwrap(),
+    );
     let plan = campaigns(1, 100, 5, 2);
     let mut found = self::report(&with, &plan);
     found.signals = None;

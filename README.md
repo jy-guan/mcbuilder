@@ -17,7 +17,7 @@ See [the plan](docs/PLAN.md) for the design and milestones.
 
 ## Projects
 
-A project is a folder with a `game.yaml`; [the format](docs/FORMAT.md) describes it.
+A project is a folder with a `project.yaml`; [the format](docs/FORMAT.md) describes it.
 
 | Example | Shows |
 |---|---|

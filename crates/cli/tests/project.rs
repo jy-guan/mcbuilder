@@ -106,7 +106,21 @@ fn a_missing_project_fails() {
     let project = Project::new("missing");
     let output = mcb("validate", &project.0.join("nowhere"));
     assert_eq!(output.status.code(), Some(1));
-    assert!(text(&output.stderr).starts_with("game.yaml: cannot read the file: "));
+    assert!(text(&output.stderr).starts_with("project.yaml: cannot read the file: "));
+}
+
+#[test]
+fn a_project_with_the_old_main_file_says_to_rename_it() {
+    let project = Project::new("old_name");
+    fs::rename(project.0.join("project.yaml"), project.0.join("game.yaml")).unwrap();
+    let output = project.mcb("validate");
+
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        text(&output.stderr),
+        "game.yaml: the main file is now called project.yaml: rename game.yaml to project.yaml\n\
+         1 error\n"
+    );
 }
 
 #[test]
@@ -117,7 +131,7 @@ fn schema_works_despite_validation_errors() {
 
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
     assert!(text(&output.stderr).contains("1 error;"));
-    assert!(project.0.join(".mcb/schema/game.schema.json").is_file());
+    assert!(project.0.join(".mcb/schema/project.schema.json").is_file());
 }
 
 #[test]
@@ -157,7 +171,7 @@ fn removed_graphs_lose_their_schemas_and_output_is_stable() {
         project.read(".mcb/schema/graph/graphs/climb.yaml.schema.json")
     );
 
-    project.edit("game.yaml", ", graphs/shop.yaml", "");
+    project.edit("project.yaml", ", graphs/shop.yaml", "");
     assert!(project.mcb("schema").status.success());
     assert!(
         !project
@@ -174,7 +188,7 @@ const SETTINGS: &str = ".vscode/settings.json";
 fn validate_refreshes_existing_schemas_despite_errors() {
     let project = Project::new("refresh");
     assert!(project.mcb("schema").status.success());
-    project.edit("game.yaml", "fight_end]", "fight_end, new_event]");
+    project.edit("project.yaml", "fight_end]", "fight_end, new_event]");
     project.edit("graphs/climb.yaml", "next: at_top", "next: at_topp");
     let output = project.mcb("validate");
 
@@ -211,7 +225,7 @@ fn a_failed_refresh_is_a_failure() {
 /// Adds a fourth graph, which needs its own mapping.
 fn add_graph(project: &Project) {
     project.edit(
-        "game.yaml",
+        "project.yaml",
         "graphs/shop.yaml]",
         "graphs/shop.yaml, graphs/rest.yaml]",
     );

@@ -22,9 +22,10 @@ use super::signals::{Difference, newcombe};
 use super::stats::{Clusters, Moments, normal, wilson};
 use super::{EndShare, Layout, Lent, OutcomeShare, PolicyError, ReportError};
 use crate::formula::{ItemId, State};
-use crate::model::Scalar;
+use crate::project::Scalar;
 use crate::runtime::{
-    Failure, Game, Observer, Plan, PolicyId, Rules, SimulateError, Snapshot, StepKey, Value, Walker,
+    Failure, Model, Observer, Plan, PolicyId, Rules, SimulateError, Snapshot, StepKey, Value,
+    Walker,
 };
 
 /// About as many runs as a thread takes at once when replaying.
@@ -357,12 +358,12 @@ pub struct OtherPolicy {
 pub enum TreeError {
     /// As for a report of the same runs.
     Run(Box<PolicyError>),
-    /// A graph to unfold that the game does not have, and those it has.
+    /// A graph to unfold that the model does not have, and those it has.
     UnknownGraph {
         graph: String,
         known: Vec<String>,
     },
-    /// A step of a path names a node that the game does not have.
+    /// A step of a path names a node that the model does not have.
     UnknownNode(TreeStep),
     /// No run takes the path. This is the longest beginning of it that any
     /// does.
@@ -491,7 +492,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// The tree of the runs of some policies.
 pub struct Tree {
-    game: Arc<Game>,
+    model: Arc<Model>,
     settings: TreeSettings,
     rules: Arc<Rules>,
     layout: Layout,
@@ -506,8 +507,8 @@ const _: () = {
     shared::<Tree>();
 };
 
-impl Game {
-    /// Whether [`Game::tree`] would refuse these settings before playing a run.
+impl Model {
+    /// Whether [`Model::tree`] would refuse these settings before playing a run.
     pub fn check_tree(&self, runs: NonZeroU64, unfold: &[String]) -> Result<(), TreeError> {
         self.tree_rules(runs, unfold).map(drop)
     }
@@ -522,7 +523,7 @@ impl Game {
     }
 
     /// Plays the runs of each policy, the same ones as
-    /// [`Game::report_policies`] plays with this seed, and keeps how each ended.
+    /// [`Model::report_policies`] plays with this seed, and keeps how each ended.
     /// Nodes of the tree are then [opened](Tree::open) from them.
     pub fn tree(
         self: &Arc<Self>,
@@ -564,7 +565,7 @@ impl Game {
             })?);
         }
         Ok(Tree {
-            game: Arc::clone(self),
+            model: Arc::clone(self),
             settings,
             rules: Arc::new(rules),
             layout,
@@ -585,21 +586,21 @@ impl Game {
 impl Tree {
     /// What the tree is of.
     pub fn info(&self) -> TreeInfo {
-        let game = &self.game;
+        let model = &self.model;
         let policies = self.settings.policies.iter();
         TreeInfo {
-            project: game.name.clone(),
+            project: model.name.clone(),
             seed: self.settings.seed,
             runs: self.settings.runs.get(),
             policies: policies
-                .map(|policy| policy.map(|id| game.policy_name(id).to_string()))
+                .map(|policy| policy.map(|id| model.policy_name(id).to_string()))
                 .collect(),
             unfolded: self.settings.unfold.clone(),
-            progress: game
+            progress: model
                 .signals
                 .as_ref()
                 .and_then(|signals| signals.progress)
-                .map(|index| game.metrics[index].name.clone()),
+                .map(|index| model.metrics[index].name.clone()),
         }
     }
 
@@ -608,7 +609,7 @@ impl Tree {
     /// for every step it is taken, and can stop it.
     pub fn open(&self, path: &[TreeStep], observer: impl Observer) -> Result<Opened, TreeError> {
         let key = |step: &TreeStep| {
-            let found = self.game.step_key(&self.rules, &step.node, &step.way);
+            let found = self.model.step_key(&self.rules, &step.node, &step.way);
             found.ok_or_else(|| TreeError::UnknownNode(step.clone()))
         };
         let keys: Vec<StepKey> = path.iter().map(key).collect::<Result<_, _>>()?;
@@ -632,8 +633,8 @@ impl Tree {
     }
 
     fn step(&self, key: &StepKey) -> TreeStep {
-        let (node, way) = self.game.step_names(&self.rules, key);
-        let graph = self.game.step_graph(&self.rules, key);
+        let (node, way) = self.model.step_names(&self.rules, key);
+        let graph = self.model.step_graph(&self.rules, key);
         TreeStep { node, way, graph }
     }
 
@@ -688,7 +689,7 @@ impl Tree {
             let mut found: Vec<Option<Live>> = (0..count).map(|_| None).collect();
             self.each(&mut found, observer, |walker, place, found| {
                 let run = from.map_or(place as u64, |from| from[place].run);
-                let failed = |error| self.game.tree_failed(policy, Failure { run, error });
+                let failed = |error| self.model.tree_failed(policy, Failure { run, error });
                 match from {
                     Some(from) => walker.load(&from[place].snapshot),
                     None => walker
@@ -732,7 +733,7 @@ impl Tree {
         let stopped = AtomicBool::new(false);
         let batches = Mutex::new(items.chunks_mut(BATCH).enumerate());
         let run = || {
-            let mut walker = Walker::new(&self.game, &self.rules);
+            let mut walker = Walker::new(&self.model, &self.rules);
             loop {
                 let next = lock(&batches).next();
                 let Some((number, batch)) = next else {
@@ -789,13 +790,13 @@ impl Tree {
         loop {
             // What the first run does, which the others have to match.
             let first = runs.iter().flatten().next().expect("there are runs");
-            let mut walker = Walker::new(&self.game, &self.rules);
+            let mut walker = Walker::new(&self.model, &self.rules);
             walker.load(&first.snapshot);
             let policy = first.snapshot.policy();
             let run = first.run;
             let expected = walker
                 .advance()
-                .map_err(|error| self.game.tree_failed(policy, Failure { run, error }))?;
+                .map_err(|error| self.model.tree_failed(policy, Failure { run, error }))?;
             let Some(expected) = expected else {
                 return Ok(());
             };
@@ -840,7 +841,7 @@ impl Tree {
                 run: live.run,
                 error,
             };
-            self.game.tree_failed(live.snapshot.policy(), failure)
+            self.model.tree_failed(live.snapshot.policy(), failure)
         })?;
         match slot {
             Some(moved) => {
@@ -969,9 +970,9 @@ impl Tree {
     }
 
     fn follows(&self, held: &[Live], ends: &Ends) -> Follows {
-        let (game, layout) = (&self.game, &self.layout);
+        let (model, layout) = (&self.model, &self.layout);
         let count = held.len() as u64;
-        let width = game.end_metrics.len();
+        let width = model.end_metrics.len();
         let mut at = vec![0u64; layout.ends.len()];
         let mut outcomes = vec![0u64; layout.outcomes.len()];
         let mut metrics = vec![(Moments::default(), Clusters::default()); width];
@@ -996,7 +997,7 @@ impl Tree {
                 .map(|(index, (&node, runs))| {
                     let chance = share(runs);
                     EndShare {
-                        node: game.name(node).1.to_string(),
+                        node: model.name(node).1.to_string(),
                         outcome: layout.outcomes[layout.outcome_of[index]].clone(),
                         runs,
                         share: chance.share,
@@ -1020,12 +1021,12 @@ impl Tree {
                     }
                 })
                 .collect(),
-            metrics: game
+            metrics: model
                 .end_metrics
                 .iter()
                 .zip(metrics)
                 .map(|(&index, (moments, clusters))| {
-                    let metric = &game.metrics[index];
+                    let metric = &model.metrics[index];
                     let variance = clusters.variance(count as f64);
                     let bounds = variance.map(|variance| normal(moments.mean, variance));
                     MetricMean {
@@ -1043,11 +1044,11 @@ impl Tree {
     /// How each policy after the first differs from it at a node with these
     /// runs and numbers.
     fn gaps(&self, runs: &Runs, numbers: &[NodePolicy]) -> Vec<TreeGap> {
-        let signals = self.game.signals.as_ref();
+        let signals = self.model.signals.as_ref();
         let win = signals.and_then(|signals| Some(signals.win.as_ref()?.0));
         let progress = signals.and_then(|signals| {
             let wanted = signals.progress?;
-            let metrics = &self.game.end_metrics;
+            let metrics = &self.model.end_metrics;
             metrics.iter().position(|&metric| metric == wanted)
         });
         let Some(first) = numbers.first() else {
@@ -1103,7 +1104,7 @@ impl Tree {
     /// The mean of the metric at `at` of those recorded at `run_end` over some
     /// runs, and the variance of that estimate, which one run does not give.
     fn metric_mean(&self, held: &[Live], ends: &Ends, at: usize) -> (f64, Option<f64>) {
-        let width = self.game.end_metrics.len();
+        let width = self.model.end_metrics.len();
         let (mut moments, mut clusters) = (Moments::default(), Clusters::default());
         for live in held {
             let value = ends.metrics[live.run as usize * width + at];
@@ -1114,13 +1115,13 @@ impl Tree {
     }
 
     fn state(&self, held: &[Live]) -> StateHere {
-        let game = &self.game;
+        let model = &self.model;
         let count = held.len() as f64;
         let states = || held.iter().map(|live| live.snapshot.state());
         let first = held[0].snapshot.state();
-        let variables = game.variable_names().enumerate().map(|(index, name)| {
+        let variables = model.variable_names().enumerate().map(|(index, name)| {
             let value = |state: &State| state.variables[index];
-            let value_of = |state: &State| game.variable(state, name).expect("its own variable");
+            let value_of = |state: &State| model.variable(state, name).expect("its own variable");
             let spread = if states().all(|state| value(state) == value(first)) {
                 let value = match value_of(first) {
                     Scalar::Number(number) => Value::Number(number),
@@ -1153,7 +1154,7 @@ impl Tree {
                         }
                         counts.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.total_cmp(&b.0)));
                         let values = counts.into_iter().map(|(number, runs)| TextShare {
-                            value: game.text(number).to_string(),
+                            value: model.text(number).to_string(),
                             share: runs as f64 / count,
                         });
                         Spread::Texts {
@@ -1168,8 +1169,8 @@ impl Tree {
             }
         });
         let collections = (0..first.collections.len()).map(|index| {
-            let mut counts = vec![0u64; game.item_count()];
-            let mut seen = vec![usize::MAX; game.item_count()];
+            let mut counts = vec![0u64; model.item_count()];
+            let mut seen = vec![usize::MAX; model.item_count()];
             for (run, state) in states().enumerate() {
                 for &item in &state.collections[index] {
                     if seen[item.0] != run {
@@ -1182,27 +1183,30 @@ impl Tree {
             // Stable, so that items held alike stay in file order.
             held.sort_by_key(|&item| std::cmp::Reverse(counts[item]));
             CollectionHere {
-                collection: game.collection_name(index).to_string(),
+                collection: model.collection_name(index).to_string(),
                 items: held
                     .into_iter()
                     .map(|item| ItemShare {
-                        item: game.item(ItemId(item)).name().to_string(),
+                        item: model.item(ItemId(item)).name().to_string(),
                         share: counts[item] as f64 / count,
                     })
                     .collect(),
             }
         });
-        let statuses = game.status_names().enumerate().filter_map(|(index, name)| {
-            let holds = |state: &&State| {
-                let mut stacks = state.stacks.iter();
-                stacks.any(|stack| stack.status == index && !stack.ended)
-            };
-            let runs = states().filter(holds).count();
-            (runs > 0).then(|| StatusHere {
-                status: name.to_string(),
-                share: runs as f64 / count,
-            })
-        });
+        let statuses = model
+            .status_names()
+            .enumerate()
+            .filter_map(|(index, name)| {
+                let holds = |state: &&State| {
+                    let mut stacks = state.stacks.iter();
+                    stacks.any(|stack| stack.status == index && !stack.ended)
+                };
+                let runs = states().filter(holds).count();
+                (runs > 0).then(|| StatusHere {
+                    status: name.to_string(),
+                    share: runs as f64 / count,
+                })
+            });
         StateHere {
             variables: variables.collect(),
             collections: collections.collect(),

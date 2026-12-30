@@ -7,7 +7,7 @@ use std::num::NonZeroU64;
 
 use mcbuilder_engine::Registry;
 use mcbuilder_engine::formula::State;
-use mcbuilder_engine::runtime::{Game, Plan, Solution, What};
+use mcbuilder_engine::runtime::{Model, Plan, Solution, What};
 
 use crate::common::{Small, agrees, build, close, example, finish, held, number, plan};
 
@@ -34,14 +34,14 @@ fn small<'a>(state: &'a str, items: &'a str, nodes: &'a str) -> Small<'a> {
     }
 }
 
-fn solve(game: &Game) -> Solution {
-    let start = game.start(None, 0, 0).into_snapshot();
-    game.solve(start, 100_000).unwrap()
+fn solve(model: &Model) -> Solution {
+    let start = model.start(None, 0, 0).into_snapshot();
+    model.solve(start, 100_000).unwrap()
 }
 
-fn random(game: &Game) -> Solution {
-    let start = game.start(game.policy("random"), 0, 0).into_snapshot();
-    game.solve(start, 100_000).unwrap()
+fn random(model: &Model) -> Solution {
+    let start = model.start(model.policy("random"), 0, 0).into_snapshot();
+    model.solve(start, 100_000).unwrap()
 }
 
 const RANDOM: &str = "random: { type: random }\n";
@@ -54,18 +54,18 @@ fn scored(pick: &str) -> String {
 }
 
 /// The chance of ending with exactly these in a collection.
-fn chance(game: &Game, solution: &Solution, collection: &str, items: &[&str]) -> f64 {
-    solution.chance(|end| held(game, &end.state, collection) == items)
+fn chance(model: &Model, solution: &Solution, collection: &str, items: &[&str]) -> f64 {
+    solution.chance(|end| held(model, &end.state, collection) == items)
 }
 
 #[test]
 fn a_collection_starts_with_its_items_in_map_order() {
     let state = state("  hand: { start: { b: 2, a: 1 } }\n  other: {}\n");
-    let game = small(&state, ITEMS, "  a: { type: end }\n").build();
-    let end = finish(&game, 1, 0);
-    assert_eq!(held(&game, end.state(), "hand"), ["b", "b", "a"]);
-    assert_eq!(held(&game, end.state(), "other"), [""; 0]);
-    let trace = game.trace(None, 1, 0, NonZeroU64::MIN);
+    let model = small(&state, ITEMS, "  a: { type: end }\n").build();
+    let end = finish(&model, 1, 0);
+    assert_eq!(held(&model, end.state(), "hand"), ["b", "b", "a"]);
+    assert_eq!(held(&model, end.state(), "other"), [""; 0]);
+    let trace = model.trace(None, 1, 0, NonZeroU64::MIN);
     assert_eq!(trace.start.len(), 1);
     assert_eq!(trace.start["hand"], ["b", "b", "a"]);
     assert!(trace.steps.iter().all(|step| step.events.is_empty()));
@@ -82,7 +82,7 @@ fn a_campaign_gives_the_starting_items_to_new_players_only() {
   b: { type: end, do: [{ move: all, from: lost, to: out }] }
 ";
     let policies = scored("1");
-    let game = Small {
+    let model = Small {
         policies: &policies,
         ..small(&state, ITEMS, nodes)
     }
@@ -90,15 +90,15 @@ fn a_campaign_gives_the_starting_items_to_new_players_only() {
     let campaign = NonZeroU64::new(3).unwrap();
     let plan = Plan {
         campaign,
-        ..plan(game.policy("p"), 1, 2, 1)
+        ..plan(model.policy("p"), 1, 2, 1)
     };
-    let ends = game
+    let ends = model
         .simulate(
             &plan,
             Vec::new,
             |ends, run| {
                 let state = run.snapshot().state();
-                let held = |name| held(&game, state, name).join(" ");
+                let held = |name| held(&model, state, name).join(" ");
                 ends.push([held("kept"), held("lost"), held("out")]);
             },
             |ends, part| ends.extend(part),
@@ -107,7 +107,7 @@ fn a_campaign_gives_the_starting_items_to_new_players_only() {
         .unwrap();
     let player = [["a", "", "a b"], ["", "", "a b a b"], ["", "", "a b a b b"]];
     assert_eq!(ends, [player, player].concat());
-    let third = game.trace(game.policy("p"), 1, 2, campaign);
+    let third = model.trace(model.policy("p"), 1, 2, campaign);
     assert!(!third.start.contains_key("kept"));
     assert_eq!(third.start["lost"], ["b"]);
     assert_eq!(third.start["out"], ["a", "b", "a", "b"]);
@@ -126,18 +126,18 @@ d: { attrs: { w: 1 }, abilities: { play: { if: \"energy > 5\", do: [] } } }
     let nodes = "  a: { type: choice, pick: { from: hand, if: \"item.w > 0\" }, do: [{ use: play }], next: b, pass: b }
   b: { type: end }
 ";
-    let game = Small {
+    let model = Small {
         policies: RANDOM,
         ..small(&state, items, nodes)
     }
     .build();
-    let solution = random(&game);
+    let solution = random(&model);
     // Only `a` and passing.
     close(
-        solution.chance(|end| number(&game, &end.state, "x") == 1.0),
+        solution.chance(|end| number(&model, &end.state, "x") == 1.0),
         0.5,
     );
-    let trace = game.trace(game.policy("random"), 1, 0, NonZeroU64::MIN);
+    let trace = model.trace(model.policy("random"), 1, 0, NonZeroU64::MIN);
     let What::Choice { options, .. } = &trace.steps[0].events[0].what else {
         panic!("not a choice");
     };
@@ -153,14 +153,14 @@ fn an_ability_used_does_not_check_its_if_again() {
   b: { type: end }
 ";
     let policies = scored("1");
-    let game = Small {
+    let model = Small {
         policies: &policies,
         ..small(&state, items, nodes)
     }
     .build();
-    let mut run = game.start(game.policy("p"), 1, 0);
+    let mut run = model.start(model.policy("p"), 1, 0);
     run.finish().unwrap();
-    assert_eq!(number(&game, run.snapshot().state(), "x"), 1.0);
+    assert_eq!(number(&model, run.snapshot().state(), "x"), 1.0);
 }
 
 /// `hand` holds `a`, `b` and `a`, and `a` can use itself up.
@@ -180,18 +180,18 @@ fn copies_are_taken_from_the_first() {
   c: {{ type: end }}
 "
     );
-    let game = Small {
+    let model = Small {
         policies: RANDOM,
         ..small(&state, ITEMS, &nodes)
     }
     .build();
-    let solution = random(&game);
+    let solution = random(&model);
     // Either copy of `a` leads to the same state.
     assert_eq!(solution.ends.len(), 3);
-    close(chance(&game, &solution, "hand", &["b", "a"]), 0.5);
-    close(chance(&game, &solution, "hand", &["a", "a"]), 0.25);
-    close(chance(&game, &solution, "hand", &["a", "b", "a"]), 0.25);
-    agrees(&game, game.policy("random"), &solution);
+    close(chance(&model, &solution, "hand", &["b", "a"]), 0.5);
+    close(chance(&model, &solution, "hand", &["a", "a"]), 0.25);
+    close(chance(&model, &solution, "hand", &["a", "b", "a"]), 0.25);
+    agrees(&model, model.policy("random"), &solution);
 }
 
 #[test]
@@ -204,20 +204,20 @@ fn a_used_up_item_moves_twice() {
 "
     );
     let policies = "p: { type: weighted, scores: { main.b: { pick: \"1\", pass: \"0\" } } }\n";
-    let game = Small {
+    let model = Small {
         policies,
         ..small(&state, items, &nodes)
     }
     .build();
-    let mut run = game.start(game.policy("p"), 1, 0);
+    let mut run = model.start(model.policy("p"), 1, 0);
     run.finish().unwrap();
     let state = run.snapshot().state();
-    assert_eq!(held(&game, state, "hand"), ["b", "a"]);
+    assert_eq!(held(&model, state, "hand"), ["b", "a"]);
     // The first copy in `discard` goes on, not the one just put there.
-    assert_eq!(held(&game, state, "discard"), ["b", "a"]);
-    assert_eq!(held(&game, state, "spent"), ["a"]);
+    assert_eq!(held(&model, state, "discard"), ["b", "a"]);
+    assert_eq!(held(&model, state, "spent"), ["a"]);
 
-    let trace = game.trace(game.policy("p"), 1, 0, NonZeroU64::MIN);
+    let trace = model.trace(model.policy("p"), 1, 0, NonZeroU64::MIN);
     let used: Vec<(u32, &What)> = trace.steps[1]
         .events
         .iter()
@@ -240,14 +240,14 @@ fn moving_an_item_to_its_own_collection_puts_it_at_the_end() {
   b: { type: end }
 ";
     let policies = scored("2 - item.w");
-    let game = Small {
+    let model = Small {
         policies: &policies,
         ..small(&state, ITEMS, nodes)
     }
     .build();
-    let mut run = game.start(game.policy("p"), 1, 0);
+    let mut run = model.start(model.policy("p"), 1, 0);
     run.finish().unwrap();
-    assert_eq!(held(&game, run.snapshot().state(), "hand"), ["b", "a"]);
+    assert_eq!(held(&model, run.snapshot().state(), "hand"), ["b", "a"]);
 }
 
 #[test]
@@ -265,29 +265,29 @@ fn every_kind_of_node_can_move_everything() {
     );
     let policies =
         "p: { type: weighted, scores: { main.c: { only: 1 }, main.d: { pick: 1, pass: 0 } } }\n";
-    let game = Small {
+    let model = Small {
         policies,
         ..small(&state, ITEMS, &nodes)
     }
     .build();
-    let mut run = game.start(game.policy("p"), 1, 0);
+    let mut run = model.start(model.policy("p"), 1, 0);
     run.finish().unwrap();
     let state = run.snapshot().state();
-    assert_eq!(held(&game, state, "one"), [""; 0]);
+    assert_eq!(held(&model, state, "one"), [""; 0]);
     // Order is kept: `c a b`, then `c a b` back and forth.
-    assert_eq!(held(&game, state, "two"), ["c", "a", "b"]);
+    assert_eq!(held(&model, state, "two"), ["c", "a", "b"]);
 }
 
-/// The error of the first run of `game` under policy `p`.
+/// The error of the first run of `model` under policy `p`.
 #[track_caller]
-fn stops(game: &Game, expected: &[&str]) {
-    let mut run = game.start(game.policy("p"), 1, 0);
+fn stops(model: &Model, expected: &[&str]) {
+    let mut run = model.start(model.policy("p"), 1, 0);
     let error = run.finish().unwrap_err().to_string();
     for part in expected {
         assert!(error.contains(part), "{error}");
     }
-    let start = game.start(game.policy("p"), 0, 0).into_snapshot();
-    assert_eq!(game.solve(start, 100).unwrap_err().to_string(), error);
+    let start = model.start(model.policy("p"), 0, 0).into_snapshot();
+    assert_eq!(model.solve(start, 100).unwrap_err().to_string(), error);
 }
 
 #[test]
@@ -297,13 +297,13 @@ fn moving_an_item_that_is_gone_is_an_error() {
   b: { type: end }
 ";
     let policies = scored("1");
-    let game = Small {
+    let model = Small {
         policies: &policies,
         ..small(&state, ITEMS, nodes)
     }
     .build();
     stops(
-        &game,
+        &model,
         &[
             "nodes.a.do[1].to",
             "'a' is no longer in 'hand'",
@@ -319,13 +319,13 @@ fn moving_into_too_little_room_is_an_error_and_moves_nothing() {
   b: { type: end }
 ";
     let policies = scored("1").replace("main.a: { pick: \"1\", pass: \"-100\" }", "");
-    let game = Small {
+    let model = Small {
         policies: &policies,
         ..small(&state, ITEMS, nodes)
     }
     .build();
-    stops(&game, &["'small' is full", "nothing was moved"]);
-    let trace = game.trace(game.policy("p"), 1, 0, NonZeroU64::MIN);
+    stops(&model, &["'small' is full", "nothing was moved"]);
+    let trace = model.trace(model.policy("p"), 1, 0, NonZeroU64::MIN);
     assert!(trace.steps[0].events.is_empty());
 
     // The same when an ability moves the picked item.
@@ -335,16 +335,16 @@ fn moving_into_too_little_room_is_an_error_and_moves_nothing() {
   b: { type: end }
 ";
     let policies = scored("1");
-    let game = Small {
+    let model = Small {
         policies: &policies,
         ..small(&state, items, nodes)
     }
     .build();
-    stops(&game, &["a.abilities.play.do[0].to", "'small' is full"]);
+    stops(&model, &["a.abilities.play.do[0].to", "'small' is full"]);
 }
 
 /// Draws into `hand` from `deck`, with these entries of `draw`.
-fn pile(collections: &str, entries: &str) -> Game {
+fn pile(collections: &str, entries: &str) -> Model {
     let state = state(collections);
     let nodes = format!(
         "  a: {{ type: chance, draw: {{ from: deck, into: hand, {entries} }}, next: b }}
@@ -358,64 +358,64 @@ const DECK: &str = "  deck: { start: { a: 2, b: 1 } }\n  hand: {}\n";
 
 #[test]
 fn drawing_from_a_pile_takes_the_copies_out() {
-    let game = pile(DECK, "count: 2");
-    let solution = solve(&game);
+    let model = pile(DECK, "count: 2");
+    let solution = solve(&model);
     assert_eq!(solution.ends.len(), 3);
     for (hand, deck) in [(["a", "a"], "b"), (["a", "b"], "a"), (["b", "a"], "a")] {
-        close(chance(&game, &solution, "hand", &hand), 1.0 / 3.0);
+        close(chance(&model, &solution, "hand", &hand), 1.0 / 3.0);
         let same = |end: &mcbuilder_engine::runtime::End| {
-            held(&game, &end.state, "hand") == hand && held(&game, &end.state, "deck") == [deck]
+            held(&model, &end.state, "hand") == hand && held(&model, &end.state, "deck") == [deck]
         };
         close(solution.chance(same), 1.0 / 3.0);
     }
-    agrees(&game, None, &solution);
+    agrees(&model, None, &solution);
 }
 
 #[test]
 fn each_copy_in_a_pile_has_its_weight() {
-    let game = pile(DECK, "count: 2, weight: \"item.w\"");
-    let solution = solve(&game);
+    let model = pile(DECK, "count: 2, weight: \"item.w\"");
+    let solution = solve(&model);
     close(
-        chance(&game, &solution, "hand", &["a", "a"]),
+        chance(&model, &solution, "hand", &["a", "a"]),
         2.0 / 5.0 / 4.0,
     );
     close(
-        chance(&game, &solution, "hand", &["a", "b"]),
+        chance(&model, &solution, "hand", &["a", "b"]),
         2.0 / 5.0 * 3.0 / 4.0,
     );
-    close(chance(&game, &solution, "hand", &["b", "a"]), 3.0 / 5.0);
-    agrees(&game, None, &solution);
+    close(chance(&model, &solution, "hand", &["b", "a"]), 3.0 / 5.0);
+    agrees(&model, None, &solution);
 }
 
 #[test]
 fn a_pile_gives_what_it_has() {
     // `c` weighs nothing, so it stays.
     let collections = "  deck: { start: { c: 1, a: 1 } }\n  hand: {}\n";
-    let game = pile(collections, "count: 5, weight: \"item.w\"");
-    let end = finish(&game, 1, 0);
-    assert_eq!(held(&game, end.state(), "hand"), ["a"]);
-    assert_eq!(held(&game, end.state(), "deck"), ["c"]);
+    let model = pile(collections, "count: 5, weight: \"item.w\"");
+    let end = finish(&model, 1, 0);
+    assert_eq!(held(&model, end.state(), "hand"), ["a"]);
+    assert_eq!(held(&model, end.state(), "deck"), ["c"]);
 
     // Excluded by name, though it is another copy that `other` holds.
     let collections =
         "  deck: { start: { a: 2, b: 1 } }\n  hand: {}\n  other: { start: { a: 1 } }\n";
-    let game = pile(collections, "count: 3, exclude: [other]");
-    let end = finish(&game, 1, 0);
-    assert_eq!(held(&game, end.state(), "hand"), ["b"]);
-    assert_eq!(held(&game, end.state(), "deck"), ["a", "a"]);
+    let model = pile(collections, "count: 3, exclude: [other]");
+    let end = finish(&model, 1, 0);
+    assert_eq!(held(&model, end.state(), "hand"), ["b"]);
+    assert_eq!(held(&model, end.state(), "deck"), ["a", "a"]);
 
     // Emptied before the weights are worked out, and limited by room.
     let collections = "  deck: { start: { a: 3 } }\n  hand: { capacity: 2, start: { b: 1 } }\n";
-    let game = pile(
+    let model = pile(
         collections,
         "count: 1, weight: \"if(count(hand) == 0, 1, 0)\"",
     );
-    let end = finish(&game, 1, 0);
-    assert_eq!(held(&game, end.state(), "hand"), ["a"]);
-    let game = pile(collections, "count: 2, keep: true");
-    let end = finish(&game, 1, 0);
-    assert_eq!(held(&game, end.state(), "hand"), ["b", "a"]);
-    assert_eq!(held(&game, end.state(), "deck"), ["a", "a"]);
+    let end = finish(&model, 1, 0);
+    assert_eq!(held(&model, end.state(), "hand"), ["a"]);
+    let model = pile(collections, "count: 2, keep: true");
+    let end = finish(&model, 1, 0);
+    assert_eq!(held(&model, end.state(), "hand"), ["b", "a"]);
+    assert_eq!(held(&model, end.state(), "deck"), ["a", "a"]);
 }
 
 #[test]
@@ -427,12 +427,12 @@ fn the_first_copy_leaves_a_pile() {
   b: { type: chance, draw: { from: deck, into: hand, count: 1, weight: \"if(item.w == 1, 1, 0)\" }, next: c }
   c: { type: end }
 ";
-    let game = small(&state, ITEMS, nodes).build();
+    let model = small(&state, ITEMS, nodes).build();
     for run in 0..20 {
-        let end = finish(&game, 1, run);
-        assert_eq!(held(&game, end.state(), "deck"), ["b", "a"]);
+        let end = finish(&model, 1, run);
+        assert_eq!(held(&model, end.state(), "deck"), ["b", "a"]);
     }
-    assert_eq!(solve(&game).ends.len(), 1);
+    assert_eq!(solve(&model).ends.len(), 1);
 }
 
 #[track_caller]
@@ -605,24 +605,25 @@ fn a_bad_pile_is_reported() {
     fails(ITEMS, hand, &nodes("hand"), &[(at, "drawn into")]);
 }
 
-fn deck() -> Game {
+fn deck() -> Model {
     build(&example("deck").into_project().unwrap())
 }
 
 #[test]
 fn the_deck_is_the_same_on_any_number_of_threads() {
-    let game = deck();
+    let model = deck();
     for policy in ["random", "attacker", "careful"] {
         let results = |threads| {
-            let plan = plan(game.policy(policy), 5, 5000, threads);
-            game.simulate(
-                &plan,
-                Vec::new,
-                |all, run| all.push((run.snapshot().clone(), run.records().to_vec())),
-                |all, part| all.extend(part),
-                |_| {},
-            )
-            .unwrap()
+            let plan = plan(model.policy(policy), 5, 5000, threads);
+            model
+                .simulate(
+                    &plan,
+                    Vec::new,
+                    |all, run| all.push((run.snapshot().clone(), run.records().to_vec())),
+                    |all, part| all.extend(part),
+                    |_| {},
+                )
+                .unwrap()
         };
         assert_eq!(results(1), results(8));
     }
@@ -630,14 +631,14 @@ fn the_deck_is_the_same_on_any_number_of_threads() {
 
 #[test]
 fn the_deck_gains_cards_only_from_rewards() {
-    let game = deck();
+    let model = deck();
     for policy in ["random", "attacker", "careful"] {
         for number in 0..300 {
-            let mut run = game.start(game.policy(policy), 3, number);
+            let mut run = model.start(model.policy(policy), 3, number);
             let cards = |state: &State| {
                 ["deck", "hand", "discard", "spent", "powers"]
                     .into_iter()
-                    .map(|name| held(&game, state, name).len())
+                    .map(|name| held(&model, state, name).len())
                     .sum::<usize>()
             };
             let mut before = cards(run.snapshot().state());
@@ -645,10 +646,10 @@ fn the_deck_gains_cards_only_from_rewards() {
             while let Some(node) = run.snapshot().position() {
                 run.step().unwrap();
                 let after = cards(run.snapshot().state());
-                if game.name(node) == ("climb", "reward") {
+                if model.name(node) == ("climb", "reward") {
                     assert!(after == before || after == before + 1);
                 } else {
-                    assert_eq!(after, before, "{:?}", game.name(node));
+                    assert_eq!(after, before, "{:?}", model.name(node));
                 }
                 before = after;
             }
@@ -663,16 +664,16 @@ fn moved(start: &str, lists: &[&str]) -> (Vec<String>, Vec<String>) {
         "variables:\n  x: {{ type: number, start: 0 }}\ncollections:\n  \
          hand: {{ start: {start} }}\n  other: {{ start: {{ d: 1 }} }}\n  small: {{ capacity: 1 }}\n"
     );
-    let game = Small {
+    let model = Small {
         state: &state,
         items: SORTED,
         nodes: &common::chain(lists),
         ..Small::default()
     }
     .build();
-    let end = common::finish(&game, 1, 0);
+    let end = common::finish(&model, 1, 0);
     let names = |collection| {
-        let held = held(&game, end.state(), collection);
+        let held = held(&model, end.state(), collection);
         held.into_iter().map(String::from).collect()
     };
     (names("hand"), names("other"))
@@ -717,14 +718,14 @@ fn only_what_moves_needs_to_fit() {
     assert_eq!(moved("{ c: 1, a: 1, d: 1 }", &[one]).0, ["c", "d"]);
     let state = "variables:\n  x: { type: number, start: 0 }\ncollections:\n  \
                  hand: { start: { a: 1, b: 1 } }\n  small: { capacity: 1 }\n";
-    let game = Small {
+    let model = Small {
         state,
         items: SORTED,
         nodes: &common::chain(&[one]),
         ..Small::default()
     }
     .build();
-    let mut run = game.start(None, 1, 0);
+    let mut run = model.start(None, 1, 0);
     let error = run.finish().unwrap_err().to_string();
     assert!(error.contains("'small' is full"), "{error}");
 }

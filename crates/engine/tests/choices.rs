@@ -5,7 +5,7 @@ mod common;
 use std::num::NonZeroUsize;
 
 use mcbuilder_engine::module::{ChanceCall, EffectCall, Input, Module, Use};
-use mcbuilder_engine::runtime::{Game, Snapshot, Solution, Unsolved};
+use mcbuilder_engine::runtime::{Model, Snapshot, Solution, Unsolved};
 use mcbuilder_engine::{Error, Registry};
 
 use crate::common::{Small, agrees, close, held, number};
@@ -32,24 +32,27 @@ fn small<'a>(policies: &'a str, nodes: &'a str) -> Small<'a> {
     }
 }
 
-fn solve(game: &Game, policy: &str) -> Solution {
-    let start = game.start(game.policy(policy), 0, 0).into_snapshot();
-    game.solve(start, 100_000).unwrap()
+fn solve(model: &Model, policy: &str) -> Solution {
+    let start = model.start(model.policy(policy), 0, 0).into_snapshot();
+    model.solve(start, 100_000).unwrap()
 }
 
-fn finish(game: &Game, policy: &str, run: u64) -> Snapshot {
-    let mut run = game.start(game.policy(policy), 1, run);
+fn finish(model: &Model, policy: &str, run: u64) -> Snapshot {
+    let mut run = model.start(model.policy(policy), 1, run);
     run.finish().unwrap();
     run.into_snapshot()
 }
 
-fn fail(game: &Game, policy: &str) -> Error {
-    game.start(game.policy(policy), 1, 0).finish().unwrap_err()
+fn fail(model: &Model, policy: &str) -> Error {
+    model
+        .start(model.policy(policy), 1, 0)
+        .finish()
+        .unwrap_err()
 }
 
 /// The chance that `variable` ends as `value`.
-fn chance(game: &Game, solution: &Solution, variable: &str, value: f64) -> f64 {
-    solution.chance(|end| number(game, &end.state, variable) == value)
+fn chance(model: &Model, solution: &Solution, variable: &str, value: f64) -> f64 {
+    solution.chance(|end| number(model, &end.state, variable) == value)
 }
 
 const RANDOM: &str = "r: { type: random }\n";
@@ -65,12 +68,12 @@ fn a_random_policy_picks_evenly_among_the_available_options() {
       three: { if: \"x == 0\", do: [{ set: x, to: 3 }] }
   b: { type: end }
 ";
-    let game = small(RANDOM, nodes).build();
-    let solution = solve(&game, "r");
+    let model = small(RANDOM, nodes).build();
+    let solution = solve(&model, "r");
     assert_eq!(solution.ends.len(), 2);
-    close(chance(&game, &solution, "x", 1.0), 0.5);
-    close(chance(&game, &solution, "x", 3.0), 0.5);
-    agrees(&game, game.policy("r"), &solution);
+    close(chance(&model, &solution, "x", 1.0), 0.5);
+    close(chance(&model, &solution, "x", 3.0), 0.5);
+    agrees(&model, model.policy("r"), &solution);
 }
 
 #[test]
@@ -85,12 +88,12 @@ fn passing_is_one_option_among_the_items() {
     pass: c
   c: { type: end }
 ";
-    let game = small(RANDOM, nodes).build();
-    let solution = solve(&game, "r");
+    let model = small(RANDOM, nodes).build();
+    let solution = solve(&model, "r");
     for x in [0.0, 1.0, 3.0] {
-        close(chance(&game, &solution, "x", x), 1.0 / 3.0);
+        close(chance(&model, &solution, "x", x), 1.0 / 3.0);
     }
-    agrees(&game, game.policy("r"), &solution);
+    agrees(&model, model.policy("r"), &solution);
 }
 
 #[test]
@@ -122,25 +125,25 @@ p:
     pass: d
   d: { type: end }
 ";
-    let game = small(policies, nodes).build();
-    assert_eq!(game.policies().collect::<Vec<_>>(), ["w", "p"]);
-    assert!(game.policy("none").is_none());
+    let model = small(policies, nodes).build();
+    assert_eq!(model.policies().collect::<Vec<_>>(), ["w", "p"]);
+    assert!(model.policy("none").is_none());
     let mut first = [0; 2];
     for run in 0..50 {
-        let end = finish(&game, "w", run);
-        assert_eq!(number(&game, end.state(), "n"), 2.0);
+        let end = finish(&model, "w", run);
+        assert_eq!(number(&model, end.state(), "n"), 2.0);
         // `b` and `c` tie with each other and with passing: the earlier of the
         // two in the collection is picked.
-        let order = held(&game, end.state(), "offers");
+        let order = held(&model, end.state(), "offers");
         let picked = *order.iter().find(|&&item| item != "a").unwrap();
         let value = if picked == "b" { 2.0 } else { 3.0 };
-        assert_eq!(number(&game, end.state(), "x"), value);
+        assert_eq!(number(&model, end.state(), "x"), value);
         first[usize::from(picked == "c")] += 1;
 
         // Every item scores below passing.
-        let end = finish(&game, "p", run);
-        assert_eq!(number(&game, end.state(), "n"), 1.0);
-        assert_eq!(number(&game, end.state(), "x"), 0.0);
+        let end = finish(&model, "p", run);
+        assert_eq!(number(&model, end.state(), "n"), 1.0);
+        assert_eq!(number(&model, end.state(), "x"), 0.0);
     }
     assert!(first[0] > 0 && first[1] > 0);
 }
@@ -168,8 +171,8 @@ fn what_is_not_available_is_not_scored() {
     pass: d
   d: { type: end }
 ";
-    let game = small(policies, nodes).build();
-    assert_eq!(number(&game, finish(&game, "w", 0).state(), "n"), 2.0);
+    let model = small(policies, nodes).build();
+    assert_eq!(number(&model, finish(&model, "w", 0).state(), "n"), 2.0);
 
     // An available option's score can fail, at the formula.
     let nodes = nodes.replace("if: \"x != 0\"", "if: true");
@@ -183,20 +186,20 @@ fn a_choice_needs_a_policy_and_an_available_option() {
     let choice = "  a: { type: choice, options: { o: { if: \"x > 0\", next: b } } }
   b: { type: end }
 ";
-    let game = small(RANDOM, choice).build();
+    let model = small(RANDOM, choice).build();
     let pick = "  a: { type: choice, pick: { from: offers }, next: b, pass: b }
   b: { type: end }
 ";
-    for game in [&game, &small(RANDOM, pick).build()] {
-        let error = game.start(None, 0, 0).finish().unwrap_err();
+    for model in [&model, &small(RANDOM, pick).build()] {
+        let error = model.start(None, 0, 0).finish().unwrap_err();
         assert_eq!(error.message, "a policy is needed to choose here");
         assert_eq!(error.path, "nodes.a");
-        let solved = game.solve(game.start(None, 0, 0).into_snapshot(), 10);
+        let solved = model.solve(model.start(None, 0, 0).into_snapshot(), 10);
         assert_eq!(solved, Err(Unsolved::Failed(error)));
     }
     let weighted = "w: { type: weighted, scores: { main.a: { o: 1 } } }\n";
-    for (game, policy) in [(game, "r"), (small(weighted, choice).build(), "w")] {
-        let error = fail(&game, policy);
+    for (model, policy) in [(model, "r"), (small(weighted, choice).build(), "w")] {
+        let error = fail(&model, policy);
         assert_eq!(error.message, "no option is available");
         assert_eq!(error.path, "nodes.a");
     }
@@ -310,20 +313,20 @@ r: { type: random }
         take("offers", "bag", "g"),
         take("bag", "bag", "h"),
     );
-    let game = small(policies, &nodes).build();
-    let mut run = game.start(game.policy("fill"), 0, 0);
+    let model = small(policies, &nodes).build();
+    let mut run = model.start(model.policy("fill"), 0, 0);
     for _ in 0..6 {
         run.step().unwrap();
     }
-    assert_eq!(held(&game, run.snapshot().state(), "bag"), ["a", "b", "a"]);
-    assert!(held(&game, run.snapshot().state(), "offers").is_empty());
+    assert_eq!(held(&model, run.snapshot().state(), "bag"), ["a", "b", "a"]);
+    assert!(held(&model, run.snapshot().state(), "offers").is_empty());
 
     // Another policy chooses from here: each place, or passing, has 1/4. Either
     // `a` picked, it is the first that goes to the end.
-    let snapshot = run.into_snapshot().with_policy(game.policy("r"));
-    assert_eq!(snapshot.policy(), game.policy("r"));
-    let solution = game.solve(snapshot, 100).unwrap();
-    let order = |items: [&str; 3]| solution.chance(|end| held(&game, &end.state, "bag") == items);
+    let snapshot = run.into_snapshot().with_policy(model.policy("r"));
+    assert_eq!(snapshot.policy(), model.policy("r"));
+    let solution = model.solve(snapshot, 100).unwrap();
+    let order = |items: [&str; 3]| solution.chance(|end| held(&model, &end.state, "bag") == items);
     close(order(["b", "a", "a"]), 0.5);
     close(order(["a", "a", "b"]), 0.25);
     close(order(["a", "b", "a"]), 0.25);
@@ -356,13 +359,13 @@ fn a_full_collection_refuses_an_item() {
     // Moving within a full collection is fine.
     let state = STATE.replace("offers: {}", "offers: { capacity: 3 }");
     let nodes = nodes("offers").replace("next: b, pass: c", "next: c, pass: c");
-    let game = Small {
+    let model = Small {
         state: &state,
         ..small(policies, &nodes)
     }
     .build();
-    let end = finish(&game, "w", 0);
-    let offers = held(&game, end.state(), "offers");
+    let end = finish(&model, "w", 0);
+    let offers = held(&model, end.state(), "offers");
     assert_eq!(offers.len(), 3);
 }
 
@@ -386,15 +389,15 @@ fn what_follows_a_move_sees_it() {
     pass: c
   c: { type: end }
 ";
-    let game = Small {
+    let model = Small {
         items,
         ..small(policies, nodes)
     }
     .build();
-    let end = finish(&game, "w", 0);
+    let end = finish(&model, "w", 0);
     // Only the second event finds the item in an active collection.
-    assert_eq!(number(&game, end.state(), "n"), 1.0);
-    assert_eq!(number(&game, end.state(), "x"), 17.0);
+    assert_eq!(number(&model, end.state(), "n"), 1.0);
+    assert_eq!(number(&model, end.state(), "x"), 17.0);
 }
 
 #[test]
@@ -415,8 +418,8 @@ fn an_item_moves_only_once() {
     );
 }
 
-/// A game with random choices, weighted rolls and picks in a loop.
-fn looping() -> Game {
+/// A model with random choices, weighted rolls and picks in a loop.
+fn looping() -> Model {
     let nodes = "  a: { type: chance, draw: { from: items, count: 2, into: offers }, next: b }
   b:
     type: choice
@@ -441,20 +444,20 @@ fn looping() -> Game {
 
 #[test]
 fn simulating_random_choices_agrees_with_solving() {
-    let game = looping();
-    let solution = solve(&game, "r");
+    let model = looping();
+    let solution = solve(&model, "r");
     close(solution.chance(|_| true), 1.0);
     assert!(solution.ends.len() > 20);
-    agrees(&game, game.policy("r"), &solution);
+    agrees(&model, model.policy("r"), &solution);
 }
 
 #[test]
 fn choices_are_the_same_on_any_threads_and_after_resuming() {
-    let game = looping();
+    let model = looping();
     let all = |threads| {
         common::simulate(
-            &game,
-            game.policy("r"),
+            &model,
+            model.policy("r"),
             3,
             5000,
             NonZeroUsize::new(threads).unwrap(),
@@ -467,9 +470,9 @@ fn choices_are_the_same_on_any_threads_and_after_resuming() {
     let one = all(1);
     assert_eq!(all(8), one);
     for (number, expected) in one.iter().enumerate().take(50) {
-        let mut run = game.start(game.policy("r"), 3, number as u64);
+        let mut run = model.start(model.policy("r"), 3, number as u64);
         loop {
-            let mut resumed = game.resume(run.snapshot().clone());
+            let mut resumed = model.resume(run.snapshot().clone());
             resumed.finish().unwrap();
             assert_eq!(resumed.snapshot(), expected);
             if !run.step().unwrap() {

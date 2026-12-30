@@ -8,8 +8,8 @@ use crate::check::{Place, choice_nodes, outcomes};
 use crate::formula::{Parameter, Registry};
 use crate::load::reader::{FUNCTIONS, RESERVED, valid_name};
 use crate::load::state::usable;
-use crate::model::{Graph, Metric, Project, VarType};
 use crate::module::{Input, Shape, Use};
+use crate::project::{Graph, Metric, Project, VarType};
 
 /// One generated schema.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,7 +60,11 @@ pub(crate) fn generate(project: &Project, modules: &Modules) -> Vec<SchemaFile> 
     let names = Names::new(project, modules);
     let files = &project.files;
     let mut schemas = vec![
-        file("game", vec!["game.yaml".into()], game(&names, project)),
+        file(
+            "project",
+            vec!["project.yaml".into()],
+            main_file(&names, project),
+        ),
         file("state", files.state.clone(), state(&names)),
         file("items", files.items.clone(), items(&names)),
         file("statuses", files.statuses.clone(), statuses(&names)),
@@ -318,7 +322,7 @@ fn combos(names: &Names, project: &Project) -> Json {
     )
 }
 
-fn game(names: &Names, project: &Project) -> Json {
+fn main_file(names: &Names, project: &Project) -> Json {
     let files = |description: &str| {
         json!({
             "type": ["string", "array"],

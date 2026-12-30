@@ -4,31 +4,35 @@ mod common;
 
 use std::num::NonZeroUsize;
 
-use mcbuilder_engine::model::Scalar;
-use mcbuilder_engine::runtime::{End, Game, Snapshot, Solution, Unsolved};
+use mcbuilder_engine::project::Scalar;
+use mcbuilder_engine::runtime::{End, Model, Snapshot, Solution, Unsolved};
 
-use crate::common::{X, build, coinflip, game, main_graph, nested, project};
+use crate::common::{X, build, coinflip, main_graph, model, nested, project};
 
 const MOST: usize = 100_000;
 
-fn start(game: &Game) -> Snapshot {
-    game.start(None, 0, 0).into_snapshot()
+fn start(model: &Model) -> Snapshot {
+    model.start(None, 0, 0).into_snapshot()
 }
 
-fn solve(game: &Game) -> Solution {
-    game.solve(start(game), MOST).unwrap()
+fn solve(model: &Model) -> Solution {
+    model.solve(start(model), MOST).unwrap()
 }
 
-fn number(game: &Game, end: &End, name: &str) -> f64 {
-    match game.variable(&end.state, name) {
+fn number(model: &Model, end: &End, name: &str) -> f64 {
+    match model.variable(&end.state, name) {
         Some(Scalar::Number(n)) => n,
         other => panic!("{name} is {other:?}"),
     }
 }
 
 /// The chance of the ends where these variables have these values.
-fn chance_of(game: &Game, solution: &Solution, values: &[(&str, f64)]) -> f64 {
-    solution.chance(|end| values.iter().all(|&(name, n)| number(game, end, name) == n))
+fn chance_of(model: &Model, solution: &Solution, values: &[(&str, f64)]) -> f64 {
+    solution.chance(|end| {
+        values
+            .iter()
+            .all(|&(name, n)| number(model, end, name) == n)
+    })
 }
 
 #[track_caller]
@@ -45,16 +49,16 @@ fn sums_to_one(solution: &Solution) {
 }
 
 /// The chance of winning.
-fn wins(game: &Game, solution: &Solution) -> f64 {
-    solution.chance(|end| game.outcome(end.node) == Some("win"))
+fn wins(model: &Model, solution: &Solution) -> f64 {
+    solution.chance(|end| model.outcome(end.node) == Some("win"))
 }
 
 #[test]
 fn coinflip_matches_the_hand_calculation() {
-    let game = build(&coinflip());
-    let solution = solve(&game);
+    let model = build(&coinflip());
+    let solution = solve(&model);
     // With p = 0.6 and q = 0.4, winning is p^3 (1 + 3q + 6q^2) = 0.68256.
-    close(wins(&game, &solution), 0.68256);
+    close(wins(&model, &solution), 0.68256);
     // Each final score: the last flip decides it, after 2 of one side and any
     // number up to 2 of the other.
     let scores = [
@@ -68,14 +72,14 @@ fn coinflip_matches_the_hand_calculation() {
     assert_eq!(solution.ends.len(), scores.len());
     for (heads, tails, chance) in scores {
         let score = [("heads", heads), ("tails", tails)];
-        close(chance_of(&game, &solution, &score), chance);
+        close(chance_of(&model, &solution, &score), chance);
     }
     // 3 flips: 0.216 + 0.064    = 0.28
     // 4 flips: 0.2592 + 0.1152  = 0.3744
     // 5 flips: 0.20736 + 0.13824 = 0.3456
     for (flips, chance) in [(3.0, 0.28), (4.0, 0.3744), (5.0, 0.3456)] {
         let found = solution
-            .chance(|end| number(&game, end, "heads") + number(&game, end, "tails") == flips);
+            .chance(|end| number(&model, end, "heads") + number(&model, end, "tails") == flips);
         close(found, chance);
     }
     assert_eq!(solution.unfinished, 0.0);
@@ -85,7 +89,7 @@ fn coinflip_matches_the_hand_calculation() {
 #[test]
 fn equal_states_are_merged() {
     // 40 tosses: 2^40 paths, but at most 41 counts of heads.
-    let game = game(
+    let model = model(
         "  heads: { type: number, start: 0 }\n  tosses: { type: number, start: 0 }\n",
         "  a:
     type: chance
@@ -100,14 +104,14 @@ fn equal_states_are_merged() {
   d: { type: end }
 ",
     );
-    let solution = solve(&game);
+    let solution = solve(&model);
     assert!(solution.states < 4000, "{}", solution.states);
     assert_eq!(solution.ends.len(), 41);
     // 40 choose k, over 2^40.
     let mut ways = 1.0;
     for k in 0..=40 {
         let heads = f64::from(k);
-        let found = chance_of(&game, &solution, &[("heads", heads)]);
+        let found = chance_of(&model, &solution, &[("heads", heads)]);
         close(found, ways / (1u64 << 40) as f64);
         ways *= (40.0 - heads) / (heads + 1.0);
     }
@@ -115,7 +119,7 @@ fn equal_states_are_merged() {
 }
 
 /// Succeeds on each try with chance 1/4, with a limit of 5 steps.
-fn retry() -> Game {
+fn retry() -> Model {
     let graph = main_graph(
         "  a:
     type: chance
@@ -135,7 +139,7 @@ fn the_step_limit_leaves_runs_unfinished() {
     assert_eq!(solution.unfinished, 0.31640625);
     assert_eq!(solution.chance(|_| true), 1.0 - 0.31640625);
 
-    let endless = game(X, "  a: { type: effect, do: [], next: a }\n");
+    let endless = model(X, "  a: { type: effect, do: [], next: a }\n");
     let solution = solve(&endless);
     assert_eq!(solution.unfinished, 1.0);
     assert!(solution.ends.is_empty());
@@ -145,7 +149,7 @@ fn the_step_limit_leaves_runs_unfinished() {
 #[test]
 fn weights_follow_the_state() {
     // Two draws from 3 red and 2 blue, without putting back.
-    let game = game(
+    let model = model(
         "  red: { type: number, start: 3 }\n  blue: { type: number, start: 2 }\n",
         "  a:
     type: chance
@@ -159,13 +163,13 @@ fn weights_follow_the_state() {
   c: { type: end }
 ",
     );
-    let solution = solve(&game);
+    let solution = solve(&model);
     assert_eq!(solution.ends.len(), 3);
     // Two red: 3/5 * 2/4. Two blue: 2/5 * 1/4. One of each, in either order: the rest.
-    close(chance_of(&game, &solution, &[("red", 1.0)]), 0.3);
-    close(chance_of(&game, &solution, &[("blue", 0.0)]), 0.1);
+    close(chance_of(&model, &solution, &[("red", 1.0)]), 0.3);
+    close(chance_of(&model, &solution, &[("blue", 0.0)]), 0.1);
     close(
-        chance_of(&game, &solution, &[("red", 2.0), ("blue", 1.0)]),
+        chance_of(&model, &solution, &[("red", 2.0), ("blue", 1.0)]),
         0.6,
     );
 }
@@ -190,27 +194,27 @@ nodes:
   a: { type: effect, do: [], next: b }
   b: { type: end }
 ";
-    let game = build(&project(100, X, &[&main, sub]));
-    let solution = solve(&game);
-    let of = |outcome| solution.chance(|end| game.outcome(end.node) == Some(outcome));
+    let model = build(&project(100, X, &[&main, sub]));
+    let solution = solve(&model);
+    let of = |outcome| solution.chance(|end| model.outcome(end.node) == Some(outcome));
     assert_eq!((of("left"), of("right")), (0.25, 0.75));
 }
 
 #[test]
 fn calls_nest_and_recurse() {
-    let game = build(&nested());
-    let solution = solve(&game);
+    let model = build(&nested());
+    let solution = solve(&model);
     assert_eq!(solution.ends.len(), 2);
     for end in &solution.ends {
-        assert_eq!(number(&game, end, "x"), 105.0);
-        assert_eq!(number(&game, end, "returns"), 4.0);
+        assert_eq!(number(&model, end, "x"), 105.0);
+        assert_eq!(number(&model, end, "returns"), 4.0);
         assert_eq!(end.chance, 0.5);
     }
 }
 
 #[test]
 fn ends_after_different_numbers_of_steps_are_merged() {
-    let game = game(
+    let model = model(
         X,
         "  a:
     type: chance
@@ -221,14 +225,14 @@ fn ends_after_different_numbers_of_steps_are_merged() {
   c: { type: end }
 ",
     );
-    let solution = solve(&game);
+    let solution = solve(&model);
     assert_eq!(solution.ends.len(), 1);
     assert_eq!(solution.ends[0].chance, 1.0);
 }
 
 /// Fails in a branch with this weight.
-fn broken(weight: &str) -> Game {
-    game(
+fn broken(weight: &str) -> Model {
+    model(
         X,
         &format!(
             "  a:
@@ -245,8 +249,8 @@ fn broken(weight: &str) -> Game {
 
 #[test]
 fn an_error_that_can_be_reached_is_reported() {
-    let game = broken("1");
-    let error = game.solve(start(&game), MOST).unwrap_err();
+    let model = broken("1");
+    let error = model.solve(start(&model), MOST).unwrap_err();
     assert!(
         error
             .to_string()
@@ -259,10 +263,10 @@ fn an_error_that_can_be_reached_is_reported() {
 
 /// Asserts that solving takes exactly `most`.
 #[track_caller]
-fn takes(game: &Game, most: usize) {
-    assert!(game.solve(start(game), most).is_ok());
+fn takes(model: &Model, most: usize) {
+    assert!(model.solve(start(model), most).is_ok());
     assert_eq!(
-        game.solve(start(game), most - 1),
+        model.solve(start(model), most - 1),
         Err(Unsolved::TooLarge { most: most - 1 })
     );
 }
@@ -287,12 +291,12 @@ fn too_large_a_project_is_reported() {
 
 /// A chance node with 100 outcomes, each with its own value of `x` and then
 /// going to `b`, which these nodes start with.
-fn fan(rest: &str) -> Game {
+fn fan(rest: &str) -> Model {
     let outcomes: String = (0..100)
         .map(|i| format!("      o{i}: {{ weight: 1, do: [{{ set: x, to: {i} }}], next: b }}\n"))
         .collect();
     let nodes = format!("  a:\n    type: chance\n    outcomes:\n{outcomes}{rest}");
-    game(X, &nodes)
+    model(X, &nodes)
 }
 
 #[test]
@@ -356,7 +360,7 @@ fn a_finished_run_is_its_own_solution() {
 }
 
 /// A fight: weights that follow the state, a loop and calls.
-fn fight() -> Game {
+fn fight() -> Model {
     let main = main_graph(
         "  a: { type: call, graph: swing, next: { hit: hurt, miss: counter } }
   hurt: { type: effect, do: [{ add: foe, by: -1 }], next: over }
@@ -395,12 +399,12 @@ nodes:
 
 #[test]
 fn simulation_agrees_with_the_solver() {
-    for game in [build(&coinflip()), fight()] {
-        let solution = solve(&game);
+    for model in [build(&coinflip()), fight()] {
+        let solution = solve(&model);
         sums_to_one(&solution);
         let runs = 200_000;
         let counts = common::simulate(
-            &game,
+            &model,
             None,
             2,
             runs,
@@ -433,6 +437,6 @@ fn simulation_agrees_with_the_solver() {
 
 #[test]
 fn solving_twice_gives_the_same_result() {
-    let game = fight();
-    assert_eq!(solve(&game), solve(&game));
+    let model = fight();
+    assert_eq!(solve(&model), solve(&model));
 }

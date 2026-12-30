@@ -15,11 +15,14 @@ use self::reader::{At, Reader};
 use crate::check;
 use crate::error::Error;
 use crate::formula::{self, Registry};
-use crate::model::{Combos, Limits, Project, Signals};
+use crate::project::{Combos, Limits, Project, Signals};
 use crate::schema::{self, SchemaFile};
 use crate::yaml::{self, Node};
 
-const GAME: &str = "game.yaml";
+const MAIN_FILE: &str = "project.yaml";
+
+/// What [`MAIN_FILE`] was once called, only to say so.
+const OLD_MAIN_FILE: &str = "game.yaml";
 
 /// The deepest that `limits.event_depth` may allow.
 const MAX_DEPTH: u32 = 100;
@@ -98,7 +101,7 @@ impl Loaded {
 /// besides the built-in ones; a project that needs none takes
 /// `Registry::default()`.
 /// `read` returns the text of a file, given its `/`-separated path relative to
-/// the project folder, or says why it cannot. It is only asked for `game.yaml`
+/// the project folder, or says why it cannot. It is only asked for `project.yaml`
 /// and files included by it, none of which lie outside the folder.
 pub fn load(registry: &Registry, mut read: impl FnMut(&str) -> Result<String, String>) -> Loaded {
     let mut loader = Loader {
@@ -106,7 +109,7 @@ pub fn load(registry: &Registry, mut read: impl FnMut(&str) -> Result<String, St
         project: Project::default(),
         broken: HashSet::new(),
         incomplete: false,
-        order: vec![GAME.to_string()],
+        order: vec![MAIN_FILE.to_string()],
     };
     loader.load(&mut read);
     let Loader {
@@ -176,11 +179,18 @@ impl Loader {
     }
 
     fn load(&mut self, read: &mut impl FnMut(&str) -> Result<String, String>) {
-        let Some(node) = self.parse(GAME, read) else {
+        let mut unread = false;
+        let parsed = self.parse(MAIN_FILE, &mut |file| {
+            read(file).inspect_err(|_| unread = true)
+        });
+        let Some(node) = parsed else {
+            if unread && read(OLD_MAIN_FILE).is_ok() {
+                self.renamed();
+            }
             return;
         };
-        let root = At::root(&node, Arc::from(GAME));
-        let includes = self.game(&root);
+        let root = At::root(&node, Arc::from(MAIN_FILE));
+        let includes = self.main_file(&root);
 
         let mut declared = state::Declared::new();
         // Where each name was first defined, to report repeats across files.
@@ -233,8 +243,21 @@ impl Loader {
         }
     }
 
-    /// Reads `game.yaml` and returns the files to include.
-    fn game(&mut self, root: &At) -> Vec<(Kind, String)> {
+    /// Says to rename the old main file, in place of saying that the new one
+    /// cannot be read.
+    fn renamed(&mut self) {
+        self.reader.errors = vec![Error {
+            file: OLD_MAIN_FILE.to_string(),
+            path: String::new(),
+            line: None,
+            message: format!(
+                "the main file is now called {MAIN_FILE}: rename {OLD_MAIN_FILE} to {MAIN_FILE}"
+            ),
+        }];
+    }
+
+    /// Reads `project.yaml` and returns the files to include.
+    fn main_file(&mut self, root: &At) -> Vec<(Kind, String)> {
         let reader = &mut self.reader;
         let allowed = [
             "version", "name", "start", "include", "events", "limits", "signals", "combos",
@@ -304,11 +327,11 @@ impl Loader {
         self.includes(&fields)
     }
 
-    fn includes(&mut self, game: &reader::Fields) -> Vec<(Kind, String)> {
+    fn includes(&mut self, main: &reader::Fields) -> Vec<(Kind, String)> {
         let reader = &mut self.reader;
         let keys = Kind::ALL.map(Kind::key);
         let include = reader
-            .required(game, "include")
+            .required(main, "include")
             .and_then(|at| reader.fields(&at, &keys));
         let Some(include) = include else {
             self.incomplete = true;
@@ -347,7 +370,7 @@ impl Loader {
                     }
                 });
                 match path {
-                    Some(path) if path == GAME || files.iter().any(|(_, f)| *f == path) => {
+                    Some(path) if path == MAIN_FILE || files.iter().any(|(_, f)| *f == path) => {
                         reader.error(&at, format!("'{path}' is already part of the project"));
                         // Unless this kind already has the file, its names are missing.
                         if !files.contains(&(kind, path)) {

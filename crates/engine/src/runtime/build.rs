@@ -1,10 +1,10 @@
-//! Turning a project into a [`Game`].
+//! Turning a project into a [`Model`].
 
 use indexmap::{IndexMap, IndexSet};
 
 use super::{
-    Ability, Action, Change, Count, Draw, Effect, EndOutcome, Event, Formula, Game, Item, Kind,
-    Metric, ModuleChance, Node, NodeId, Outcome, Pick, Policy, Reaction, Return, Scores, Signals,
+    Ability, Action, Change, Count, Draw, Effect, EndOutcome, Event, Formula, Item, Kind, Metric,
+    Model, ModuleChance, Node, NodeId, Outcome, Pick, Policy, Reaction, Return, Scores, Signals,
     Status, grants::Granting, random,
 };
 use crate::check::{Place, counter_problem, misplaced, outcomes};
@@ -12,15 +12,15 @@ use crate::error::Error;
 use crate::formula::{
     CompiledCall, Compiler, Expected, ItemId, Registry, Scope, counter_slots, new_counters,
 };
-use crate::model::{self, CallNext, Lasts, NodeKind, Origin, Project, Ref, Value, VarType};
 use crate::module::Use;
+use crate::project::{self, CallNext, Lasts, NodeKind, Origin, Project, Ref, Value, VarType};
 
-impl Game {
+impl Model {
     /// Builds a valid project. `registry` holds the Rust functions and modules
     /// it may use, as in [`load`](crate::load).
     ///
     /// Reports everything that stops the project from running.
-    pub fn new(project: &Project, registry: &Registry) -> Result<Game, Vec<Error>> {
+    pub fn new(project: &Project, registry: &Registry) -> Result<Model, Vec<Error>> {
         let mut builder = Builder {
             project,
             compiler: Compiler::new(project, registry),
@@ -29,7 +29,7 @@ impl Game {
             errors: Vec::new(),
         };
         builder.index_graphs();
-        builder.game()
+        builder.model()
     }
 }
 
@@ -108,7 +108,7 @@ impl<'a> Builder<'a> {
         node
     }
 
-    fn game(mut self) -> Result<Game, Vec<Error>> {
+    fn model(mut self) -> Result<Model, Vec<Error>> {
         let project = self.project;
         let variables = self.variables();
         let entry = self.start();
@@ -161,7 +161,7 @@ impl<'a> Builder<'a> {
             *value += 0.0;
         }
         match (entry, nodes, statuses) {
-            (Some(entry), Some(nodes), Some(statuses)) if self.errors.is_empty() => Ok(Game {
+            (Some(entry), Some(nodes), Some(statuses)) if self.errors.is_empty() => Ok(Model {
                 nodes,
                 entry,
                 choices,
@@ -211,7 +211,7 @@ impl<'a> Builder<'a> {
 
     fn variables(&mut self) -> IndexMap<String, Kind> {
         let project = self.project;
-        let file = project.files.state.first().map_or("game.yaml", |f| f);
+        let file = project.files.state.first().map_or("project.yaml", |f| f);
         let mut kinds = IndexMap::new();
         for (name, variable) in &project.variables {
             let place = origin(file, format!("variables.{name}"));
@@ -285,7 +285,7 @@ impl<'a> Builder<'a> {
         events: &mut IndexMap<String, Event>,
     ) -> Option<IndexMap<String, Status>> {
         let project = self.project;
-        let file = project.files.statuses.first().map_or("game.yaml", |f| f);
+        let file = project.files.statuses.first().map_or("project.yaml", |f| f);
         let count = project.statuses.len();
         let mut statuses = IndexMap::new();
         let mut whole = true;
@@ -309,7 +309,7 @@ impl<'a> Builder<'a> {
                 "after",
             );
             // A status without one uses `separate` in the same way.
-            let separate = model::ModuleCall {
+            let separate = project::ModuleCall {
                 module: Ref {
                     name: "separate".to_string(),
                     origin: place,
@@ -336,7 +336,7 @@ impl<'a> Builder<'a> {
     /// The modifiers of an item or status, each with its event.
     fn reactions(
         &mut self,
-        modifiers: &[model::Modifier],
+        modifiers: &[project::Modifier],
         scope: Scope,
         events: &IndexMap<String, Event>,
     ) -> Vec<(usize, Reaction)> {
@@ -344,7 +344,10 @@ impl<'a> Builder<'a> {
         for modifier in modifiers {
             // Every modifier was read from a file that says where it is.
             let Some(event) = &modifier.event else {
-                self.report(&origin("game.yaml", "events"), "a modifier has no 'event'");
+                self.report(
+                    &origin("project.yaml", "events"),
+                    "a modifier has no 'event'",
+                );
                 continue;
             };
             let place = &event.origin;
@@ -366,16 +369,16 @@ impl<'a> Builder<'a> {
     /// Every policy, with its scores filed under their nodes.
     fn policies(&mut self) -> IndexMap<String, Policy> {
         let project = self.project;
-        let file = project.files.policies.first().map_or("game.yaml", |f| f);
+        let file = project.files.policies.first().map_or("project.yaml", |f| f);
         let mut policies = IndexMap::new();
         for (name, policy) in &project.policies {
             let policy = match policy {
-                model::Policy::Random => Policy::Random,
-                model::Policy::Weighted {
+                project::Policy::Random => Policy::Random,
+                project::Policy::Weighted {
                     origin: place,
                     scores,
                 } => Policy::Weighted(self.scores(place, scores)),
-                model::Policy::Invalid => {
+                project::Policy::Invalid => {
                     let place = origin(file, name.clone());
                     self.report(&place, "this policy could not be read");
                     Policy::Random
@@ -389,7 +392,7 @@ impl<'a> Builder<'a> {
     /// Every metric, filed under its event, and those recorded at `run_end`.
     fn metrics(&mut self, events: &mut IndexMap<String, Event>) -> (Vec<Metric>, Vec<usize>) {
         let project = self.project;
-        let file = project.files.metrics.first().map_or("game.yaml", |f| f);
+        let file = project.files.metrics.first().map_or("project.yaml", |f| f);
         let mut metrics = Vec::new();
         let mut at_end = Vec::new();
         for (name, metric) in &project.metrics {
@@ -527,7 +530,7 @@ impl<'a> Builder<'a> {
     fn scores(
         &mut self,
         place: &Origin,
-        scores: &IndexMap<String, model::Scores>,
+        scores: &IndexMap<String, project::Scores>,
     ) -> Vec<Option<Scores>> {
         let project = self.project;
         let mut by_node = Vec::new();
@@ -586,7 +589,7 @@ impl<'a> Builder<'a> {
 
     fn module(
         &mut self,
-        call: &model::ModuleCall,
+        call: &project::ModuleCall,
         used: Use,
         scope: Scope,
         outcomes: &[&str],
@@ -605,7 +608,7 @@ impl<'a> Builder<'a> {
     /// The first node of a run.
     fn start(&mut self) -> Option<NodeId> {
         let Some(start) = &self.project.start else {
-            self.report(&origin("game.yaml", "start"), "missing 'start'");
+            self.report(&origin("project.yaml", "start"), "missing 'start'");
             return None;
         };
         self.graph(start)?.entry
@@ -632,7 +635,7 @@ impl<'a> Builder<'a> {
     }
 
     /// `None` if something is wrong, which has then been reported.
-    fn action(&mut self, id: &str, node: &'a model::Node) -> Option<Action> {
+    fn action(&mut self, id: &str, node: &'a project::Node) -> Option<Action> {
         let place = &node.origin;
         match &node.kind {
             NodeKind::Effect { effects, next } => {
@@ -745,7 +748,7 @@ impl<'a> Builder<'a> {
                     None => Some(None),
                 };
                 let used = effects.iter().find_map(|effect| match effect {
-                    model::Effect::Use(name) => self.abilities.get_index_of(&name.name),
+                    project::Effect::Use(name) => self.abilities.get_index_of(&name.name),
                     _ => None,
                 });
                 let effects = self.effects(effects, Scope::AnyItem, Place::Pick);
@@ -771,8 +774,8 @@ impl<'a> Builder<'a> {
         &mut self,
         id: &str,
         place: &Origin,
-        module: Option<&model::ModuleCall>,
-        outcomes: &IndexMap<String, model::Outcome>,
+        module: Option<&project::ModuleCall>,
+        outcomes: &IndexMap<String, project::Outcome>,
         next: Option<&Ref>,
     ) -> Option<Action> {
         if outcomes.is_empty() {
@@ -822,7 +825,7 @@ impl<'a> Builder<'a> {
         &mut self,
         id: &str,
         place: &Origin,
-        effects: &[model::Effect],
+        effects: &[project::Effect],
         next: Option<&Ref>,
         default: Option<NodeId>,
     ) -> Option<Outcome> {
@@ -841,7 +844,7 @@ impl<'a> Builder<'a> {
         &mut self,
         id: &str,
         place: &Origin,
-        options: &IndexMap<String, model::Choice>,
+        options: &IndexMap<String, project::Choice>,
         next: Option<&Ref>,
     ) -> Option<Action> {
         if options.is_empty() {
@@ -974,7 +977,7 @@ impl<'a> Builder<'a> {
 
     fn effects(
         &mut self,
-        effects: &[model::Effect],
+        effects: &[project::Effect],
         scope: Scope,
         place: Place,
     ) -> Option<Vec<Effect>> {
@@ -990,19 +993,19 @@ impl<'a> Builder<'a> {
         built.filter(|_| misplaced.is_empty())
     }
 
-    fn effect(&mut self, effect: &model::Effect, scope: Scope) -> Option<Effect> {
+    fn effect(&mut self, effect: &project::Effect, scope: Scope) -> Option<Effect> {
         let (variable, value, origin, add) = match effect {
-            model::Effect::Set {
+            project::Effect::Set {
                 variable,
                 to,
                 to_origin,
             } => (variable, to, to_origin, false),
-            model::Effect::Add {
+            project::Effect::Add {
                 variable,
                 by,
                 by_origin,
             } => (variable, by, by_origin, true),
-            model::Effect::Emit(event) => {
+            project::Effect::Emit(event) => {
                 let found = self.project.events.iter().position(|e| *e == event.name);
                 if found.is_none() {
                     self.report(&event.origin, format!("no event called '{}'", event.name));
@@ -1012,7 +1015,7 @@ impl<'a> Builder<'a> {
                     origin: event.origin.clone(),
                 });
             }
-            model::Effect::Gain(status) => {
+            project::Effect::Gain(status) => {
                 let found = self.project.statuses.get_index_of(&status.name);
                 if found.is_none() {
                     let message = format!("no status called '{}'", status.name);
@@ -1020,17 +1023,17 @@ impl<'a> Builder<'a> {
                 }
                 return Some(Effect::Gain { status: found? });
             }
-            model::Effect::Module(call) => {
+            project::Effect::Module(call) => {
                 let call = self.module(call, Use::Effects, scope, &[])?;
                 return Some(Effect::Module(Box::new(call)));
             }
-            model::Effect::Move { to } => {
+            project::Effect::Move { to } => {
                 return Some(Effect::Move {
                     to: self.collection(to)?,
                     origin: to.origin.clone(),
                 });
             }
-            model::Effect::MoveAll {
+            project::Effect::MoveAll {
                 from,
                 to,
                 condition,
@@ -1053,7 +1056,7 @@ impl<'a> Builder<'a> {
                     origin: to.origin.clone(),
                 });
             }
-            model::Effect::Use(name) => {
+            project::Effect::Use(name) => {
                 let found = self.abilities.get_index_of(&name.name);
                 if found.is_none() {
                     let message = format!("no item has an ability '{}'", name.name);

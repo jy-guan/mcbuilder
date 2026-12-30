@@ -9,7 +9,7 @@ use mcbuilder_engine::report::{
     ComboRunError, ComboSettings, CombosError, ExactError, Opened, OptionsError, PolicyError,
     ReportError, Tree, TreeError, TreeSettings, TreeStep,
 };
-use mcbuilder_engine::runtime::{Game, Plan, PolicyId, Unsolved};
+use mcbuilder_engine::runtime::{Model, Plan, PolicyId, Unsolved};
 use serde::Serialize;
 
 use crate::commands::{load_project, report_errors, threads_or_all};
@@ -28,11 +28,11 @@ pub(crate) struct RunOptions {
 }
 
 pub(crate) fn run(registry: &Registry, folder: &Path, options: &RunOptions) -> bool {
-    let Some((game, policies)) = prepare(registry, folder, &options.policies) else {
+    let Some((model, policies)) = prepare(registry, folder, &options.policies) else {
         return false;
     };
     let (plan, progress) = planned(options, policies.len());
-    let report = game.report_policies(&plan, &policies, |runs| progress.add(runs));
+    let report = model.report_policies(&plan, &policies, |runs| progress.add(runs));
     progress.finish();
     match report {
         Ok(report) => output(options.json, &report, || text::report(&report)),
@@ -44,11 +44,11 @@ pub(crate) fn run(registry: &Registry, folder: &Path, options: &RunOptions) -> b
 }
 
 pub(crate) fn options(registry: &Registry, folder: &Path, options: &RunOptions) -> bool {
-    let Some((game, policies)) = prepare(registry, folder, &options.policies) else {
+    let Some((model, policies)) = prepare(registry, folder, &options.policies) else {
         return false;
     };
     let (plan, progress) = planned(options, policies.len());
-    let report = game.options_report(&plan, &policies, |runs| progress.add(runs));
+    let report = model.options_report(&plan, &policies, |runs| progress.add(runs));
     progress.finish();
     match report {
         Ok(report) => output(options.json, &report, || text::options(&report)),
@@ -103,7 +103,7 @@ pub(crate) fn tree(registry: &Registry, folder: &Path, options: &TreeOptions) ->
             return false;
         }
     };
-    let Some((game, policies)) = prepare(registry, folder, &options.policies) else {
+    let Some((model, policies)) = prepare(registry, folder, &options.policies) else {
         return false;
     };
     let runs = options.runs.get();
@@ -130,9 +130,9 @@ pub(crate) fn tree(registry: &Registry, folder: &Path, options: &TreeOptions) ->
         }
         false
     };
-    let game = Arc::new(game);
+    let model = Arc::new(model);
     let progress = Progress::new("runs", Some(total));
-    let tree = game.tree(settings, |runs| progress.add(runs));
+    let tree = model.tree(settings, |runs| progress.add(runs));
     progress.finish();
     let tree = match tree {
         Ok(tree) => tree,
@@ -200,7 +200,7 @@ pub(crate) struct CombosOptions {
 }
 
 pub(crate) fn combos(registry: &Registry, folder: &Path, options: &CombosOptions) -> bool {
-    let Some((game, policies)) = prepare(registry, folder, &options.policies) else {
+    let Some((model, policies)) = prepare(registry, folder, &options.policies) else {
         return false;
     };
     let plan = Plan {
@@ -216,10 +216,10 @@ pub(crate) fn combos(registry: &Registry, folder: &Path, options: &CombosOptions
         measure: options.measure.clone(),
     };
     // What cannot be done is said by the report.
-    let work = game.combos_work(plan.players, settings.screen.get(), settings.top.get());
+    let work = model.combos_work(plan.players, settings.screen.get(), settings.top.get());
     let total = work.map(|work| work.saturating_mul(policies.len() as u64));
     let progress = Progress::new("runs", total);
-    let report = game.combos_report(&plan, &policies, &settings, |runs| progress.add(runs));
+    let report = model.combos_report(&plan, &policies, &settings, |runs| progress.add(runs));
     progress.finish();
     match report {
         Ok(report) => output(options.json, &report, || text::combos(&report)),
@@ -299,14 +299,14 @@ pub(crate) fn exact(
     json: bool,
     most: usize,
 ) -> bool {
-    let Some((game, policies)) = prepare(registry, folder, policies) else {
+    let Some((model, policies)) = prepare(registry, folder, policies) else {
         return false;
     };
     let progress = Progress::new("states followed", None);
     let mut followed = 0;
     let mut all = None;
     for policy in policies {
-        let solved = game.report_exact(policy, most, |states| {
+        let solved = model.report_exact(policy, most, |states| {
             progress.set(followed + states as u64);
         });
         let report = match solved {
@@ -356,22 +356,22 @@ pub(crate) struct TraceOptions {
 
 pub(crate) fn trace(registry: &Registry, folder: &Path, options: &TraceOptions) -> bool {
     let names: Vec<String> = options.policy.iter().cloned().collect();
-    let Some((game, policies)) = prepare(registry, folder, &names) else {
+    let Some((model, policies)) = prepare(registry, folder, &names) else {
         return false;
     };
     let [policy] = policies[..] else {
-        let names: Vec<&str> = game.policies().collect();
+        let names: Vec<&str> = model.policies().collect();
         complain!("error: choose a policy with --policy: {}", names.join(", "));
         return false;
     };
     let trace = if options.grant.is_empty() {
-        game.trace(policy, options.seed, options.run, options.campaign)
+        model.trace(policy, options.seed, options.run, options.campaign)
     } else {
         if options.campaign.get() > 1 {
             complain!("error: items can only be given without campaigns: leave out --campaign");
             return false;
         }
-        match game.trace_granting(policy, options.seed, options.run, &options.grant) {
+        match model.trace_granting(policy, options.seed, options.run, &options.grant) {
             Ok(trace) => trace,
             Err(message) => {
                 complain!("error: {message}");
@@ -388,7 +388,7 @@ fn prepare(
     registry: &Registry,
     folder: &Path,
     names: &[String],
-) -> Option<(Game, Vec<Option<PolicyId>>)> {
+) -> Option<(Model, Vec<Option<PolicyId>>)> {
     let project = match load_project(registry, folder).into_project() {
         Ok(project) => project,
         Err(errors) => {
@@ -396,15 +396,15 @@ fn prepare(
             return None;
         }
     };
-    let game = match Game::new(&project, registry) {
-        Ok(game) => game,
+    let model = match Model::new(&project, registry) {
+        Ok(model) => model,
         Err(errors) => {
             report_errors(&errors);
             return None;
         }
     };
-    match game.choose_policies(names) {
-        Ok(policies) => Some((game, policies)),
+    match model.choose_policies(names) {
+        Ok(policies) => Some((model, policies)),
         Err(message) => {
             complain!("error: {message}");
             None

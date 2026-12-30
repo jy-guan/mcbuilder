@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use super::reader::{At, Reader, valid_name};
-use crate::model::{Collection, Lasts, Project, Ref, Scalar, Table, TableKey, VarType, Variable};
+use crate::project::{Collection, Lasts, Project, Ref, Scalar, Table, TableKey, VarType, Variable};
 use crate::yaml::{Yaml, line_of};
 
 /// The most items a collection can start with. Every run gets its own copy, so a

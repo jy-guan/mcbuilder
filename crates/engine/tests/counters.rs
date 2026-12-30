@@ -6,7 +6,7 @@ use std::num::NonZeroU64;
 
 use mcbuilder_engine::Registry;
 use mcbuilder_engine::formula::State;
-use mcbuilder_engine::runtime::{Game, Plan, Solution};
+use mcbuilder_engine::runtime::{Model, Plan, Solution};
 
 use crate::common::{Small, agrees, close, held, number, plan};
 
@@ -32,7 +32,7 @@ card:
 plain: {}
 ";
 
-/// Every game has the collection `out`, which `card` moves itself to.
+/// Every model has the collection `out`, which `card` moves itself to.
 fn state(collections: &str) -> String {
     let out = if collections.contains("  out:") {
         ""
@@ -42,7 +42,7 @@ fn state(collections: &str) -> String {
     format!("variables:\n  x: {{ type: number, start: 0 }}\ncollections:\n{collections}{out}")
 }
 
-fn game(collections: &str, nodes: &str, policies: &str) -> Game {
+fn model(collections: &str, nodes: &str, policies: &str) -> Model {
     let state = state(collections);
     Small {
         state: &state,
@@ -57,21 +57,21 @@ fn game(collections: &str, nodes: &str, policies: &str) -> Game {
 const RANDOM: &str = "random: { type: random }\n";
 
 /// The first counter of each copy in a collection; -1 for one without.
-fn counts(game: &Game, state: &State, collection: &str) -> Vec<f64> {
-    let held = game.counters(state, collection).unwrap();
+fn counts(model: &Model, state: &State, collection: &str) -> Vec<f64> {
+    let held = model.counters(state, collection).unwrap();
     held.map(|counters| counters.first().map_or(-1.0, |c| c.1))
         .collect()
 }
 
-fn end(game: &Game) -> State {
-    let mut run = game.start(game.policies().next().and_then(|p| game.policy(p)), 1, 0);
+fn end(model: &Model) -> State {
+    let mut run = model.start(model.policies().next().and_then(|p| model.policy(p)), 1, 0);
     run.finish().unwrap();
     run.into_snapshot().state().clone()
 }
 
-fn solve(game: &Game, policy: &str) -> Solution {
-    let start = game.start(game.policy(policy), 0, 0).into_snapshot();
-    game.solve(start, 100_000).unwrap()
+fn solve(model: &Model, policy: &str) -> Solution {
+    let start = model.start(model.policy(policy), 0, 0).into_snapshot();
+    model.solve(start, 100_000).unwrap()
 }
 
 /// Nodes `a`, `n1` and so on, each with these effects, then an end.
@@ -88,21 +88,21 @@ fn copies_count_apart_and_keep_their_counts_as_they_move() {
 ";
     let back = "{ move: all, from: bench, to: owned }";
     let away = "{ move: all, from: owned, to: bench }";
-    let game = game(collections, &effects(&[TICK, back, TICK]), "");
-    let state = end(&game);
-    assert_eq!(counts(&game, &state, "owned"), [2.0, 1.0, -1.0]);
-    let counters: Vec<_> = game.counters(&state, "owned").unwrap().collect();
+    let model = model(collections, &effects(&[TICK, back, TICK]), "");
+    let state = end(&model);
+    assert_eq!(counts(&model, &state, "owned"), [2.0, 1.0, -1.0]);
+    let counters: Vec<_> = model.counters(&state, "owned").unwrap().collect();
     assert_eq!(counters[0], [("n", 2.0)]);
     assert!(counters[2].is_empty());
 
     // Away from the active collections they stop counting, and keep the count.
-    let state = end(&self::game(
+    let state = end(&self::model(
         collections,
         &effects(&[TICK, away, TICK, back, TICK]),
         "",
     ));
-    assert_eq!(held(&game, &state, "owned"), ["tally", "plain", "tally"]);
-    assert_eq!(counts(&game, &state, "owned"), [1.0, -1.0, 2.0]);
+    assert_eq!(held(&model, &state, "owned"), ["tally", "plain", "tally"]);
+    assert_eq!(counts(&model, &state, "owned"), [1.0, -1.0, 2.0]);
 }
 
 #[test]
@@ -114,10 +114,10 @@ fn every_third_time_exactly() {
         (8, 20.0, 2.0),
         (9, 30.0, 0.0),
     ] {
-        let game = game(collections, &effects(&vec![TICK; ticks]), "");
-        let state = end(&game);
-        assert_eq!(number(&game, &state, "x"), x, "{ticks}");
-        assert_eq!(counts(&game, &state, "owned"), [left], "{ticks}");
+        let model = model(collections, &effects(&vec![TICK; ticks]), "");
+        let state = end(&model);
+        assert_eq!(number(&model, &state, "x"), x, "{ticks}");
+        assert_eq!(counts(&model, &state, "owned"), [left], "{ticks}");
     }
 }
 
@@ -136,14 +136,14 @@ fn a_copy_drawn_from_items_is_new() {
         draw("b"),
         draw("d")
     );
-    let game = Small {
+    let model = Small {
         state: &state,
         items: &items,
         nodes: &nodes,
         ..Small::default()
     }
     .build();
-    assert_eq!(counts(&game, &end(&game), "owned"), [1.0, 0.0]);
+    assert_eq!(counts(&model, &end(&model), "owned"), [1.0, 0.0]);
 }
 
 /// `a` picks from `hand` and uses `ability`, or passes.
@@ -159,23 +159,23 @@ fn using(ability: &str) -> String {
 fn a_picked_copy_is_followed_as_its_counters_change() {
     // Changed, moved and changed again, with a copy alike left behind.
     let collections = "  hand: { start: { card: 2 } }\n  out: {}\n";
-    let game = game(collections, &using("grow"), RANDOM);
-    let solution = solve(&game, "random");
+    let model = model(collections, &using("grow"), RANDOM);
+    let solution = solve(&model, "random");
     assert_eq!(solution.ends.len(), 2);
     let picked = |end: &mcbuilder_engine::runtime::End| {
-        counts(&game, &end.state, "hand") == [0.0] && counts(&game, &end.state, "out") == [11.0]
+        counts(&model, &end.state, "hand") == [0.0] && counts(&model, &end.state, "out") == [11.0]
     };
     close(solution.chance(picked), 2.0 / 3.0);
-    agrees(&game, game.policy("random"), &solution);
+    agrees(&model, model.policy("random"), &solution);
 
     // Moved first, to where a copy alike is already.
     let collections = "  hand: { start: { card: 1 } }\n  out: { start: { card: 1 } }\n";
-    let game = self::game(
+    let model = self::model(
         collections,
         &using("move_first"),
         "p: { type: weighted, scores: { main.a: { pick: 1, pass: 0 } } }\n",
     );
-    assert_eq!(counts(&game, &end(&game), "out"), [0.0, 5.0]);
+    assert_eq!(counts(&model, &end(&model), "out"), [0.0, 5.0]);
 }
 
 #[test]
@@ -187,7 +187,7 @@ fn the_copy_picked_is_the_one_changed() {
 ";
     let state = state(collections);
     let items = ITEMS.replace("card:\n", "card:\n  tags: [c]\n");
-    let game = Small {
+    let model = Small {
         state: &state,
         items: &items,
         nodes,
@@ -195,16 +195,16 @@ fn the_copy_picked_is_the_one_changed() {
         ..Small::default()
     }
     .build();
-    let solution = solve(&game, "random");
+    let solution = solve(&model, "random");
     // Which of the two alike was picked shows in the order.
     assert_eq!(solution.ends.len(), 3);
     for expected in [[1.0, -1.0, 0.0], [0.0, -1.0, 1.0], [0.0, -1.0, 0.0]] {
         close(
-            solution.chance(|end| counts(&game, &end.state, "hand") == expected),
+            solution.chance(|end| counts(&model, &end.state, "hand") == expected),
             1.0 / 3.0,
         );
     }
-    agrees(&game, game.policy("random"), &solution);
+    agrees(&model, model.policy("random"), &solution);
 }
 
 #[test]
@@ -219,11 +219,11 @@ fn a_picked_copy_is_followed_through_a_move_of_everything() {
         )
     };
     let policies = "p: { type: weighted, scores: { main.a: { pick: 1, pass: 0 } } }\n";
-    let game = game(collections, &nodes(""), policies);
-    assert_eq!(counts(&game, &end(&game), "out"), [0.0, 1.0]);
+    let model = model(collections, &nodes(""), policies);
+    assert_eq!(counts(&model, &end(&model), "out"), [0.0, 1.0]);
 
-    let game = self::game(collections, &nodes(", { move: item, to: hand }"), policies);
-    let error = game.start(game.policy("p"), 1, 0).finish().unwrap_err();
+    let model = self::model(collections, &nodes(", { move: item, to: hand }"), policies);
+    let error = model.start(model.policy("p"), 1, 0).finish().unwrap_err();
     assert!(error.message.contains("no longer in 'hand'"), "{error}");
 }
 
@@ -235,16 +235,16 @@ fn equal_states_merge_and_different_counts_stay_apart() {
   b: { type: choice, pick: { from: hand }, do: [{ add: item.n, by: 1 }], next: c, pass: c }
   c: { type: end }
 ";
-    let game = game(collections, nodes, RANDOM);
-    let solution = solve(&game, "random");
+    let model = model(collections, nodes, RANDOM);
+    let solution = solve(&model, "random");
     // [0,0], [1,0], [0,1], [2,0], [0,2] and [1,1].
     assert_eq!(solution.ends.len(), 6);
     let found =
-        |expected: [f64; 2]| solution.chance(|end| counts(&game, &end.state, "hand") == expected);
+        |expected: [f64; 2]| solution.chance(|end| counts(&model, &end.state, "hand") == expected);
     close(found([1.0, 1.0]), 2.0 / 9.0);
     close(found([2.0, 0.0]), 1.0 / 9.0);
     close(found([1.0, 0.0]), 2.0 / 9.0);
-    agrees(&game, game.policy("random"), &solution);
+    agrees(&model, model.policy("random"), &solution);
 }
 
 #[test]
@@ -262,26 +262,27 @@ fn a_pile_tells_copies_with_different_counters_apart() {
   c: {{ type: end }}
 "
     );
-    let game = Small {
+    let model = Small {
         state: &state,
         items: ITEMS,
         nodes: &nodes,
         ..Small::default()
     }
     .build();
-    let start = game.start(None, 0, 0).into_snapshot();
-    let solution = game.solve(start, 100).unwrap();
+    let start = model.start(None, 0, 0).into_snapshot();
+    let solution = model.solve(start, 100).unwrap();
     assert_eq!(solution.ends.len(), 3);
     let found = |hand: [f64; 2], deck: f64| {
         solution.chance(|end| {
-            counts(&game, &end.state, "hand") == hand && counts(&game, &end.state, "deck") == [deck]
+            counts(&model, &end.state, "hand") == hand
+                && counts(&model, &end.state, "deck") == [deck]
         })
     };
     // Weights 1, 1 and 3.
     close(found([2.0, 0.0], 0.0), 3.0 / 5.0);
     close(found([0.0, 2.0], 0.0), 2.0 / 5.0 * 3.0 / 4.0);
     close(found([0.0, 0.0], 2.0), 2.0 / 5.0 * 1.0 / 4.0);
-    agrees(&game, None, &solution);
+    agrees(&model, None, &solution);
 }
 
 #[test]
@@ -289,21 +290,21 @@ fn a_counter_of_a_lasting_collection_lasts_a_campaign() {
     let collections = "  kept: { active: true, lasts: campaign, start: { tally: 1 } }
   lost: { active: true, start: { tally: 1 } }
 ";
-    let game = game(collections, &effects(&[TICK]), "");
+    let model = model(collections, &effects(&[TICK]), "");
     let campaign = NonZeroU64::new(3).unwrap();
     let plan = Plan {
         campaign,
         ..plan(None, 1, 2, 1)
     };
-    let found = game
+    let found = model
         .simulate(
             &plan,
             Vec::new,
             |all, run| {
                 let state = run.snapshot().state();
                 all.push([
-                    counts(&game, state, "kept")[0],
-                    counts(&game, state, "lost")[0],
+                    counts(&model, state, "kept")[0],
+                    counts(&model, state, "lost")[0],
                 ]);
             },
             |all, part| all.extend(part),
@@ -312,7 +313,7 @@ fn a_counter_of_a_lasting_collection_lasts_a_campaign() {
         .unwrap();
     let player = [[1.0, 1.0], [2.0, 1.0], [3.0, 1.0]];
     assert_eq!(found, [player, player].concat());
-    let third = game.trace(None, 1, 2, campaign);
+    let third = model.trace(None, 1, 2, campaign);
     assert_eq!(third.start_counters["kept"][0].0, [("n".to_string(), 2.0)]);
     assert_eq!(third.start_counters["lost"][0].0, [("n".to_string(), 0.0)]);
 }
@@ -320,13 +321,13 @@ fn a_counter_of_a_lasting_collection_lasts_a_campaign() {
 #[test]
 fn sum_adds_up_a_counter() {
     let collections = "  owned: { active: true, start: { tally: 2, card: 1, plain: 1 } }\n";
-    let game = game(
+    let model = model(
         collections,
         &effects(&[TICK, TICK, "{ set: x, to: \"sum(owned, 'n')\" }"]),
         "",
     );
-    let state = end(&game);
-    assert_eq!(number(&game, &state, "x"), 4.0);
+    let state = end(&model);
+    assert_eq!(number(&model, &state, "x"), 4.0);
 }
 
 #[test]
@@ -335,14 +336,14 @@ fn a_counter_is_never_minus_zero() {
     let nodes = "  a: { type: choice, pick: { from: owned }, do: [{ set: item.n, to: \"-item.n\" }], next: b, pass: b }
   b: { type: end }
 ";
-    let game = game(collections, nodes, RANDOM);
+    let model = model(collections, nodes, RANDOM);
     for run in 0..10 {
-        let mut traced = game.start(game.policy("random"), 1, run);
+        let mut traced = model.start(model.policy("random"), 1, run);
         traced.finish().unwrap();
-        let n = counts(&game, traced.snapshot().state(), "owned")[0];
+        let n = counts(&model, traced.snapshot().state(), "owned")[0];
         assert!(n.is_sign_positive());
     }
-    assert_eq!(solve(&game, "random").ends.len(), 1);
+    assert_eq!(solve(&model, "random").ends.len(), 1);
 }
 
 #[test]
@@ -352,7 +353,7 @@ fn what_a_picked_item_lacks_stops_the_run() {
   b: { type: end }
 ";
     let policies = "p: { type: weighted, scores: { main.a: { pick: 1, pass: 0 } } }\n";
-    let changed = game(collections, nodes, policies);
+    let changed = model(collections, nodes, policies);
     let error = changed
         .start(changed.policy("p"), 1, 0)
         .finish()
@@ -360,7 +361,7 @@ fn what_a_picked_item_lacks_stops_the_run() {
     assert_eq!(error.message, "item 'plain' has no counter 'n'");
     assert_eq!(error.path, "nodes.a.do[0].add");
 
-    let read = self::game(
+    let read = self::model(
         collections,
         &nodes.replace("add: item.n, by: 1", "add: x, by: item.n"),
         policies,
@@ -370,7 +371,7 @@ fn what_a_picked_item_lacks_stops_the_run() {
 
     // Too large, as for a variable.
     let collections = "  hand: { start: { card: 1 } }\n";
-    let large = self::game(
+    let large = self::model(
         collections,
         &nodes.replace("by: 1 }]", "by: 1e308 }, { add: item.n, by: 1e308 }]"),
         policies,
@@ -486,8 +487,8 @@ fn highest_and_lowest_read_counters() {
         ("highest(none, 'n')", 0.0),
     ] {
         let set = format!("{{ set: x, to: \"{source}\" }}");
-        let game = game(collections, &effects(&[&set]), "");
-        assert_eq!(number(&game, &end(&game), "x"), expected, "{source}");
+        let model = model(collections, &effects(&[&set]), "");
+        assert_eq!(number(&model, &end(&model), "x"), expected, "{source}");
     }
     // Two tallies, one ticked while the other was away, and a drum.
     let collections = "  owned: { active: true, start: { tally: 1, drum: 1 } }
@@ -501,8 +502,8 @@ fn highest_and_lowest_read_counters() {
         ("highest(owned, 'hits')", 2.0),
     ] {
         let set = format!("{{ set: x, to: \"{source}\" }}");
-        let game = game(collections, &effects(&[TICK, join, TICK, &set]), "");
-        assert_eq!(number(&game, &end(&game), "x"), expected, "{source}");
+        let model = model(collections, &effects(&[TICK, join, TICK, &set]), "");
+        assert_eq!(number(&model, &end(&model), "x"), expected, "{source}");
     }
 }
 
@@ -518,14 +519,14 @@ fn move_all_with_an_if_reads_each_copys_counters() {
     let items = ITEMS.replace("tally:\n", "tally:\n  tags: [counted]\n");
     let nodes = effects(&[TICK, join, TICK, back]);
     let state = state(collections);
-    let game = Small {
+    let model = Small {
         state: &state,
         items: &items,
         nodes: &nodes,
         ..Small::default()
     }
     .build();
-    let state = end(&game);
-    assert_eq!(held(&game, &state, "owned"), ["tally", "plain", "tally"]);
-    assert_eq!(counts(&game, &state, "owned"), [1.0, -1.0, 2.0]);
+    let state = end(&model);
+    assert_eq!(held(&model, &state, "owned"), ["tally", "plain", "tally"]);
+    assert_eq!(counts(&model, &state, "owned"), [1.0, -1.0, 2.0]);
 }

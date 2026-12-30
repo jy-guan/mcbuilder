@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use mcbuilder_engine::module::{ChanceCall, Input, Module, Use};
 use mcbuilder_engine::report::{TreeSettings, TreeStep};
-use mcbuilder_engine::{Game, Registry, load};
+use mcbuilder_engine::{Model, Registry, load};
 use serde_json::{Value, json};
 
 /// Long enough for anything here on a slow machine.
@@ -21,7 +21,7 @@ const PATIENCE: Duration = Duration::from_secs(120);
 /// More runs than will ever be finished.
 const ENDLESS: u64 = 1 << 50;
 
-const GAME: &str = "version: 1
+const PROJECT: &str = "version: 1
 name: Toss
 start: main
 include: { state: state.yaml, graphs: main.yaml, policies: policies.yaml, metrics: metrics.yaml }
@@ -122,7 +122,7 @@ impl Answer {
 fn start() -> Server {
     let files: Files = Arc::default();
     for (name, content) in [
-        ("game.yaml", GAME),
+        ("project.yaml", PROJECT),
         (
             "state.yaml",
             "variables:\n  x: { type: number, start: 0 }\n",
@@ -389,10 +389,10 @@ fn a_job_tries_the_options_and_can_be_cancelled() {
 /// Gives the project three items, and a `combos` block.
 fn with_combos(server: &Server) {
     let include = "items: items.yaml, graphs: main.yaml";
-    let game = GAME.replace("graphs: main.yaml", include);
+    let main = PROJECT.replace("graphs: main.yaml", include);
     server.set(
-        "game.yaml",
-        &format!("{game}combos: {{ into: owned }}\nsignals: {{ win: win }}\n"),
+        "project.yaml",
+        &format!("{main}combos: {{ into: owned }}\nsignals: {{ win: win }}\n"),
     );
     server.set(
         "state.yaml",
@@ -534,14 +534,14 @@ nodes:
   down: { type: end, outcome: down }
 ";
 
-/// The game of the files of `server`, as the engine itself loads it.
-fn direct(server: &Server) -> Arc<Game> {
+/// The model of the files of `server`, as the engine itself loads it.
+fn direct(server: &Server) -> Arc<Model> {
     let registry = Registry::default();
     let files = server.files.lock().unwrap().clone();
     let loaded = load(&registry, |file| {
         files.get(file).cloned().ok_or("not found".to_string())
     });
-    Arc::new(Game::new(&loaded.into_project().unwrap(), &registry).unwrap())
+    Arc::new(Model::new(&loaded.into_project().unwrap(), &registry).unwrap())
 }
 
 fn steps(path: &str) -> Value {
@@ -552,7 +552,7 @@ fn steps(path: &str) -> Value {
 #[test]
 fn a_tree_job_opens_its_start_and_then_any_node() {
     let server = start();
-    server.set("game.yaml", WITH_SUB);
+    server.set("project.yaml", WITH_SUB);
     server.set("main.yaml", CALLING);
     server.set("sub.yaml", SUB);
     assert_eq!(server.get("/api/project").json()["graphs"], json!(["sub"]));
@@ -577,14 +577,14 @@ fn a_tree_job_opens_its_start_and_then_any_node() {
         let job = server.finished(request);
         assert_eq!(job["state"], "done", "{job}");
         let id = &job["id"];
-        let game = direct(&server);
+        let model = direct(&server);
         let settings = TreeSettings {
             seed: 3,
             runs: 1000.try_into().unwrap(),
             unfold: unfold.clone(),
-            ..TreeSettings::new(game.choose_policies(&[]).unwrap())
+            ..TreeSettings::new(model.choose_policies(&[]).unwrap())
         };
-        let tree = game.tree(settings, |_| {}).unwrap();
+        let tree = model.tree(settings, |_| {}).unwrap();
         let same = |path: &str| {
             let steps_of = TreeStep::parse_path(path).unwrap();
             let expected = tree.open(&steps_of, |_| {}).unwrap();
