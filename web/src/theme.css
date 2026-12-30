@@ -89,8 +89,11 @@ header h1 {
 
 header nav {
   display: flex;
-  gap: 1rem;
-  flex: 1;
+  /* The links take a line of their own before they go on two lines. */
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  flex: 1 0 auto;
+  max-width: 100%;
 }
 
 header a {
