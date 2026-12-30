@@ -770,11 +770,17 @@ before that change, in seconds:
 
 ## Later milestones
 
+**Agreed: the command comes first.** Each later milestone ships as `mcb` output and JSON first. It
+gets a web page only where clicking around pays off, as for the tree. The current page stays, and no
+low-code builder replaces it. Files stay editable in the editor with the schema. A page can reload
+when a file changes. For a quick look at results, a tool outside this repo can read the JSON or CSV.
+
 <!-- The numbers are milestone numbers, so this list starts at 4. -->
 <!-- markdownlint-disable MD029 -->
 
 4. **Edit functions:** graph canvas, item and event forms, save to files, before/after comparison.
-   Node positions live in a separate layout file.
+   Node positions live in a separate layout file. By the rule above, the canvas and the forms come
+   only if editing in the editor is not enough. The before/after comparison comes first.
 5. **Balance targets:** pass/fail rules, then possibly automatic adjustment.
 6. **Skill ladder:** policies in a declared order, from a new player to an expert. A policy can
    switch skills on and off. The report gives what each rung adds. It also gives how much of the
