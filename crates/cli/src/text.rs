@@ -1528,20 +1528,11 @@ fn tree_node(out: &mut String, info: &TreeInfo, node: &Node, depth: u32) {
 }
 
 /// What a search of the runs found.
-pub(crate) fn found(info: &TreeInfo, found: &Found) -> String {
+/// What a search found. With `within`, the paths are those to where that collection held the item.
+pub(crate) fn found(info: &TreeInfo, found: &Found, within: Option<&str>) -> String {
     let mut out = tree_heading(info);
     match &found.search {
-        Searched::Name {
-            name,
-            within: Some(within),
-            ..
-        } => {
-            prose(
-                &mut out,
-                &format!("Search for the item '{name}' in '{within}'."),
-            );
-        }
-        Searched::Name { name, matched, .. } => {
+        Searched::Name { name, matched } => {
             let matched: Vec<&str> = matched
                 .iter()
                 .map(|what| match what {
@@ -1565,19 +1556,39 @@ pub(crate) fn found(info: &TreeInfo, found: &Found) -> String {
     }
     out.push('\n');
     let mut lines = vec![Branch::Cells(String::new(), tree_names(info))];
-    let all = found.policies.iter().map(chance).collect();
-    lines.push(Branch::Cells("runs that found it".to_string(), all));
-    if found.paths.is_empty() {
+    let shares = |policies: &[Chance]| policies.iter().map(chance).collect();
+    lines.push(Branch::Cells(
+        "runs that found it".to_string(),
+        shares(&found.policies),
+    ));
+    for held in &found.held {
+        let label = format!("in {}", held.collection);
+        lines.push(Branch::Cells(label, shares(&held.policies)));
+    }
+    let mut note = None;
+    let (mut paths, mut others) = (&found.paths, &found.others);
+    let mut heading = "The path to the first step found".to_string();
+    if paths.is_empty() {
+        note = Some("No run found it.".to_string());
+    } else if let Some(within) = within {
+        match found.held.iter().find(|held| held.collection == within) {
+            Some(held) => {
+                (paths, others) = (&held.paths, &held.others);
+                heading = format!("The path to the first step after which '{within}' held it");
+            }
+            None => note = Some(format!("No run had it in '{within}'.")),
+        }
+    }
+    if let Some(note) = note {
         columns(&mut out, &lines, false);
-        out.push_str("\nNo run found it.\n");
+        out.push_str(&format!("\n{note}\n"));
         return out;
     }
     lines.push(Branch::Line(String::new()));
-    lines.push(Branch::Line(
-        "The path to the first step found, most likely first. Each can be given to --open."
-            .to_string(),
-    ));
-    for path in &found.paths {
+    lines.push(Branch::Line(format!(
+        "{heading}, most likely first. Each can be given to --open."
+    )));
+    for path in paths {
         let label = if path.path.is_empty() {
             "(the start)".to_string()
         } else {
@@ -1587,7 +1598,6 @@ pub(crate) fn found(info: &TreeInfo, found: &Found) -> String {
         let cells = cells.map(|found| found.as_ref().map_or("-".to_string(), chance));
         lines.push(Branch::Cells(label, cells.collect()));
     }
-    let others = &found.others;
     if others.paths > 0 {
         let shares: Vec<String> = others
             .runs

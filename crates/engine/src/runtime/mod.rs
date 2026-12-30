@@ -468,6 +468,15 @@ impl Model {
         &self.collections[index]
     }
 
+    /// The names of the collections, in the order of the project.
+    pub(crate) fn collection_names(&self) -> impl ExactSizeIterator<Item = &str> + Clone {
+        self.collections.iter().map(String::as_str)
+    }
+
+    pub(crate) fn item_names(&self) -> impl Iterator<Item = &str> + Clone {
+        self.items.iter().map(|item| item.name.as_str())
+    }
+
     pub(crate) fn item_count(&self) -> usize {
         self.items.len()
     }

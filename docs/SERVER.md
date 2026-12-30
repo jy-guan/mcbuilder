@@ -157,7 +157,6 @@ server opens one node at a time, and a request waits its turn.
 
 ```yaml
 name: lucky_coin            # a node, outcome, option or item
-in: owned                   # optional, with name only: the collection that must hold the item
 # or
 formula: "gold >= 20"       # true or false, with no item
 ```
@@ -165,6 +164,9 @@ formula: "gold >= 20"       # true or false, with no item
 The request has exactly one of `name` and `formula`, and the server refuses unknown fields. The
 answer, with status 200, is what was found, as `found` in `mcb tree --search` with `--json`.
 
+For an item, `held` in the answer has one entry for each collection that held it. The request cannot
+ask for one collection.
+
 The statuses are those of a request to open a node. Status 422 also covers a name that nothing has,
-an unknown collection, and a formula that does not compile. A search waits its turn with the
+and a formula that does not compile. A search waits its turn with the
 requests to open a node.

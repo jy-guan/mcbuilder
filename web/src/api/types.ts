@@ -401,7 +401,11 @@ paths: Array<FoundPath>,
 /**
  * The paths that are not listed.
  */
-others: OtherPaths, };
+others: OtherPaths, 
+/**
+ * For an item, each collection that held it in some run, in the order of the project.
+ */
+held: Array<HeldIn>, };
 
 /**
  * The runs whose first step found is at the end of a path.
@@ -442,6 +446,23 @@ export type Held = { runs: number,
  * Of all the runs.
  */
 share: number, low: number, high: number, };
+
+/**
+ * For an item: the runs that had it in one collection.
+ */
+export type HeldIn = { collection: string, 
+/**
+ * For each policy, the runs whose collection held it after some step, or at the start.
+ */
+policies: Array<Chance>, 
+/**
+ * The paths to the first step after which the collection held it, the most likely first.
+ */
+paths: Array<FoundPath>, 
+/**
+ * The paths that are not listed.
+ */
+others: OtherPaths, };
 
 export type ItemShare = { item: string, share: number, };
 
@@ -844,20 +865,12 @@ gaps: Array<Gap>, policies: Array<PolicyReport>, };
 /**
  * The body of a request to search a tree: a name or a formula.
  */
-export type SearchRequest = { name?: string, formula?: string, 
-/**
- * With `name` only: the collection that must hold the item.
- */
-in?: string, };
+export type SearchRequest = { name?: string, formula?: string, };
 
 /**
  * What was asked.
  */
-export type Searched = { "kind": "name", name: string, 
-/**
- * The collection that had to hold the item.
- */
-in?: string, matched: Array<Matched>, } | { "kind": "formula", formula: string, };
+export type Searched = { "kind": "name", name: string, matched: Array<Matched>, } | { "kind": "formula", formula: string, };
 
 /**
  * The `signals` of `project.yaml`, with `None` for what is left out.

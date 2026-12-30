@@ -35,7 +35,7 @@ use crate::runtime::{
 
 mod search;
 
-pub use self::search::{Found, FoundPath, Matched, OtherPaths, Search, Searched};
+pub use self::search::{Found, FoundPath, HeldIn, Matched, OtherPaths, Search, Searched};
 
 /// About as many runs as a thread takes at once in a replay.
 const BATCH: usize = 64;
@@ -449,12 +449,12 @@ struct Moved {
 
 /// The runs at an opened node, and the exact numbers of each policy there.
 #[derive(Clone)]
-struct Held {
+struct Kept {
     runs: Arc<Runs>,
     exact: Arc<Vec<Exact>>,
 }
 
-impl Held {
+impl Kept {
     /// About the memory that it takes.
     fn size(&self) -> usize {
         let runs = self.runs.iter().flatten();
@@ -560,7 +560,7 @@ struct Branch {
 /// The runs and exact numbers of an opened node, kept.
 struct Entry {
     at: Vec<StepKey>,
-    held: Held,
+    held: Kept,
     bytes: usize,
     used: u64,
 }
@@ -576,7 +576,7 @@ struct Cache {
 impl Cache {
     /// The runs of the longest node kept that is on the way to `path`, and how
     /// long it is.
-    fn on_the_way(&mut self, path: &[StepKey]) -> Option<(usize, Held)> {
+    fn on_the_way(&mut self, path: &[StepKey]) -> Option<(usize, Kept)> {
         self.tick += 1;
         let entry = self
             .entries
@@ -589,7 +589,7 @@ impl Cache {
 
     /// Keeps the runs of a node, if they fit, and drops those least recently
     /// used until all fit.
-    fn keep(&mut self, at: Vec<StepKey>, held: &Held, limit: usize) {
+    fn keep(&mut self, at: Vec<StepKey>, held: &Kept, limit: usize) {
         if self.entries.iter().any(|entry| entry.at == at) {
             return;
         }
@@ -798,7 +798,7 @@ impl Tree {
     }
 
     /// The node after the steps that every run begins with, and those steps.
-    fn root(&self, observer: &impl Observer) -> Result<(Held, Vec<StepKey>), TreeError> {
+    fn root(&self, observer: &impl Observer) -> Result<(Kept, Vec<StepKey>), TreeError> {
         {
             let mut cache = lock(&self.cache);
             if let Some(chain) = cache.root.clone()
@@ -816,7 +816,7 @@ impl Tree {
         let mut chain = Vec::new();
         let states = self.extend(&mut runs, &mut chain, 0, states, &mut Vec::new(), observer)?;
         let exact = self.settle(states, &runs, chain.len());
-        let held = Held {
+        let held = Kept {
             runs: Arc::new(runs),
             exact: Arc::new(exact),
         };
@@ -827,7 +827,7 @@ impl Tree {
     }
 
     /// The node of a path.
-    fn node(&self, path: &[StepKey], observer: &impl Observer) -> Result<Held, TreeError> {
+    fn node(&self, path: &[StepKey], observer: &impl Observer) -> Result<Kept, TreeError> {
         let kept = lock(&self.cache).on_the_way(path);
         let (done, from) = match kept {
             Some((length, held)) if length == path.len() => return Ok(held),
@@ -873,7 +873,7 @@ impl Tree {
             let taken = taken.iter().map(|key| self.step(key)).collect();
             return Err(TreeError::Untaken { taken });
         }
-        let held = Held {
+        let held = Kept {
             runs: Arc::new(runs),
             exact: Arc::new(exact),
         };
@@ -1099,7 +1099,7 @@ impl Tree {
     /// The children of a node `depth` steps down, and those not shown.
     fn children(
         &self,
-        node: &Held,
+        node: &Kept,
         depth: usize,
         observer: &impl Observer,
     ) -> Result<(Vec<Child>, Others), TreeError> {
@@ -1232,7 +1232,7 @@ impl Tree {
     }
 
     /// The numbers of a node with this path, for each policy.
-    fn numbers(&self, node: &Held, path: &[TreeStep]) -> Vec<NodePolicy> {
+    fn numbers(&self, node: &Kept, path: &[TreeStep]) -> Vec<NodePolicy> {
         let info = self.info();
         let exact = |index: usize| {
             let held = &node.runs[index];
@@ -1586,7 +1586,7 @@ mod tests {
     }
 
     /// The node of a path, with the spreads there.
-    fn held(tree: &Tree, path: &[TreeStep]) -> Held {
+    fn held(tree: &Tree, path: &[TreeStep]) -> Kept {
         let keys: Vec<StepKey> = path
             .iter()
             .map(|s| tree.model.step_key(&tree.rules, &s.node, &s.way).unwrap())

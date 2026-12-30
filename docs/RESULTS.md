@@ -29,7 +29,7 @@ A project with its own Rust modules has its own program, which you use instead o
 | `--grant A,B` | `trace` | Give the run these items, one or more, as `combos` does |
 | `--open PATH` | `tree` | The node to open, such as `"climb.fight: cleared > climb.at_top: between > climb.between: shop"`. The default is the start. You can give it several times |
 | `--search NAME` | `tree` | [Find](#search-the-tree) a node, outcome, option or item, in place of the tree |
-| `--in COLLECTION` | `tree` | With `--search`: find only where this collection holds the item |
+| `--in COLLECTION` | `tree` | With `--search ITEM`: list the paths to where this collection held it |
 | `--find FORMULA` | `tree` | [Find](#search-the-tree) where a formula is first true, in place of the tree |
 | `--unfold GRAPH` | `tree` | Show the steps inside this graph. You can give it several times |
 | `--depth N` | `tree` | Levels to open below the node, default 3 |
@@ -349,7 +349,8 @@ policy.
 
 `--search NAME` and `--find FORMULA` find the first step of each run that has something. You can
 give one of the two, without `--open` and `--depth`. The search plays every run of every policy
-once more, with the seed and runs of the tree. A run stops at its first find.
+once more, with the seed and runs of the tree. A run stops at its first find. A run of a search
+for an item goes on until it has a find in each collection, or until it ends.
 
 **A name** can be any of these, and a step that matches any of them counts:
 
@@ -364,11 +365,15 @@ graph grants is found at the step of that `call`. A node, option or outcome that
 folded graphs can never be a step. The result has a note that says which graph to unfold.
 
 **An item in a collection.** A search by name counts every way that a run meets an item. For
-example, an item in a collection of offers counts, though the run can pass it. `--in COLLECTION`
-asks for one collection. The name must then be an item. A run finds it at the first step after
-which that collection holds a copy, or at the start if it holds one there. A `pick` or a draw that
-names the item does not count alone. A node or a way of the same name does not count. In `tower`,
-`--search lucky_coin --in owned` finds the runs that got the coin, not all runs that saw it.
+example, an item in a collection of offers counts, though the run can pass it. For an item, the
+search also gives one share for each collection that held it. A run counts for a collection at the
+first step after which the collection holds a copy. It counts at the start if the collection holds
+one there. In `tower`, `owned` gives the runs that got `lucky_coin`, and `offers` gives the runs
+that saw it in an offer. A collection that no run used for the item is not in the list.
+
+The text shows these shares and lists the paths to the first find anywhere. With `--in COLLECTION`,
+it lists the paths to the first step after which that collection held the item. `--in` changes only
+the text, because `--json` always has every collection.
 
 **A formula** is true or false, and cannot use `item`. The engine checks it on the state at the
 start, and then on the state after each step. So a search sees the state between steps only. It
@@ -383,7 +388,7 @@ With `--json`, the result has the facts of the tree and `found`:
 
 ```yaml
 found:
-  search: { kind: name, name: lucky_coin, matched: [item] }   # and `in`, if asked
+  search: { kind: name, name: lucky_coin, matched: [item] }
   # or { kind: formula, formula: "floor >= 3" }
   notes: []
   policies: [{ runs: 874, share: 0.437, low: 0.415, high: 0.459 }]
@@ -394,6 +399,11 @@ found:
         - { node: climb.between, way: shop }
       policies: [{ runs: 457, share: 0.229, low: 0.211, high: 0.247 }]   # null without runs
   others: { paths: 0, runs: [0] }
+  held:                       # for an item, one entry for each collection that held it
+    - collection: owned
+      policies: [{ runs: 445, share: 0.223, low: 0.205, high: 0.241 }]
+      paths: []               # like `paths` above, to the first step after which it held a copy
+      others: { paths: 0, runs: [0] }
 ```
 
 ### Several paths
@@ -406,8 +416,8 @@ that is reached. The command then exits with status 1. With `--json`, `nodes` is
 ### The Tree page
 
 The [server](SERVER.md) shows the tree in a browser. It searches by name or by formula, and opens
-the ways to the first paths that it found. For a name, you can choose the collection that must hold
-the item. You can pin a line. The address of the page keeps the
+the ways to the first paths that it found. For an item, a table has one share for each
+collection, and you choose whose paths it lists. You can pin a line. The address of the page keeps the
 pins, so they survive a reload and a new tree. A pin whose path no longer occurs says so, with the
 part that is still reached. **Close all but pinned** closes the other lines, and **Side by side**
 shows the panels of all pins.

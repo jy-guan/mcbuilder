@@ -1099,7 +1099,7 @@ fn several_paths_are_opened_in_turn_and_a_lost_one_says_so() {
 }
 
 #[test]
-fn tree_search_can_name_the_collection_that_holds_the_item() {
+fn tree_search_shows_each_collection_and_lists_the_paths_of_one() {
     let arguments = [
         "tree",
         "--runs",
@@ -1109,34 +1109,73 @@ fn tree_search_can_name_the_collection_that_holds_the_item() {
         "--search",
         "lucky_coin",
     ];
-    let owned = [&arguments[..], &["--in", "owned"]].concat();
-    let output = mcb(&owned, "tower");
-    assert!(output.status.success(), "{}", text(&output.stderr));
-    let found = text(&output.stdout);
-    assert!(
-        found.contains("Search for the item 'lucky_coin' in 'owned'."),
-        "{found}"
-    );
-
-    let runs = |arguments: &[&str]| {
-        let found = json(&[arguments, &["--json"]].concat(), "tower");
-        let runs = found["found"]["policies"][0]["runs"].as_u64().unwrap();
-        (runs, found["found"]["search"].clone())
+    let with = |more: &[&str]| {
+        let output = mcb(&[&arguments[..], more].concat(), "tower");
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        text(&output.stdout)
     };
-    let (any, asked) = runs(&arguments);
-    assert!(asked.get("in").is_none());
-    let (held, asked) = runs(&owned);
-    assert_eq!(asked["in"], "owned");
-    assert!(held > 0 && held < any);
+    let any = with(&[]);
+    for row in ["runs that found it", "in owned", "in offers"] {
+        assert!(
+            any.lines().any(|line| line.starts_with(row)),
+            "{row}: {any}"
+        );
+    }
+    assert!(any.contains("The path to the first step found"), "{any}");
+    let owned = with(&["--in", "owned"]);
+    assert!(
+        owned.contains("The path to the first step after which 'owned' held it"),
+        "{owned}"
+    );
+    // The same shares, and other paths.
+    let shares = |found: &str| found.split("The path").next().unwrap().to_string();
+    assert_eq!(shares(&any), shares(&owned));
+    assert_ne!(any, owned);
 
-    let output = mcb(&[&arguments[..], &["--in", "owed"]].concat(), "tower");
-    assert_eq!(output.status.code(), Some(1));
-    let error = text(&output.stderr);
-    assert!(error.contains("did you mean 'owned'?"), "{error}");
+    let found = |more: &[&str]| json(&[&arguments[..], &["--json"], more].concat(), "tower");
+    let all = found(&[]);
+    assert_eq!(found(&["--in", "owned"]), all);
+    assert_eq!(all["found"]["held"][0]["collection"], "owned");
+    assert_eq!(all["found"]["held"][1]["collection"], "offers");
+
+    let failed = |more: &[&str]| {
+        let output = mcb(&[more, &["--policy", "random"]].concat(), "tower");
+        assert_eq!(output.status.code(), Some(1), "{more:?}");
+        text(&output.stderr)
+    };
+    let error = failed(&["tree", "--search", "lucky_coin", "--in", "owed"]);
+    assert!(
+        error.contains("no collection called 'owed' (did you mean 'owned'?)"),
+        "{error}"
+    );
+    let error = failed(&["tree", "--search", "shop.buy", "--in", "owned"]);
+    assert!(
+        error.contains("'--in' needs an item: no item is called 'shop.buy'"),
+        "{error}"
+    );
     for wrong in [
         &["tree", "--in", "owned"][..],
         &["tree", "--find", "floor > 1", "--in", "owned"],
     ] {
         assert_eq!(mcb(wrong, "tower").status.code(), Some(2), "{wrong:?}");
     }
+
+    // A policy that never buys owns nothing that it saw.
+    let output = mcb(
+        &[
+            "tree",
+            "--runs",
+            "2000",
+            "--policy",
+            "combo_seeker",
+            "--search",
+            "lucky_coin",
+            "--in",
+            "owned",
+        ],
+        "tower",
+    );
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    let none = text(&output.stdout);
+    assert!(none.contains("No run had it in 'owned'."), "{none}");
 }

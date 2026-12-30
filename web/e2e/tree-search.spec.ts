@@ -51,9 +51,24 @@ const selected = (page: Page) => page.locator('[role="treeitem"][aria-selected="
 
 /** Compares what the page shows of a search with what is printed. */
 async function shows(page: Page, found: Found) {
-  await expect(
-    page.getByRole('list', { name: 'Runs that found it' }).getByRole('listitem'),
-  ).toHaveText(found.policies.map((chance, i) => `${two[i]}: ${counted(chance, settings.runs)}`));
+  if (found.held.length === 0) {
+    await expect(
+      page.getByRole('list', { name: 'Runs that found it' }).getByRole('listitem'),
+    ).toHaveText(found.policies.map((chance, i) => `${two[i]}: ${counted(chance, settings.runs)}`));
+  } else {
+    const table = page.getByRole('table', { name: 'Runs that found it' });
+    await expect(table.getByRole('columnheader')).toHaveText([
+      'Anywhere',
+      ...found.held.map((one) => one.collection),
+    ]);
+    const columns = [found, ...found.held];
+    for (const [i, policy] of two.entries()) {
+      const row = table.getByRole('row').filter({ hasText: policy });
+      await expect(row.getByRole('cell')).toHaveText(
+        columns.map((column) => format.percent(column.policies[i]!.share)),
+      );
+    }
+  }
   await expect(paths(page)).toHaveText(
     found.paths.map((one) => {
       const last = one.path.at(-1);
@@ -101,27 +116,31 @@ test('finds by name and by formula what mcb tree finds on tower', async ({ page 
   await shows(page, formula);
   await expect(panelPath(page)).toHaveText(pathText(formula.paths[0]!.path));
 
-  const owned = printedSearch(example('tower'), settings, { name: 'lucky_coin', in: 'owned' }).found;
-  expect(owned.policies[0]!.runs).toBeLessThan(name.policies[0]!.runs);
-  await page.getByRole('radiogroup', { name: 'Search for' }).getByText('Name').click();
-  await page.getByRole('combobox', { name: 'Held in' }).selectOption('owned');
-  await search(page, 'Name', 'lucky_coin');
-  await shows(page, owned);
-  await expect(panelPath(page)).toHaveText(pathText(owned.paths[0]!.path));
-
   await search(page, 'Formula', 'flor > 1');
   await expect(page.getByText("no variable called 'flor' (did you mean 'floor'?)")).toBeVisible();
   await expect(paths(page)).toHaveCount(0);
-  // A node is not an item, so a collection refuses it.
-  await page.getByRole('radiogroup', { name: 'Search for' }).getByText('Name').click();
-  await search(page, 'Name', 'shop.buy');
-  await expect(page.getByText("no item is called 'shop.buy'")).toBeVisible();
-  await page.getByRole('combobox', { name: 'Held in' }).selectOption('');
   await search(page, 'Name', 'shop.buy');
   await expect(page.getByRole('region', { name: 'Found' })).toContainText(
     'shop.buy is inside the folded graph shop: unfold it to find its steps.',
   );
   await expect(page.getByText('No run found it.')).toBeVisible();
+});
+
+test('shows an item in each collection, and opens a path to one', async ({ page }) => {
+  await open(page);
+  const found = printedSearch(example('tower'), settings, { name: 'lucky_coin' }).found;
+  expect(found.held.map((one) => one.collection)).toEqual(['owned', 'offers']);
+  await search(page, 'Name', 'lucky_coin');
+  await shows(page, found);
+  const owned = found.held[0]!;
+  await page.getByRole('radiogroup', { name: 'Paths for' }).getByText('owned').click();
+  await shows(page, { ...found, paths: owned.paths, others: owned.others });
+  await paths(page).nth(1).getByRole('button').click();
+  await expect(panelPath(page)).toHaveText(pathText(owned.paths[1]!.path));
+  await expect(selected(page)).toHaveCount(1);
+  // Another search starts at the paths of anywhere.
+  await search(page, 'Name', 'loaded_dice');
+  await expect(page.getByRole('radio', { name: 'Anywhere' })).toBeChecked();
 });
 
 test('keeps pins through a reload, and shows them side by side', async ({ page }) => {

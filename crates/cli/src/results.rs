@@ -87,6 +87,8 @@ pub(crate) struct TreeOptions {
     pub open: Vec<String>,
     /// What to find in place of opening a node.
     pub search: Option<Search>,
+    /// The collection whose paths the text of an item search lists.
+    pub within: Option<String>,
     pub unfold: Vec<String>,
     pub depth: u32,
     pub json: bool,
@@ -168,10 +170,20 @@ pub(crate) fn tree(registry: &Registry, folder: &Path, options: &TreeOptions) ->
             Ok(found) => found,
             Err(error) => return fail(error),
         };
+        let within = options.within.as_deref();
+        if let (Some(within), Search::Name(name)) = (within, search) {
+            if let Err(error) = tree.check_item(name) {
+                complain!("error: '--in' needs an item: {error}");
+                return false;
+            }
+            if let Err(error) = tree.check_collection(within) {
+                return fail(error);
+            }
+        }
         let info = tree.info();
         let mut value = serde_json::to_value(&info).expect("plain data");
         value["found"] = serde_json::to_value(&found).expect("plain data");
-        return output(options.json, &value, || text::found(&info, &found));
+        return output(options.json, &value, || text::found(&info, &found, within));
     }
     let progress = Progress::new("run steps replayed", None);
     let several = paths.len() > 1;

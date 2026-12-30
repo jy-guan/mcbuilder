@@ -6,8 +6,8 @@ use std::collections::HashMap;
 use serde::Serialize;
 
 use super::{Chance, Tree, TreeError, TreeStep};
-use crate::error::Error;
-use crate::formula::{Compiled, Env};
+use crate::error::{Error, suggestion};
+use crate::formula::{Compiled, Env, ItemId};
 use crate::project::Origin;
 use crate::runtime::{Failure, Named, Observer, Snapshot, StepKey};
 
@@ -20,12 +20,8 @@ const CHUNK: u64 = 8192;
 /// What to search the runs for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Search {
-    /// A node, outcome, option or item. With `within`, it is an item, and only a collection of
-    /// that name counts.
-    Name {
-        name: String,
-        within: Option<String>,
-    },
+    /// A node, outcome, option or item.
+    Name(String),
     /// A formula that is true or false, with no `item`.
     Formula(String),
 }
@@ -46,17 +42,8 @@ pub enum Matched {
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub enum Searched {
-    Name {
-        name: String,
-        /// The collection that had to hold the item.
-        #[serde(rename = "in", skip_serializing_if = "Option::is_none")]
-        #[cfg_attr(feature = "ts", ts(optional))]
-        within: Option<String>,
-        matched: Vec<Matched>,
-    },
-    Formula {
-        formula: String,
-    },
+    Name { name: String, matched: Vec<Matched> },
+    Formula { formula: String },
 }
 
 /// What a search found. Every share is of all runs of a policy.
@@ -69,6 +56,21 @@ pub struct Found {
     /// For each policy, the runs that found it anywhere.
     pub policies: Vec<Chance>,
     /// The paths to the first steps found, the most likely first.
+    pub paths: Vec<FoundPath>,
+    /// The paths that are not listed.
+    pub others: OtherPaths,
+    /// For an item, each collection that held it in some run, in the order of the project.
+    pub held: Vec<HeldIn>,
+}
+
+/// For an item: the runs that had it in one collection.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct HeldIn {
+    pub collection: String,
+    /// For each policy, the runs whose collection held it after some step, or at the start.
+    pub policies: Vec<Chance>,
+    /// The paths to the first step after which the collection held it, the most likely first.
     pub paths: Vec<FoundPath>,
     /// The paths that are not listed.
     pub others: OtherPaths,
@@ -98,7 +100,104 @@ enum Finder {
     Formula(Compiled),
 }
 
+/// One run that found something.
+struct Hit {
+    /// The steps to the last find, or further.
+    path: Vec<StepKey>,
+    /// The length of the path at each first find: anywhere, and then in each collection.
+    at: Vec<Option<usize>>,
+}
+
+/// The first finds of one thing, counted by their paths.
+struct Tally {
+    paths: HashMap<Vec<StepKey>, Vec<u64>>,
+    /// The runs that found it, for each policy.
+    found: Vec<u64>,
+}
+
+impl Tally {
+    fn new(policies: usize) -> Self {
+        Self {
+            paths: HashMap::new(),
+            found: vec![0; policies],
+        }
+    }
+
+    /// Counts one run of the policy at `index`, which found it at the end of `path`.
+    fn add(&mut self, index: usize, path: &[StepKey]) {
+        self.found[index] += 1;
+        match self.paths.get_mut(path) {
+            Some(counts) => counts[index] += 1,
+            None => {
+                let mut counts = vec![0; self.found.len()];
+                counts[index] = 1;
+                self.paths.insert(path.to_vec(), counts);
+            }
+        }
+    }
+
+    /// The shares of each policy, the paths that are listed, and the rest.
+    fn finish(self, tree: &Tree) -> (Vec<Chance>, Vec<FoundPath>, OtherPaths) {
+        let runs = tree.settings.runs.get();
+        let share = |count: u64| Chance::of(count, runs).expect("a tree has runs");
+        let mut paths: Vec<(Vec<StepKey>, Vec<u64>)> = self.paths.into_iter().collect();
+        let steps =
+            |keys: &[StepKey]| -> Vec<TreeStep> { keys.iter().map(|key| tree.step(key)).collect() };
+        paths.sort_by_cached_key(|(keys, counts)| {
+            let highest = counts.iter().copied().max();
+            (Reverse(highest), TreeStep::path_text(&steps(keys)))
+        });
+        let rest = paths.split_off(paths.len().min(LISTED));
+        let others = OtherPaths {
+            paths: rest.len(),
+            runs: (0..self.found.len())
+                .map(|index| rest.iter().map(|(_, counts)| counts[index]).sum())
+                .collect(),
+        };
+        let paths = paths
+            .into_iter()
+            .map(|(keys, counts)| FoundPath {
+                path: steps(&keys),
+                policies: counts
+                    .into_iter()
+                    .map(|count| (count > 0).then(|| share(count)))
+                    .collect(),
+            })
+            .collect();
+        (self.found.into_iter().map(share).collect(), paths, others)
+    }
+}
+
 impl Finder {
+    /// The item whose collections are counted one by one.
+    fn item(&self) -> Option<ItemId> {
+        match self {
+            Self::Name(named) => named.item,
+            Self::Formula(_) => None,
+        }
+    }
+
+    /// Sets each find of `at` that this step, or the state after it, is the first to make.
+    fn mark(
+        &self,
+        tree: &Tree,
+        snapshot: &Snapshot,
+        path: &[StepKey],
+        at: &mut [Option<usize>],
+    ) -> Result<(), Error> {
+        if at[0].is_none() && self.finds(tree, snapshot, path.last())? {
+            at[0] = Some(path.len());
+        }
+        if let Some(item) = self.item() {
+            for (held, at) in snapshot.state().collections.iter().zip(&mut at[1..]) {
+                if at.is_none() && held.contains(&item) {
+                    *at = Some(path.len());
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn finds(
         &self,
         tree: &Tree,
@@ -126,14 +225,18 @@ impl Finder {
 
 impl Tree {
     /// Plays every run of every policy once from its start, with the seed and runs of the tree,
-    /// and finds the first step of each that the search looks for. A run stops there. The
-    /// observer is told of the runs, and can stop them.
+    /// and finds the first step of each that the search looks for. The observer is told of the
+    /// runs, and can stop them.
+    ///
+    /// For an item, it also finds for each collection the first step after which that collection
+    /// holds it. A run stops when it has all that it can find: the first find, or for an item
+    /// one find anywhere and one in each collection.
     ///
     /// A formula is checked on the state at the start, and then on the state after each step.
     pub fn search(&self, search: &Search, observer: impl Observer) -> Result<Found, TreeError> {
         let (finder, searched, notes) = match search {
-            Search::Name { name, within } => {
-                let named = self.model.named(&self.rules, name, within.as_deref());
+            Search::Name(name) => {
+                let named = self.model.named(&self.rules, name);
                 let named = named.map_err(TreeError::Search)?;
                 let matched = [
                     (named.node.is_some(), Matched::Node),
@@ -143,7 +246,6 @@ impl Tree {
                 let matched = matched.into_iter().filter(|(found, _)| *found);
                 let searched = Searched::Name {
                     name: name.clone(),
-                    within: within.clone(),
                     matched: matched.map(|(_, what)| what).collect(),
                 };
                 let notes = named.notes.clone();
@@ -160,13 +262,15 @@ impl Tree {
 
         let policies = self.settings.policies.len();
         let runs = self.settings.runs.get();
-        let mut paths: HashMap<Vec<StepKey>, Vec<u64>> = HashMap::new();
-        let mut found = vec![0u64; policies];
+        let collections = finder
+            .item()
+            .map_or(0, |_| self.model.collection_names().len());
+        let mut tallies: Vec<Tally> = (0..=collections).map(|_| Tally::new(policies)).collect();
         for (index, &policy) in self.settings.policies.iter().enumerate() {
             let mut from = 0;
             while from < runs {
                 let count = CHUNK.min(runs - from);
-                let mut hits: Vec<Option<Vec<StepKey>>> = (0..count).map(|_| None).collect();
+                let mut hits: Vec<Option<Hit>> = (0..count).map(|_| None).collect();
                 self.each(&mut hits, &observer, |walker, place, hit| {
                     let run = from + place as u64;
                     let failed = |error| self.model.tree_failed(policy, Failure { run, error });
@@ -174,59 +278,84 @@ impl Tree {
                         .start(policy, self.settings.seed, run)
                         .map_err(failed)?;
                     let mut path: Vec<StepKey> = Vec::new();
+                    let mut at = vec![None; collections + 1];
                     loop {
-                        let here = finder.finds(self, walker.snapshot(), path.last());
-                        if here.map_err(failed)? {
-                            *hit = Some(path);
-                            return Ok(());
+                        finder
+                            .mark(self, walker.snapshot(), &path, &mut at)
+                            .map_err(failed)?;
+                        if at.iter().all(Option::is_some) {
+                            break;
                         }
                         match walker.advance().map_err(failed)? {
                             Some(step) => path.push(step),
-                            None => return Ok(()),
+                            None => break,
                         }
                     }
+                    // What a collection holds is found anywhere too.
+                    if at[0].is_some() {
+                        *hit = Some(Hit { path, at });
+                    }
+                    Ok(())
                 })?;
-                for path in hits.into_iter().flatten() {
-                    found[index] += 1;
-                    paths.entry(path).or_insert_with(|| vec![0; policies])[index] += 1;
+                for hit in hits.into_iter().flatten() {
+                    for (tally, at) in tallies.iter_mut().zip(hit.at) {
+                        if let Some(length) = at {
+                            tally.add(index, &hit.path[..length]);
+                        }
+                    }
                 }
                 from += count;
             }
         }
 
-        let share = |count: u64| Chance::of(count, runs).expect("a tree has runs");
-        let mut paths: Vec<(Vec<StepKey>, Vec<u64>)> = paths.into_iter().collect();
-        let steps =
-            |keys: &[StepKey]| -> Vec<TreeStep> { keys.iter().map(|key| self.step(key)).collect() };
-        paths.sort_by_cached_key(|(keys, counts)| {
-            let highest = counts.iter().copied().max();
-            (Reverse(highest), TreeStep::path_text(&steps(keys)))
-        });
-        let rest = paths.split_off(paths.len().min(LISTED));
-        let others = OtherPaths {
-            paths: rest.len(),
-            runs: (0..policies)
-                .map(|index| rest.iter().map(|(_, counts)| counts[index]).sum())
-                .collect(),
-        };
-        let paths = paths
-            .into_iter()
-            .map(|(keys, counts)| FoundPath {
-                path: steps(&keys),
-                policies: counts
-                    .into_iter()
-                    .map(|count| (count > 0).then(|| share(count)))
-                    .collect(),
+        let mut tallies = tallies.into_iter();
+        let anywhere = tallies.next().expect("one for anywhere");
+        let (shares, paths, others) = anywhere.finish(self);
+        let held = tallies
+            .enumerate()
+            .filter(|(_, tally)| tally.found.iter().any(|&runs| runs > 0))
+            .map(|(collection, tally)| {
+                let (policies, paths, others) = tally.finish(self);
+                HeldIn {
+                    collection: self.model.collection_name(collection).to_string(),
+                    policies,
+                    paths,
+                    others,
+                }
             })
             .collect();
         Ok(Found {
             search: searched,
             notes,
-            policies: found.into_iter().map(share).collect(),
+            policies: shares,
             paths,
             others,
+            held,
         })
     }
+
+    /// Says whether a search for `name` can count collections. The error says that no item has
+    /// the name.
+    pub fn check_item(&self, name: &str) -> Result<(), TreeError> {
+        known("no item is called", name, self.model.item_names())
+    }
+
+    /// The error says that the project has no collection of this name.
+    pub fn check_collection(&self, name: &str) -> Result<(), TreeError> {
+        known("no collection called", name, self.model.collection_names())
+    }
+}
+
+fn known<'a>(
+    what: &str,
+    name: &str,
+    all: impl Iterator<Item = &'a str> + Clone,
+) -> Result<(), TreeError> {
+    if all.clone().any(|one| one == name) {
+        return Ok(());
+    }
+    let hint = suggestion(name, all);
+    Err(TreeError::Search(format!("{what} '{name}'{hint}")))
 }
 
 /// Where a fault of a search formula is said to be.

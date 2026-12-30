@@ -751,10 +751,13 @@ name search finds an item that a folded graph grants with chance 7/16, at that c
 
 A search for an item finds the runs where any collection holds it. On `tower`, a shop leaves the
 items that a run did not buy in `offers` until its next draw. So `lucky_coin` finds the runs that
-were offered the coin: 46% of the runs of `random`. With `--in owned`, the search counts only
-the runs that own it: 23%. Against the same Python calculation, the 95% intervals of `--in owned`
-hold the exact chance for 106 of 110 totals and paths. At 1,000,000 runs, the one total outside
-falls inside too. Times through the server, release build, 10,000 runs, in seconds:
+were offered the coin: 46% of the runs of `random`. So a search for an item also gives a share for
+each collection that held it, with its own paths. For `lucky_coin` under `random`, `owned` has 23%
+and `offers` has 26%. Against the same Python calculation, the 95% intervals hold the exact chance
+for 233 of 240 totals and paths, anywhere and in `owned`. At 1,000,000 runs, the one total outside
+falls inside too. A run of an item search goes on until each collection has a find. This makes a
+search for a `balatro` item about 40% slower. Times through the server, release build, 10,000 runs,
+before that change, in seconds:
 
 | | Make the tree | Search by name | Search by formula |
 | --- | --- | --- | --- |

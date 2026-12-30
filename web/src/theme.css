@@ -967,10 +967,6 @@ table.counts tbody th {
   flex: 1 1 12rem;
 }
 
-.search-within {
-  max-width: 100%;
-}
-
 .found {
   margin-top: 0.5rem;
 }
@@ -986,6 +982,35 @@ table.counts tbody th {
 .pins ul {
   list-style: none;
   padding: 0;
+}
+
+.found-table,
+.found-choice {
+  margin-bottom: 0.35rem;
+  overflow-x: auto;
+}
+
+.found-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.found-table th,
+.found-table td {
+  padding: 0.1rem 0 0.1rem 0.75rem;
+  text-align: right;
+  font-weight: normal;
+}
+
+.found-table thead th {
+  color: var(--mantine-color-dimmed);
+}
+
+.found-table tbody th {
+  padding-left: 0;
+  text-align: left;
 }
 
 .found-paths {
@@ -1025,6 +1050,7 @@ table.counts tbody th {
   margin-left: auto;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  gap: 0.5rem;
 }
 
 .found-cell {

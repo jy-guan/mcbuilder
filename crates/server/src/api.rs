@@ -403,10 +403,6 @@ pub(crate) struct SearchRequest {
     name: Option<String>,
     #[cfg_attr(any(test, feature = "ts"), ts(optional))]
     formula: Option<String>,
-    /// With `name` only: the collection that must hold the item.
-    #[serde(rename = "in")]
-    #[cfg_attr(any(test, feature = "ts"), ts(optional))]
-    within: Option<String>,
 }
 
 /// The job and the request of a request about a tree.
@@ -497,12 +493,8 @@ async fn search(
 ) -> Result<Response, Refused> {
     let (job, asked): (_, SearchRequest) = about_tree(&app, id, body)?;
     let search = match (asked.name, asked.formula) {
-        (Some(name), None) => Search::Name {
-            name,
-            within: asked.within,
-        },
-        (None, Some(formula)) if asked.within.is_none() => Search::Formula(formula),
-        (None, Some(_)) => return Err(Refused::mistake("'in' goes only with 'name'")),
+        (Some(name), None) => Search::Name(name),
+        (None, Some(formula)) => Search::Formula(formula),
         _ => {
             let message = "give a 'name' or a 'formula', and not both";
             return Err(Refused::mistake(message));

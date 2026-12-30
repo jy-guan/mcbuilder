@@ -950,10 +950,7 @@ fn a_tree_is_searched_by_name_or_formula() {
     for (body, search) in [
         (
             json!({ "name": "main.a" }),
-            Search::Name {
-                name: "main.a".to_string(),
-                within: None,
-            },
+            Search::Name("main.a".to_string()),
         ),
         (
             json!({ "formula": "true" }),
@@ -979,15 +976,9 @@ fn a_tree_is_searched_by_name_or_formula() {
             "give a 'name' or a 'formula', and not both",
         ),
         (r#"{"name":"a","extra":1}"#, "the request cannot be read"),
-        (r#"{"name":"a","within":"b"}"#, "the request cannot be read"),
-        (
-            r#"{"formula":"true","in":"hand"}"#,
-            "'in' goes only with 'name'",
-        ),
-        (r#"{"in":"hand"}"#, "give a 'name' or a 'formula'"),
         (
             r#"{"name":"main.a","in":"hand"}"#,
-            "no item is called 'main.a'",
+            "the request cannot be read",
         ),
         ("[]", "the request must be a JSON object"),
     ] {
@@ -1007,7 +998,7 @@ fn a_tree_is_searched_by_name_or_formula() {
 }
 
 #[test]
-fn an_item_is_searched_for_in_a_collection() {
+fn a_search_for_an_item_counts_each_collection() {
     let server = start();
     server.set(
         "project.yaml",
@@ -1022,22 +1013,12 @@ fn an_item_is_searched_for_in_a_collection() {
          next: z }\n  z: { type: end }\n",
     );
     let job = server.finished(json!({ "kind": "tree", "runs": 100 }));
-    let found = |within: &str| {
-        let body = json!({ "name": "coin", "in": within }).to_string();
-        let answer = server.search(&job["id"], &body);
-        assert_eq!(answer.status, 200, "{}", answer.body);
-        answer.json()
-    };
-    let hand = found("hand");
-    assert_eq!(hand["search"]["in"], "hand");
-    assert_eq!(hand["policies"][0]["runs"], 100);
-    assert_eq!(found("pile")["policies"][0]["runs"], 0);
-    let error = refused(
-        &server.search(&job["id"], r#"{"name":"coin","in":"pil"}"#),
-        422,
-    );
-    assert_eq!(
-        error["message"],
-        "no collection called 'pil' (did you mean 'pile'?)"
-    );
+    let answer = server.search(&job["id"], r#"{"name":"coin"}"#);
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    let found = answer.json();
+    // Nothing goes into `pile`, so it is left out.
+    assert_eq!(found["held"].as_array().unwrap().len(), 1);
+    assert_eq!(found["held"][0]["collection"], "hand");
+    assert_eq!(found["held"][0]["policies"][0]["runs"], 100);
+    assert_eq!(found["held"][0]["paths"], found["paths"]);
 }

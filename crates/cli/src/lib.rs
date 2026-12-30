@@ -142,7 +142,8 @@ enum Command {
         /// Find the first step of each run at this node, outcome, option or item.
         #[arg(long, value_name = "NAME", conflicts_with_all = ["find", "open", "depth"])]
         search: Option<String>,
-        /// The collection that must hold the item of `--search`.
+        /// With `--search ITEM`, list the paths to where this collection held the item. It changes
+        /// only the text: `--json` always has every collection.
         #[arg(
             long = "in",
             value_name = "COLLECTION",
@@ -303,8 +304,7 @@ pub fn run_with(registry: Registry) {
             depth,
             json,
         } => {
-            let search = search.map(|name| Search::Name { name, within });
-            let search = search.or(find.map(Search::Formula));
+            let search = search.map(Search::Name).or(find.map(Search::Formula));
             let options = TreeOptions {
                 policies,
                 runs,
@@ -313,6 +313,7 @@ pub fn run_with(registry: Registry) {
                 most,
                 open,
                 search,
+                within,
                 unfold,
                 depth,
                 json,

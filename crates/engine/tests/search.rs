@@ -6,7 +6,8 @@ use std::num::{NonZeroU64, NonZeroUsize};
 use std::sync::Arc;
 
 use mcbuilder_engine::report::{
-    Found, FoundPath, Matched, Search, Searched, Tree, TreeError, TreeSettings, TreeStep,
+    Chance, Found, FoundPath, Matched, OtherPaths, Search, Searched, Tree, TreeError, TreeSettings,
+    TreeStep,
 };
 use mcbuilder_engine::runtime::Model;
 use mcbuilder_engine::{Registry, load};
@@ -16,14 +17,8 @@ use crate::common::{Small, Tower, all_policies, main_graph, registry, tree};
 const RUNS: u64 = 4000;
 
 fn name(tree: &Tree, name: &str) -> Found {
-    tree.search(&named(name, None), |_| {}).unwrap()
-}
-
-fn named(name: &str, within: Option<&str>) -> Search {
-    Search::Name {
-        name: name.to_string(),
-        within: within.map(str::to_string),
-    }
+    tree.search(&Search::Name(name.to_string()), |_| {})
+        .unwrap()
 }
 
 fn formula(tree: &Tree, source: &str) -> Found {
@@ -145,7 +140,6 @@ fn a_name_finds_an_item_planted_in_a_folded_graph_at_its_chance() {
         found.search,
         Searched::Name {
             name: "marker".to_string(),
-            within: None,
             matched: vec![Matched::Item],
         }
     );
@@ -214,7 +208,7 @@ fn a_search_says_what_is_wrong() {
         other => panic!("{other:?}"),
     };
     assert_eq!(
-        error(named("markr", None)),
+        error(Search::Name("markr".to_string())),
         "no node, outcome, option or item is called 'markr' (did you mean 'marker'?)"
     );
     let formula = |source: &str| error(Search::Formula(source.to_string()));
@@ -271,8 +265,8 @@ fn each_policy_finds_what_it_finds_alone() {
     let model = chosen();
     let merged = tree(&model, 1000, &[]);
     let searches = [
-        named("turn", None),
-        named("left", None),
+        Search::Name("turn".to_string()),
+        Search::Name("left".to_string()),
         Search::Formula("phase == 'b'".to_string()),
     ];
     for search in searches {
@@ -305,64 +299,108 @@ fn the_likeliest_twenty_paths_are_listed_and_the_rest_counted() {
     adds_up(&found, 2000);
 }
 
+/// Each policy's runs, the number of paths, and the runs and text of the first path.
+type Summary = ([u64; 3], usize, [u64; 3], &'static str);
+
+#[track_caller]
+fn same(policies: &[Chance], paths: &[FoundPath], others: &OtherPaths, expected: Summary) {
+    let (runs, count, first, text) = expected;
+    let found: Vec<u64> = policies.iter().map(|chance| chance.runs).collect();
+    assert_eq!(found, runs);
+    assert_eq!((paths.len(), others.paths), (count, 0));
+    let found: Vec<u64> = (0..3).map(|policy| runs_of(&paths[0], policy)).collect();
+    assert_eq!(found, first);
+    assert_eq!(TreeStep::path_text(&paths[0].path), text);
+}
+
 #[test]
-fn a_collection_counts_only_what_it_holds() {
+fn an_item_is_counted_anywhere_and_in_each_collection() {
     let tree = tree(&tower(), 2000, &[]);
-    let any = name(&tree, "lucky_coin");
-    let owned = tree
-        .search(&named("lucky_coin", Some("owned")), |_| {})
-        .unwrap();
-    assert_eq!(
-        owned.search,
-        Searched::Name {
-            name: "lucky_coin".to_string(),
-            within: Some("owned".to_string()),
-            matched: vec![Matched::Item],
-        }
-    );
-    adds_up(&owned, 2000);
-    // A policy that never buys sees the coin in the offers and does not own it.
-    for (held, seen) in owned.policies.iter().zip(&any.policies) {
-        assert!(held.runs <= seen.runs, "{held:?} {seen:?}");
-    }
-    let total = |found: &Found| found.policies.iter().map(|chance| chance.runs).sum::<u64>();
-    assert!(total(&owned) > 0 && total(&owned) < total(&any));
-    // At each path, the runs that found the coin there own it.
-    for path in &owned.paths {
-        let node = tree.open(&path.path, |_| {}).unwrap();
-        for (index, policy) in node.policies.iter().enumerate() {
-            let Some(state) = &policy.state else {
-                assert_eq!(runs_of(path, index), 0);
-                continue;
-            };
-            let held = state.collections.iter().find(|c| c.collection == "owned");
-            let coin = held.unwrap().items.iter().find(|i| i.item == "lucky_coin");
-            let owners = coin.map_or(0.0, |coin| coin.share) * policy.here.runs as f64;
-            assert!(owners + 1e-6 >= runs_of(path, index) as f64);
+    let shop = "climb.fight: cleared > climb.at_top: between > climb.between: shop";
+    let twice = format!("{shop} > {shop}").leak();
+    // What a search of one collection alone gave, anywhere and then in `owned` and `offers`.
+    let cases: [(&str, [Summary; 3]); 2] = [
+        (
+            "lucky_coin",
+            [
+                ([874, 1387, 1340], 14, [457, 942, 942], shop),
+                ([445, 489, 0], 14, [192, 489, 0], shop),
+                ([500, 898, 1340], 13, [265, 453, 942], shop),
+            ],
+        ),
+        (
+            "loaded_dice",
+            [
+                ([499, 1077, 649], 15, [207, 417, 417], shop),
+                ([213, 652, 630], 13, [71, 345, 391], shop),
+                ([302, 448, 26], 14, [40, 212, 0], twice),
+            ],
+        ),
+    ];
+    for (item, [anywhere, owned, offers]) in cases {
+        let found = name(&tree, item);
+        adds_up(&found, 2000);
+        same(&found.policies, &found.paths, &found.others, anywhere);
+        let collections: Vec<&str> = found.held.iter().map(|h| h.collection.as_str()).collect();
+        assert_eq!(collections, ["owned", "offers"]);
+        for (held, expected) in found.held.iter().zip([owned, offers]) {
+            same(&held.policies, &held.paths, &held.others, expected);
+            for (index, (held_by, all)) in held.policies.iter().zip(&found.policies).enumerate() {
+                let listed: u64 = held.paths.iter().map(|p| runs_of(p, index)).sum();
+                assert_eq!(listed + held.others.runs[index], held_by.runs);
+                assert!(held_by.runs <= all.runs);
+            }
+            // At each path, the runs that found the item there hold it.
+            for path in &held.paths {
+                let node = tree.open(&path.path, |_| {}).unwrap();
+                for (index, policy) in node.policies.iter().enumerate() {
+                    let Some(state) = &policy.state else {
+                        assert_eq!(runs_of(path, index), 0);
+                        continue;
+                    };
+                    let collection = state.collections.iter();
+                    let mut collection = collection.filter(|c| c.collection == held.collection);
+                    let items = &collection.next().unwrap().items;
+                    let share = items
+                        .iter()
+                        .find(|i| i.item == item)
+                        .map_or(0.0, |i| i.share);
+                    assert!(share * policy.here.runs as f64 + 1e-6 >= runs_of(path, index) as f64);
+                }
+            }
         }
     }
 }
 
 #[test]
-fn the_collection_that_a_draw_fills_gives_what_no_collection_does() {
+fn only_an_item_has_collections_and_only_those_that_held_it() {
     let tree = tree(&planted(), 4000, &[]);
-    let any = name(&tree, "marker");
-    let held = tree.search(&named("marker", Some("hand")), |_| {}).unwrap();
-    assert_eq!(held.paths, any.paths);
-    assert_eq!(held.policies, any.policies);
+    let found = name(&tree, "marker");
+    // `grant` draws it into `hand`, and no other collection gets it.
+    assert_eq!(found.held.len(), 1);
+    assert_eq!(found.held[0].collection, "hand");
+    assert_eq!(found.held[0].paths, found.paths);
+    assert_eq!(found.held[0].policies, found.policies);
+    assert!(name(&tree, "main.b").held.is_empty());
+    assert!(formula(&tree, "true").held.is_empty());
 
-    let error = |name: &str, within: &str| match tree.search(&named(name, Some(within)), |_| {}) {
+    let error = |result: Result<(), TreeError>| match result {
         Err(TreeError::Search(message)) => message,
         other => panic!("{other:?}"),
     };
+    tree.check_item("marker").unwrap();
+    tree.check_collection("hand").unwrap();
     assert_eq!(
-        error("marker", "hnd"),
+        error(tree.check_collection("hnd")),
         "no collection called 'hnd' (did you mean 'hand'?)"
     );
     assert_eq!(
-        error("markr", "hand"),
+        error(tree.check_item("markr")),
         "no item is called 'markr' (did you mean 'marker'?)"
     );
     // A node is not an item.
-    assert_eq!(error("main.b", "hand"), "no item is called 'main.b'");
+    assert_eq!(
+        error(tree.check_item("main.b")),
+        "no item is called 'main.b'"
+    );
 }

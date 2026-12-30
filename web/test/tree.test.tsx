@@ -4,8 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../src/App.tsx';
-import { request } from '../src/components/Search.tsx';
-import type { Chance, Child, Job, Opened, TreeStep } from '../src/api/types.ts';
+import type { Chance, Child, Found, Job, Opened, TreeStep } from '../src/api/types.ts';
 import { formatHash, parseHash } from '../src/lib/hash.ts';
 import { check, DEFAULTS, formOf } from '../src/lib/settings.ts';
 import {
@@ -331,7 +330,7 @@ describe('the page', () => {
     window.location.hash = '#/tree';
     vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
       asked.push(url);
-      const [status, body] = url.endsWith('/open')
+      const [status, body] = url.endsWith('/open') || url.endsWith('/search')
         ? answer(url, init!.body as string)
         : url === '/api/project'
           ? [200, project]
@@ -559,28 +558,42 @@ describe('the page', () => {
     expect(screen.queryByRole('complementary', { name: 'The line looked at' })).toBeNull();
   });
 
-  it('asks for an item in a collection only for a name', async () => {
-    const root = opened(['a'], [], [{ chain: [step('x')], runs: [100] }]);
-    root.policies[0]!.state!.collections = [
-      { collection: 'pile', items: [] },
-      { collection: 'hand', items: [] },
-    ];
-    jobs = [made(['a'], root)];
-    show();
-    const select = await screen.findByRole('combobox', { name: 'Held in' });
-    expect([...select.querySelectorAll('option')].map((o) => o.textContent)).toEqual([
-      'Any collection',
-      'pile',
-      'hand',
-    ]);
-    expect(request({ kind: 'name', text: ' coin ', within: '' })).toEqual({ name: 'coin' });
-    expect(request({ kind: 'name', text: 'coin', within: 'hand' })).toEqual({
-      name: 'coin',
-      in: 'hand',
+  it('shows a share for each collection, and the paths of the one chosen', async () => {
+    jobs = [made(['a'], opened(['a'], [], [{ chain: [step('x')], runs: [100] }]))];
+    const part = (runs: number, way: string) => ({
+      policies: [chance(runs, 100)],
+      paths: [{ path: [step(way)], policies: [chance(runs, 100)] }],
+      others: { paths: 0, runs: [0] },
     });
-    expect(request({ kind: 'formula', text: 'true', within: 'hand' })).toEqual({ formula: 'true' });
-    fireEvent.click(screen.getByRole('radio', { name: 'Formula' }));
-    expect(screen.queryByRole('combobox', { name: 'Held in' })).toBeNull();
+    const found: Found = {
+      search: { kind: 'name', name: 'coin', matched: ['item'] },
+      notes: [],
+      ...part(60, 'x'),
+      held: [
+        { collection: 'pile', ...part(40, 'y') },
+        { collection: 'hand', ...part(25, 'z') },
+      ],
+    };
+    answer = (path) =>
+      path.endsWith('/search') ? [200, found] : [200, opened(['a'], [step('x')], [])];
+    show();
+    const field = await screen.findByRole('textbox', { name: 'Search' });
+    const find = screen.getByRole('button', { name: 'Find' }) as HTMLButtonElement;
+    fireEvent.change(field, { target: { value: 'coin' } });
+    await waitFor(() => expect(find.disabled).toBe(false));
+    fireEvent.click(find);
+    const table = await screen.findByRole('table', { name: 'Runs that found it' });
+    const texts = (role: string) =>
+      within(table)
+        .getAllByRole(role)
+        .map((cell) => cell.textContent);
+    expect(texts('columnheader')).toEqual(['Anywhere', 'pile', 'hand']);
+    expect(texts('cell').slice(-3)).toEqual(['60%', '40%', '25%']);
+    const listed = () => screen.getByRole('list', { name: 'Paths found' }).textContent;
+    expect(listed()).toContain('main.a: x');
+    fireEvent.click(screen.getByRole('radio', { name: 'hand' }));
+    expect(listed()).toContain('main.a: z');
+    expect(listed()).toContain('25%');
   });
 
   it('opens a line by its path, once', async () => {
