@@ -61,6 +61,9 @@ async function toggle(page: Page, setting: 'Policies' | 'Unfold', name: string) 
 const items = (page: Page, level: number) =>
   page.locator(`[role="treeitem"][aria-level="${level}"]`);
 
+/** Chooses a line by its first step, away from its buttons, which can lie under its middle. */
+const select = (line: Locator) => line.locator('.chain .step').first().click();
+
 /** The name that each line of a node's children has. */
 function names(node: PrintedNode, runs: number): string[] {
   return node.children
@@ -232,7 +235,7 @@ test('shows what mcb tree prints for balatro, and keeps colours and open lines',
     expect(await labels(items(page, level + 1))).toEqual(names(node, settings.runs));
   }
   await showsCells(items(page, 4).first(), node, 0);
-  await items(page, 3).first().click();
+  await select(items(page, 3).first());
   await expect(items(page, 3).first()).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByLabel('Path', { exact: true })).toHaveText(pathText(path));
   await showsPanel(page, parent, 0, node, settings.runs);
@@ -374,7 +377,7 @@ test('makes the same tree with more runs, open as before, on tower', async ({ pa
   await items(page, 1).nth(1).getByRole('button', { name: 'Open' }).click();
   await items(page, 2).first().getByRole('button', { name: 'Open' }).click();
   await expect(items(page, 3)).not.toHaveCount(0);
-  await items(page, 3).first().click();
+  await select(items(page, 3).first());
   /** The chains of the lines that are open, and of the one chosen. */
   const view = () =>
     page.locator('[role="treeitem"]').evaluateAll((all) => {
@@ -468,7 +471,7 @@ test('shows the exact chances that mcb tree prints for tower, light and dark', a
     await expect(items(page, level + 1)).toHaveCount(names(node, settings.runs).length);
     expect(await labels(items(page, level + 1))).toEqual(names(node, settings.runs));
   }
-  await items(page, 3).first().click();
+  await select(items(page, 3).first());
   await showsBasis(page, node);
   const numbers = parent.children[0]!.policies;
   const counted = (c: { share: number; low: number; high: number; runs: number }, of: number) =>
@@ -554,7 +557,7 @@ nodes:
     await expect(rare.locator('.node-cell')).toHaveText('not taken= 0.01%');
     await rare.getByRole('button', { name: 'Open' }).click();
     await expect(items(page, 2)).toHaveCount(2);
-    await rare.click();
+    await select(rare);
     await expect(basisNote(page)).toHaveText('Exact from the start, 1 state');
     await expect(page.getByText('No run gets here.')).toBeVisible();
     await expect(
