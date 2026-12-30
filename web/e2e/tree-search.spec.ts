@@ -101,9 +101,22 @@ test('finds by name and by formula what mcb tree finds on tower', async ({ page 
   await shows(page, formula);
   await expect(panelPath(page)).toHaveText(pathText(formula.paths[0]!.path));
 
+  const owned = printedSearch(example('tower'), settings, { name: 'lucky_coin', in: 'owned' }).found;
+  expect(owned.policies[0]!.runs).toBeLessThan(name.policies[0]!.runs);
+  await page.getByRole('radiogroup', { name: 'Search for' }).getByText('Name').click();
+  await page.getByRole('combobox', { name: 'Held in' }).selectOption('owned');
+  await search(page, 'Name', 'lucky_coin');
+  await shows(page, owned);
+  await expect(panelPath(page)).toHaveText(pathText(owned.paths[0]!.path));
+
   await search(page, 'Formula', 'flor > 1');
   await expect(page.getByText("no variable called 'flor' (did you mean 'floor'?)")).toBeVisible();
   await expect(paths(page)).toHaveCount(0);
+  // A node is not an item, so a collection refuses it.
+  await page.getByRole('radiogroup', { name: 'Search for' }).getByText('Name').click();
+  await search(page, 'Name', 'shop.buy');
+  await expect(page.getByText("no item is called 'shop.buy'")).toBeVisible();
+  await page.getByRole('combobox', { name: 'Held in' }).selectOption('');
   await search(page, 'Name', 'shop.buy');
   await expect(page.getByRole('region', { name: 'Found' })).toContainText(
     'shop.buy is inside the folded graph shop: unfold it to find its steps.',

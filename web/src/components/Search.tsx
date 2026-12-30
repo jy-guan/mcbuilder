@@ -1,6 +1,6 @@
 // The search of a tree, and what it found. Nothing is calculated here.
 
-import { Button, Loader, SegmentedControl, TextInput } from '@mantine/core';
+import { Button, Loader, NativeSelect, SegmentedControl, TextInput } from '@mantine/core';
 import type { Found, SearchRequest, TreeInfo } from '../api/types.ts';
 import * as format from '../lib/format.ts';
 import { counted, pathText, stepText, type Path } from '../lib/tree.ts';
@@ -10,10 +10,14 @@ import { Swatch, type Shown } from './Outline.tsx';
 export interface SearchForm {
   kind: 'name' | 'formula';
   text: string;
+  /** The collection that must hold the item of a name. Empty for any. */
+  within: string;
 }
 
-export const request = ({ kind, text }: SearchForm): SearchRequest =>
-  kind === 'name' ? { name: text.trim() } : { formula: text.trim() };
+export function request({ kind, text, within }: SearchForm): SearchRequest {
+  if (kind === 'formula') return { formula: text.trim() };
+  return within === '' ? { name: text.trim() } : { name: text.trim(), in: within };
+}
 
 /** A note of the engine, with what it quotes as code. */
 function Note({ text }: { text: string }) {
@@ -106,6 +110,8 @@ function Result({
 
 interface Props {
   form: SearchForm;
+  /** The names of the project's collections, in file order. */
+  collections: string[];
   onForm: (form: SearchForm) => void;
   onFind: () => void;
   found: Found | undefined;
@@ -121,6 +127,7 @@ interface Props {
 
 export function Search({
   form,
+  collections,
   onForm,
   onFind,
   found,
@@ -147,6 +154,15 @@ export function Search({
           error={error}
           onChange={(event) => onForm({ ...form, text: event.currentTarget.value })}
         />
+        {form.kind === 'name' && collections.length > 0 && (
+          <NativeSelect
+            className="search-within"
+            aria-label="Held in"
+            value={form.within}
+            data={[{ value: '', label: 'Any collection' }, ...collections]}
+            onChange={(event) => onForm({ ...form, within: event.currentTarget.value })}
+          />
+        )}
         <SegmentedControl
           aria-label="Search for"
           value={form.kind}

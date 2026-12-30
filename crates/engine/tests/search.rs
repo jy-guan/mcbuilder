@@ -16,8 +16,14 @@ use crate::common::{Small, Tower, all_policies, main_graph, registry, tree};
 const RUNS: u64 = 4000;
 
 fn name(tree: &Tree, name: &str) -> Found {
-    tree.search(&Search::Name(name.to_string()), |_| {})
-        .unwrap()
+    tree.search(&named(name, None), |_| {}).unwrap()
+}
+
+fn named(name: &str, within: Option<&str>) -> Search {
+    Search::Name {
+        name: name.to_string(),
+        within: within.map(str::to_string),
+    }
 }
 
 fn formula(tree: &Tree, source: &str) -> Found {
@@ -139,6 +145,7 @@ fn a_name_finds_an_item_planted_in_a_folded_graph_at_its_chance() {
         found.search,
         Searched::Name {
             name: "marker".to_string(),
+            within: None,
             matched: vec![Matched::Item],
         }
     );
@@ -207,7 +214,7 @@ fn a_search_says_what_is_wrong() {
         other => panic!("{other:?}"),
     };
     assert_eq!(
-        error(Search::Name("markr".to_string())),
+        error(named("markr", None)),
         "no node, outcome, option or item is called 'markr' (did you mean 'marker'?)"
     );
     let formula = |source: &str| error(Search::Formula(source.to_string()));
@@ -264,8 +271,8 @@ fn each_policy_finds_what_it_finds_alone() {
     let model = chosen();
     let merged = tree(&model, 1000, &[]);
     let searches = [
-        Search::Name("turn".to_string()),
-        Search::Name("left".to_string()),
+        named("turn", None),
+        named("left", None),
         Search::Formula("phase == 'b'".to_string()),
     ];
     for search in searches {
@@ -296,4 +303,66 @@ fn the_likeliest_twenty_paths_are_listed_and_the_rest_counted() {
     assert_eq!(found.paths.len(), 20);
     assert!(found.others.paths > 0);
     adds_up(&found, 2000);
+}
+
+#[test]
+fn a_collection_counts_only_what_it_holds() {
+    let tree = tree(&tower(), 2000, &[]);
+    let any = name(&tree, "lucky_coin");
+    let owned = tree
+        .search(&named("lucky_coin", Some("owned")), |_| {})
+        .unwrap();
+    assert_eq!(
+        owned.search,
+        Searched::Name {
+            name: "lucky_coin".to_string(),
+            within: Some("owned".to_string()),
+            matched: vec![Matched::Item],
+        }
+    );
+    adds_up(&owned, 2000);
+    // A policy that never buys sees the coin in the offers and does not own it.
+    for (held, seen) in owned.policies.iter().zip(&any.policies) {
+        assert!(held.runs <= seen.runs, "{held:?} {seen:?}");
+    }
+    let total = |found: &Found| found.policies.iter().map(|chance| chance.runs).sum::<u64>();
+    assert!(total(&owned) > 0 && total(&owned) < total(&any));
+    // At each path, the runs that found the coin there own it.
+    for path in &owned.paths {
+        let node = tree.open(&path.path, |_| {}).unwrap();
+        for (index, policy) in node.policies.iter().enumerate() {
+            let Some(state) = &policy.state else {
+                assert_eq!(runs_of(path, index), 0);
+                continue;
+            };
+            let held = state.collections.iter().find(|c| c.collection == "owned");
+            let coin = held.unwrap().items.iter().find(|i| i.item == "lucky_coin");
+            let owners = coin.map_or(0.0, |coin| coin.share) * policy.here.runs as f64;
+            assert!(owners + 1e-6 >= runs_of(path, index) as f64);
+        }
+    }
+}
+
+#[test]
+fn the_collection_that_a_draw_fills_gives_what_no_collection_does() {
+    let tree = tree(&planted(), 4000, &[]);
+    let any = name(&tree, "marker");
+    let held = tree.search(&named("marker", Some("hand")), |_| {}).unwrap();
+    assert_eq!(held.paths, any.paths);
+    assert_eq!(held.policies, any.policies);
+
+    let error = |name: &str, within: &str| match tree.search(&named(name, Some(within)), |_| {}) {
+        Err(TreeError::Search(message)) => message,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        error("marker", "hnd"),
+        "no collection called 'hnd' (did you mean 'hand'?)"
+    );
+    assert_eq!(
+        error("markr", "hand"),
+        "no item is called 'markr' (did you mean 'marker'?)"
+    );
+    // A node is not an item.
+    assert_eq!(error("main.b", "hand"), "no item is called 'main.b'");
 }

@@ -967,6 +967,10 @@ table.counts tbody th {
   flex: 1 1 12rem;
 }
 
+.search-within {
+  max-width: 100%;
+}
+
 .found {
   margin-top: 0.5rem;
 }

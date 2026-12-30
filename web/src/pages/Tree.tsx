@@ -48,7 +48,7 @@ export function useTreeState() {
   const [held, setHeld] = useState<Held>({ tree: null, view: CLOSED, lost: 0 });
   const [gone, setGone] = useState<string | null>(null);
   const [tools, setTools] = useState<Tools>({
-    form: { kind: 'name', text: '' },
+    form: { kind: 'name', text: '', within: '' },
     asked: null,
     side: false,
   });
@@ -211,8 +211,17 @@ export function Tree({ job, report, names, state, colour, onUnfold, pins, onPins
     }
   };
 
+  // Every node with runs lists every collection, in the order of the files.
+  const first = root.policies.find((policy) => policy.state)?.state;
+  const collections = first?.collections.map((one) => one.collection) ?? [];
+  // One that the project no longer has is not asked for.
+  const form = {
+    ...tools.form,
+    within: collections.includes(tools.form.within) ? tools.form.within : '',
+  };
+
   const find = async () => {
-    const asked = request(tools.form);
+    const asked = request(form);
     setTools({ ...tools, asked });
     try {
       const found = await client.fetchQuery({
@@ -296,7 +305,8 @@ export function Tree({ job, report, names, state, colour, onUnfold, pins, onPins
           <div className="tree-tools">
             {opening && <Loader size="sm" aria-label="Opening the paths" />}
             <Search
-              form={tools.form}
+              form={form}
+              collections={collections}
               onForm={(form) => setTools({ ...tools, form })}
               onFind={() => void find()}
               found={search.data}

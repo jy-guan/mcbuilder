@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../src/App.tsx';
+import { request } from '../src/components/Search.tsx';
 import type { Chance, Child, Job, Opened, TreeStep } from '../src/api/types.ts';
 import { formatHash, parseHash } from '../src/lib/hash.ts';
 import { check, DEFAULTS, formOf } from '../src/lib/settings.ts';
@@ -556,6 +557,30 @@ describe('the page', () => {
     await screen.findByRole('complementary', { name: 'Pinned: main.a: x' });
     expect(screen.getByRole('complementary', { name: 'Pinned: main.a: y' })).toBeDefined();
     expect(screen.queryByRole('complementary', { name: 'The line looked at' })).toBeNull();
+  });
+
+  it('asks for an item in a collection only for a name', async () => {
+    const root = opened(['a'], [], [{ chain: [step('x')], runs: [100] }]);
+    root.policies[0]!.state!.collections = [
+      { collection: 'pile', items: [] },
+      { collection: 'hand', items: [] },
+    ];
+    jobs = [made(['a'], root)];
+    show();
+    const select = await screen.findByRole('combobox', { name: 'Held in' });
+    expect([...select.querySelectorAll('option')].map((o) => o.textContent)).toEqual([
+      'Any collection',
+      'pile',
+      'hand',
+    ]);
+    expect(request({ kind: 'name', text: ' coin ', within: '' })).toEqual({ name: 'coin' });
+    expect(request({ kind: 'name', text: 'coin', within: 'hand' })).toEqual({
+      name: 'coin',
+      in: 'hand',
+    });
+    expect(request({ kind: 'formula', text: 'true', within: 'hand' })).toEqual({ formula: 'true' });
+    fireEvent.click(screen.getByRole('radio', { name: 'Formula' }));
+    expect(screen.queryByRole('combobox', { name: 'Held in' })).toBeNull();
   });
 
   it('opens a line by its path, once', async () => {

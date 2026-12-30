@@ -844,12 +844,20 @@ gaps: Array<Gap>, policies: Array<PolicyReport>, };
 /**
  * The body of a request to search a tree: a name or a formula.
  */
-export type SearchRequest = { name?: string, formula?: string, };
+export type SearchRequest = { name?: string, formula?: string, 
+/**
+ * With `name` only: the collection that must hold the item.
+ */
+in?: string, };
 
 /**
  * What was asked.
  */
-export type Searched = { "kind": "name", name: string, matched: Array<Matched>, } | { "kind": "formula", formula: string, };
+export type Searched = { "kind": "name", name: string, 
+/**
+ * The collection that had to hold the item.
+ */
+in?: string, matched: Array<Matched>, } | { "kind": "formula", formula: string, };
 
 /**
  * The `signals` of `project.yaml`, with `None` for what is left out.

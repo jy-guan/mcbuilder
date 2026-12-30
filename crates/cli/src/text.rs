@@ -1531,7 +1531,17 @@ fn tree_node(out: &mut String, info: &TreeInfo, node: &Node, depth: u32) {
 pub(crate) fn found(info: &TreeInfo, found: &Found) -> String {
     let mut out = tree_heading(info);
     match &found.search {
-        Searched::Name { name, matched } => {
+        Searched::Name {
+            name,
+            within: Some(within),
+            ..
+        } => {
+            prose(
+                &mut out,
+                &format!("Search for the item '{name}' in '{within}'."),
+            );
+        }
+        Searched::Name { name, matched, .. } => {
             let matched: Vec<&str> = matched
                 .iter()
                 .map(|what| match what {

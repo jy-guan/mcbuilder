@@ -20,8 +20,12 @@ const CHUNK: u64 = 8192;
 /// What to search the runs for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Search {
-    /// A node, outcome, option or item.
-    Name(String),
+    /// A node, outcome, option or item. With `within`, it is an item, and only a collection of
+    /// that name counts.
+    Name {
+        name: String,
+        within: Option<String>,
+    },
     /// A formula that is true or false, with no `item`.
     Formula(String),
 }
@@ -42,8 +46,17 @@ pub enum Matched {
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub enum Searched {
-    Name { name: String, matched: Vec<Matched> },
-    Formula { formula: String },
+    Name {
+        name: String,
+        /// The collection that had to hold the item.
+        #[serde(rename = "in", skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        within: Option<String>,
+        matched: Vec<Matched>,
+    },
+    Formula {
+        formula: String,
+    },
 }
 
 /// What a search found. Every share is of all runs of a policy.
@@ -119,8 +132,8 @@ impl Tree {
     /// A formula is checked on the state at the start, and then on the state after each step.
     pub fn search(&self, search: &Search, observer: impl Observer) -> Result<Found, TreeError> {
         let (finder, searched, notes) = match search {
-            Search::Name(name) => {
-                let named = self.model.named(&self.rules, name);
+            Search::Name { name, within } => {
+                let named = self.model.named(&self.rules, name, within.as_deref());
                 let named = named.map_err(TreeError::Search)?;
                 let matched = [
                     (named.node.is_some(), Matched::Node),
@@ -130,6 +143,7 @@ impl Tree {
                 let matched = matched.into_iter().filter(|(found, _)| *found);
                 let searched = Searched::Name {
                     name: name.clone(),
+                    within: within.clone(),
                     matched: matched.map(|(_, what)| what).collect(),
                 };
                 let notes = named.notes.clone();

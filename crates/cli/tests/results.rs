@@ -1097,3 +1097,46 @@ fn several_paths_are_opened_in_turn_and_a_lost_one_says_so() {
     assert_eq!(output.status.code(), Some(1));
     assert!(output.stdout.is_empty());
 }
+
+#[test]
+fn tree_search_can_name_the_collection_that_holds_the_item() {
+    let arguments = [
+        "tree",
+        "--runs",
+        "2000",
+        "--policy",
+        "random",
+        "--search",
+        "lucky_coin",
+    ];
+    let owned = [&arguments[..], &["--in", "owned"]].concat();
+    let output = mcb(&owned, "tower");
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    let found = text(&output.stdout);
+    assert!(
+        found.contains("Search for the item 'lucky_coin' in 'owned'."),
+        "{found}"
+    );
+
+    let runs = |arguments: &[&str]| {
+        let found = json(&[arguments, &["--json"]].concat(), "tower");
+        let runs = found["found"]["policies"][0]["runs"].as_u64().unwrap();
+        (runs, found["found"]["search"].clone())
+    };
+    let (any, asked) = runs(&arguments);
+    assert!(asked.get("in").is_none());
+    let (held, asked) = runs(&owned);
+    assert_eq!(asked["in"], "owned");
+    assert!(held > 0 && held < any);
+
+    let output = mcb(&[&arguments[..], &["--in", "owed"]].concat(), "tower");
+    assert_eq!(output.status.code(), Some(1));
+    let error = text(&output.stderr);
+    assert!(error.contains("did you mean 'owned'?"), "{error}");
+    for wrong in [
+        &["tree", "--in", "owned"][..],
+        &["tree", "--find", "floor > 1", "--in", "owned"],
+    ] {
+        assert_eq!(mcb(wrong, "tower").status.code(), Some(2), "{wrong:?}");
+    }
+}

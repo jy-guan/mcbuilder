@@ -135,13 +135,14 @@ export function printedTree(
 export function printedSearch(
   project: string,
   settings: { seed: number; runs: number; policies?: string[] },
-  search: { name: string } | { formula: string },
+  search: { name: string; in?: string } | { formula: string },
   program = MCB,
 ): TreeInfo & { found: Found } {
   const { seed, runs, policies = [] } = settings;
   const asked = [
     ...policies.flatMap((policy) => ['--policy', policy]),
     ...('name' in search ? ['--search', search.name] : ['--find', search.formula]),
+    ...('in' in search && search.in !== undefined ? ['--in', search.in] : []),
   ];
   const output = execFileSync(
     program,

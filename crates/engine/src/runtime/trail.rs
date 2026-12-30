@@ -258,6 +258,8 @@ pub(crate) struct Named {
     /// Whether a way of some node has this name, items apart.
     pub way: bool,
     pub item: Option<ItemId>,
+    /// The collection that must hold the item. Then nothing else counts.
+    within: Option<usize>,
     /// Why some of what it names can never be a step.
     pub notes: Vec<String>,
 }
@@ -271,6 +273,10 @@ impl Named {
         step: Option<&StepKey>,
         state: &State,
     ) -> bool {
+        if let Some(within) = self.within {
+            let held = &state.collections[within];
+            return self.item.is_some_and(|item| held.contains(&item));
+        }
         let taken = step.is_some_and(|key| {
             Some(key.0) == self.node
                 || (self.way && model.way_is(rules, key, &self.name))
@@ -375,7 +381,18 @@ impl Model {
 
     /// Finds what a name stands for: a node, as `graph.node` or a bare name that one graph has, a
     /// way out of a node, or an item. The error says that it is none of these.
-    pub(crate) fn named(&self, rules: &Rules, name: &str) -> Result<Named, String> {
+    ///
+    /// With `within`, the name is an item and `within` is a collection, and the error says which
+    /// of the two is not.
+    pub(crate) fn named(
+        &self,
+        rules: &Rules,
+        name: &str,
+        within: Option<&str>,
+    ) -> Result<Named, String> {
+        if let Some(within) = within {
+            return self.held_name(name, within);
+        }
         let full = |index: usize| {
             let node = &self.nodes[index];
             format!("{}.{}", node.graph, node.name)
@@ -457,7 +474,29 @@ impl Model {
             node: node.map(NodeId),
             way: !ways.is_empty(),
             item: item.map(ItemId),
+            within: None,
             notes,
+        })
+    }
+
+    /// An item that a collection has to hold.
+    fn held_name(&self, name: &str, within: &str) -> Result<Named, String> {
+        let items = || self.items.iter().map(|item| item.name.as_str());
+        let item = items().position(|item| item == name).ok_or_else(|| {
+            let hint = suggestion(name, items());
+            format!("no item is called '{name}'{hint}")
+        })?;
+        let collection = self.collections.get_index_of(within).ok_or_else(|| {
+            let hint = suggestion(within, self.collections.iter().map(String::as_str));
+            format!("no collection called '{within}'{hint}")
+        })?;
+        Ok(Named {
+            name: name.to_string(),
+            node: None,
+            way: false,
+            item: Some(ItemId(item)),
+            within: Some(collection),
+            notes: Vec::new(),
         })
     }
 }

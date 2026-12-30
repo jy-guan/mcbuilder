@@ -29,6 +29,7 @@ A project with its own Rust modules has its own program, which you use instead o
 | `--grant A,B` | `trace` | Give the run these items, one or more, as `combos` does |
 | `--open PATH` | `tree` | The node to open, such as `"climb.fight: cleared > climb.at_top: between > climb.between: shop"`. The default is the start. You can give it several times |
 | `--search NAME` | `tree` | [Find](#search-the-tree) a node, outcome, option or item, in place of the tree |
+| `--in COLLECTION` | `tree` | With `--search`: find only where this collection holds the item |
 | `--find FORMULA` | `tree` | [Find](#search-the-tree) where a formula is first true, in place of the tree |
 | `--unfold GRAPH` | `tree` | Show the steps inside this graph. You can give it several times |
 | `--depth N` | `tree` | Levels to open below the node, default 3 |
@@ -362,6 +363,13 @@ An item that the run holds at the start counts there, with an empty path. So an 
 graph grants is found at the step of that `call`. A node, option or outcome that is only inside
 folded graphs can never be a step. The result has a note that says which graph to unfold.
 
+**An item in a collection.** A search by name counts every way that a run meets an item. For
+example, an item in a collection of offers counts, though the run can pass it. `--in COLLECTION`
+asks for one collection. The name must then be an item. A run finds it at the first step after
+which that collection holds a copy, or at the start if it holds one there. A `pick` or a draw that
+names the item does not count alone. A node or a way of the same name does not count. In `tower`,
+`--search lucky_coin --in owned` finds the runs that got the coin, not all runs that saw it.
+
 **A formula** is true or false, and cannot use `item`. The engine checks it on the state at the
 start, and then on the state after each step. So a search sees the state between steps only. It
 does not find a condition that is true for a moment inside a folded graph. A fault in the formula,
@@ -375,7 +383,7 @@ With `--json`, the result has the facts of the tree and `found`:
 
 ```yaml
 found:
-  search: { kind: name, name: lucky_coin, matched: [item] }
+  search: { kind: name, name: lucky_coin, matched: [item] }   # and `in`, if asked
   # or { kind: formula, formula: "floor >= 3" }
   notes: []
   policies: [{ runs: 874, share: 0.437, low: 0.415, high: 0.459 }]
@@ -398,7 +406,8 @@ that is reached. The command then exits with status 1. With `--json`, `nodes` is
 ### The Tree page
 
 The [server](SERVER.md) shows the tree in a browser. It searches by name or by formula, and opens
-the ways to the first paths that it found. You can pin a line. The address of the page keeps the
+the ways to the first paths that it found. For a name, you can choose the collection that must hold
+the item. You can pin a line. The address of the page keeps the
 pins, so they survive a reload and a new tree. A pin whose path no longer occurs says so, with the
 part that is still reached. **Close all but pinned** closes the other lines, and **Side by side**
 shows the panels of all pins.
